@@ -1,0 +1,12 @@
+ Kitchen clock · clockd 1.7.5
+ 1 Home  2 Controls [3 Alarms] 4 Player
+ ╭─ Alarms ───────────────────────────╮
+ │ Next alarm  tomorrow 07:00 (in 19~ │
+ │                                    │
+ │  > ( ●) 07:00     Mon to Fri       │
+ │                                    │
+ │   [ New alarm  n ]                 │
+ │   [ All alarms off  o ]            │
+ ╰────────────────────────────────────╯
+
+ ↑↓  choose   ⏎  what to do

@@ -97,3 +97,21 @@ func TestTimeView(t *testing.T) {
 		t.Errorf("1 PM: %+v", v)
 	}
 }
+
+func TestAlarmIn(t *testing.T) {
+	for _, c := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{7*time.Hour + 29*time.Minute + 30*time.Second, "7h 30m"},
+		{25 * time.Minute, "25m"},
+		{10 * time.Second, "1m"},
+		{8 * time.Hour, "8h"},
+		{19*time.Hour + 30*time.Minute, "19h 30m"},
+		{51 * time.Hour, "2d 3h"},
+	} {
+		if got := alarmIn(c.d); got != c.want {
+			t.Errorf("alarmIn(%v) = %q, want %q", c.d, got, c.want)
+		}
+	}
+}

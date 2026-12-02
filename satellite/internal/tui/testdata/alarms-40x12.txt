@@ -1,0 +1,12 @@
+ Kitchen clock · clockd 1.7.5
+ 1 Home  2 Controls [3 Alarms] 4 Player
+ ╭─ Alarms ───────────────────────────╮
+ │ Snoozed  Rings again tomorrow 07:~ │
+ │                                    │
+ │  > (○ ) 09:30     Sat and Sun · S~ │
+ │                                    │
+ │   [ New alarm  n ]                 │
+ │   [ All alarms off  o ]            │
+ ╰────────────────────────────────────╯
+
+ ↑↓  choose   ⏎  what to do

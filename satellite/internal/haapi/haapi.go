@@ -1,6 +1,7 @@
-// Package haapi is an optional, read-only client for Home Assistant's REST
-// API, used only to list entities for pickers in the web UI. The main link to
-// Home Assistant stays the (Noise-encrypted) ESPHome API.
+// Package haapi is an optional client for Home Assistant's REST API, used to
+// list entities for pickers in the web UI and to render a text to speech
+// once for the alarm speech cache (tts.go). The main link to Home Assistant
+// stays the (Noise-encrypted) ESPHome API.
 //
 // Security: the long-lived access token lives in its own 0600 file and is never
 // returned by any API. HTTPS is required unless the user explicitly allows plain
@@ -10,6 +11,7 @@
 package haapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -18,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -63,12 +66,23 @@ type Manager struct {
 
 	mu    sync.Mutex
 	cache map[string]cached
+
+	trMu  sync.Mutex
+	trKey string          // "host|pin" the transport was built for
+	tr    *http.Transport // one for every call (transport)
 }
 
 type cached struct {
 	at   time.Time
 	list []Entity
 }
+
+// entitiesCache: how long an entity list answers from the cache.
+var entitiesCache = 30 * time.Second
+
+// idleConn: a keep-alive connection to Home Assistant not used for this long
+// is closed (nothing polls Home Assistant; one idle connection is enough).
+const idleConn = time.Minute
 
 func (m *Manager) Token() string {
 	b, err := os.ReadFile(m.TokenPath)
@@ -126,17 +140,50 @@ func ValidateURL(raw string, allowHTTP bool) (*url.URL, error) {
 }
 
 func (m *Manager) client() (*http.Client, *url.URL, string, error) {
+	return m.clientFor(10 * time.Second)
+}
+
+// clientFor is client() with its own timeout: 0 for none (the caller's
+// context bounds the whole exchange, as Audio's does).
+func (m *Manager) clientFor(timeout time.Duration) (*http.Client, *url.URL, string, error) {
 	c := m.Cfg.Get().HA
 	tok := m.Token()
 	if c.URL == "" || tok == "" {
-		return nil, nil, "", errors.New("Home Assistant API not configured (URL and token)")
+		return nil, nil, "", fmt.Errorf("%w (no URL or token)", ErrNotConfigured)
 	}
 	u, err := ValidateURL(c.URL, c.AllowHTTP)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	pin := NormalizeFingerprint(c.TLSFingerprint)
-	host := u.Hostname()
+	tr, err := m.transport(u.Hostname(), pin)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	hc := &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+		// never follow redirects: they could carry the token elsewhere
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return hc, u, tok, nil
+}
+
+// transport is the HTTP transport every call to Home Assistant goes through,
+// built for host and the certificate pin and kept until one of them changes
+// (the pin is checked against each new connection, and a certificate is
+// verified for the host). One transport keeps one keep-alive connection
+// between calls; a new one per call (the old way) left every connection open
+// with its two goroutines and its socket until Home Assistant hung up: one
+// set per call, and every reconnect of Home Assistant's API lists the
+// weather entities (cmd/clockd/weather.go).
+func (m *Manager) transport(host, pin string) (*http.Transport, error) {
+	m.trMu.Lock()
+	defer m.trMu.Unlock()
+	key := host + "|" + pin
+	if m.tr != nil && m.trKey == key {
+		return m.tr, nil
+	}
 	tc := &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: true, // verification is done below (pin or system roots)
@@ -144,40 +191,30 @@ func (m *Manager) client() (*http.Client, *url.URL, string, error) {
 			if len(raw) == 0 {
 				return errors.New("no certificate")
 			}
-			sum := sha256.Sum256(raw[0])
-			fp := hex.EncodeToString(sum[:])
-			if pin != "" {
-				if fp == pin {
-					return nil
+			if pin != "" { // the token goes along: the pinned certificate only
+				if fp := fingerprintOf(raw[0]); fp != pin {
+					return &CertError{Fingerprint: fp, Subject: subject(raw[0]), Err: errors.New("does not match the pinned fingerprint")}
 				}
-				return &CertError{Fingerprint: fp, Subject: subject(raw[0]), Err: errors.New("does not match the pinned fingerprint")}
+				return nil
 			}
-			certs := make([]*x509.Certificate, 0, len(raw))
-			for _, r := range raw {
-				cert, err := x509.ParseCertificate(r)
-				if err != nil {
-					return err
-				}
-				certs = append(certs, cert)
-			}
-			inter := x509.NewCertPool()
-			for _, c := range certs[1:] {
-				inter.AddCert(c)
-			}
-			roots, _ := x509.SystemCertPool()
-			if _, err := certs[0].Verify(x509.VerifyOptions{DNSName: host, Intermediates: inter, Roots: roots}); err != nil {
-				return &CertError{Fingerprint: fp, Subject: subject(raw[0]), Err: err}
-			}
-			return nil
+			return checkChain(raw, host)
 		},
 	}
-	hc := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil},
-		// never follow redirects: they could carry the token elsewhere
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	old := m.tr
+	m.tr, m.trKey = &http.Transport{TLSClientConfig: tc, Proxy: nil, IdleConnTimeout: idleConn}, key
+	if old != nil {
+		old.CloseIdleConnections() // a connection made under the old pin or host goes
 	}
-	return hc, u, tok, nil
+	return m.tr, nil
+}
+
+// Close closes the idle connection to Home Assistant (shutdown, tests).
+func (m *Manager) Close() {
+	m.trMu.Lock()
+	defer m.trMu.Unlock()
+	if m.tr != nil {
+		m.tr.CloseIdleConnections()
+	}
 }
 
 func subject(der []byte) string {
@@ -188,31 +225,61 @@ func subject(der []byte) string {
 }
 
 func (m *Manager) get(ctx context.Context, path string, out any) error {
+	return m.do(ctx, http.MethodGet, path, nil, out)
+}
+
+// post is get() with a JSON body (tts_get_url): the same client, token,
+// status rules and size limit.
+func (m *Manager) post(ctx context.Context, path string, body, out any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return m.do(ctx, http.MethodPost, path, b, out)
+}
+
+// do is one call: the token goes with it, a 3xx is never followed (the
+// client), 401 and other refusals wrap ErrRefused with Home Assistant's
+// message when it sent one, and the answer is JSON of at most 16 MB.
+func (m *Manager) do(ctx context.Context, method, path string, body []byte, out any) error {
 	hc, u, tok, err := m.client()
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String()+path, nil)
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String()+path, rd)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		var ce *CertError
-		if errors.As(err, &ce) {
-			return ce
-		}
-		return err
+		return transportError(err)
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		return errors.New("Home Assistant rejected the token (401)")
+		return fmt.Errorf("%w rejected the token (401)", ErrRefused)
 	case resp.StatusCode >= 300:
-		return fmt.Errorf("Home Assistant answered %s", resp.Status)
+		return statusError(resp, tok)
 	}
 	return json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 16<<20)).Decode(out)
+}
+
+// transportError keeps a CertError as it is (the UI pins by it) and marks
+// the rest as Home Assistant's (unreachable, timed out).
+func transportError(err error) error {
+	var ce *CertError
+	if errors.As(err, &ce) {
+		return ce
+	}
+	return fmt.Errorf("%w: %w", ErrRefused, err)
 }
 
 // Test checks URL, certificate and token.
@@ -224,10 +291,11 @@ func (m *Manager) Test(ctx context.Context) error {
 }
 
 // Entities lists entities of one domain ("weather"), sorted by name. Results
-// are cached for 30 s.
+// are cached for entitiesCache.
 func (m *Manager) Entities(ctx context.Context, domain string) ([]Entity, error) {
+	now := time.Now()
 	m.mu.Lock()
-	if c, ok := m.cache[domain]; ok && time.Since(c.at) < 30*time.Second {
+	if c, ok := m.cache[domain]; ok && now.Sub(c.at) < entitiesCache {
 		m.mu.Unlock()
 		return c.list, nil
 	}
@@ -252,11 +320,17 @@ func (m *Manager) Entities(ctx context.Context, domain string) ([]Entity, error)
 		list = append(list, Entity{ID: s.EntityID, Name: name, State: s.State})
 	}
 	sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
+	now = time.Now()
 	m.mu.Lock()
 	if m.cache == nil {
 		m.cache = map[string]cached{}
 	}
-	m.cache[domain] = cached{time.Now(), list}
+	for k, c := range m.cache { // an expired answer is never read: it goes (the map is keyed by what the UI asks for)
+		if now.Sub(c.at) >= entitiesCache {
+			delete(m.cache, k)
+		}
+	}
+	m.cache[domain] = cached{now, list}
 	m.mu.Unlock()
 	return list, nil
 }

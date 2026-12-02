@@ -38,6 +38,7 @@ type peripherals struct {
 	alarmRinging *esphome.BinarySensor
 	alarmStop    *esphome.Button
 	alarmSnooze  *esphome.Button
+	alarmsOff    *esphome.Switch // all alarms off (vacation); the list stays as it is
 	loginOK      *esphome.Button
 	restartDev   *esphome.Button
 	restartD     *esphome.Button
@@ -115,9 +116,7 @@ func (d *daemon) buildPeripherals() []esphome.Entity {
 	p.ledBright = &esphome.Number{Base: esphome.Base{ObjectID: "led_brightness", Name: "LED brightness", Category: esphome.CategoryConfig, Icon: "mdi:brightness-6"},
 		Min: 0, Max: 100, Step: 5, Unit: "%", Mode: api.NumberMode_NUMBER_MODE_SLIDER}
 	p.ledBright.OnCommand = func(v float32) {
-		d.cfg.Update(func(c *config.Config) { c.LEDs.Brightness = int(v + 0.5) })
-		d.syncSettings()
-		d.updateLEDs()
+		d.setLEDBrightness(int(v + 0.5))
 	}
 	// restore the last level (it used to be switched off on every start)
 	d.setNightLight(config.LoadState(d.statePath).NightLight)
@@ -189,7 +188,18 @@ func (d *daemon) buildPeripherals() []esphome.Entity {
 	}
 	p.alarmSnooze = &esphome.Button{Base: esphome.Base{ObjectID: "alarm_snooze", Name: "Snooze alarm", Icon: "mdi:alarm-snooze"}}
 	p.alarmSnooze.OnPress = func() { d.snoozeAlarm() }
-	return []esphome.Entity{p.nextAlarm, p.alarmRinging, p.alarmStop, p.alarmSnooze, p.muteSensor, p.buttons, p.nightLight, p.statusLED, p.muteSwitch, p.wakeSound, p.stopWord, p.ledBright, p.loginReq, p.loginOK, p.restartDev, p.restartD, p.socTemp, p.wifiRSSI, p.wifiNet, p.proximity, p.wakeEv}
+	// all alarms off (vacation): a control like the mic mute, not a setting
+	// (no category), so it is on the device page and Assist can reach it
+	p.alarmsOff = &esphome.Switch{Base: esphome.Base{ObjectID: "alarms_off", Name: "All alarms off", Icon: "mdi:alarm-off"}}
+	p.alarmsOff.OnCommand = func(v bool) {
+		if err := d.setAlarmsOff(v); err != nil {
+			d.log.Warn("save state", "err", err)
+		}
+	}
+	if d.alarms != nil {
+		p.alarmsOff.Set(d.alarms.allOffOn())
+	}
+	return []esphome.Entity{p.nextAlarm, p.alarmRinging, p.alarmStop, p.alarmSnooze, p.alarmsOff, p.muteSensor, p.buttons, p.nightLight, p.statusLED, p.muteSwitch, p.wakeSound, p.stopWord, p.ledBright, p.loginReq, p.loginOK, p.restartDev, p.restartD, p.socTemp, p.wifiRSSI, p.wifiNet, p.proximity, p.wakeEv}
 }
 
 // runButtons reads the keypad until ctx ends (retrying if the device goes away).
@@ -482,8 +492,36 @@ func (d *daemon) applyMute() {
 	d.updateLEDs()
 }
 
-// setVolume changes the speaker volume and saves it (2 s after the last
-// change, so holding a volume button doesn't write on every step).
+// The settings Home Assistant sends as a stream (volume, LED brightness,
+// night light) take a new value at once and are written by a saver: this
+// long after the last change, and at most this often (flash writes).
+const (
+	saveDebounce = 2 * time.Second
+	saveInterval = 10 * time.Minute
+)
+
+// initSavers builds the three (the daemon's fields are nil until then).
+func (d *daemon) initSavers() {
+	d.volSaver = newSaver(saveDebounce, saveInterval, d.saveVolume)
+	d.ledSaver = newSaver(saveDebounce, saveInterval, func(_ int) { // the value is in the config already (Apply)
+		if err := d.cfg.Save(); err != nil {
+			d.log.Warn("save LED brightness", "err", err)
+		}
+	})
+	d.nlSaver = newSaver(saveDebounce, saveInterval, d.saveNightLight)
+}
+
+// flushSavers writes every setting still waiting (a change in its 2 s, or
+// one held for its window): clockd does before it exits on a restart, so
+// nothing of the last seconds is lost. Nothing is written when nothing waits.
+func (d *daemon) flushSavers() {
+	d.volSaver.Flush()
+	d.ledSaver.Flush()
+	d.nlSaver.Flush()
+}
+
+// setVolume changes the speaker volume; volSaver saves it 2 s after the last
+// change, so holding a volume button doesn't write on every step.
 func (d *daemon) setVolume(v float32) {
 	v = max(0, min(v, 1))
 	d.player.SetVolume(v)
@@ -491,15 +529,15 @@ func (d *daemon) setVolume(v float32) {
 	d.vol = v
 	d.shushLvl, d.shushOn = 1, false // drops any shush level
 	d.out.SetVolume(v)
-	if d.volSave != nil {
-		d.volSave.Stop()
-	}
-	d.volSave = time.AfterFunc(2*time.Second, func() {
-		if err := config.UpdateState(d.statePath, func(s *config.State) { s.Volume = &v }); err != nil {
-			d.log.Warn("save volume", "err", err)
-		}
-	})
 	d.mu.Unlock()
+	d.volSaver.Set(v)
+}
+
+// saveVolume keeps the volume across restarts.
+func (d *daemon) saveVolume(v float32) {
+	if err := config.UpdateState(d.statePath, func(s *config.State) { s.Volume = &v }); err != nil {
+		d.log.Warn("save volume", "err", err)
+	}
 }
 
 func (d *daemon) changeVolume(delta float32) {
@@ -507,6 +545,17 @@ func (d *daemon) changeVolume(delta float32) {
 	d.setVolume(v)
 	d.face.flash(fmt.Sprintf("%3d", int(v*100+0.5)), 1500*time.Millisecond)
 	d.out.Play(output.NewSamples(d.chimeTick, 0), 1, "alert")
+}
+
+// setLEDBrightness scales the status LEDs (0..100 %) and hands the setting
+// to ledSaver, like the volume: Home Assistant sends a slider or an
+// automation stepping the number as a stream, and each value used to write
+// config.json. The LEDs take the new value at once.
+func (d *daemon) setLEDBrightness(pct int) {
+	d.cfg.Apply(func(c *config.Config) { c.LEDs.Brightness = pct })
+	d.syncSettings()
+	d.updateLEDs()
+	d.ledSaver.Set(pct)
 }
 
 // onPlayButton: stop what is happening, or start a push-to-talk turn.
@@ -536,7 +585,19 @@ func (d *daemon) onPlayButton() {
 // reports whether one was ringing.
 func (d *daemon) stopAlarm() bool {
 	id := d.ringingAlarm()
+	now := time.Now()
+	d.mu.Lock()
+	d.lastStop = now
+	ended := d.alarmEnded
+	d.mu.Unlock()
 	if !d.stopRinging() {
+		// the ring ended by itself a moment ago (the 5-minute limit) and its
+		// re-ring may already wait: a stop pressed then still means stop
+		if !ended.IsZero() && now.Sub(ended) < endGrace && d.alarms != nil && !d.alarms.snoozed().IsZero() {
+			d.alarms.clearSnooze()
+			d.log.Info("alarm stopped just as it ended: no ringing again")
+			return true
+		}
 		return false
 	}
 	if id != "" {
@@ -545,6 +606,10 @@ func (d *daemon) stopAlarm() bool {
 	}
 	return true
 }
+
+// endGrace: a stop this close to a ring ending by itself still stops its
+// re-ring chain (the user pressed it for the ring they heard).
+const endGrace = 5 * time.Second
 
 // cancelSnooze drops a waiting snooze (the alarm itself stays); reports
 // whether there was one.
@@ -557,16 +622,38 @@ func (d *daemon) cancelSnooze() bool {
 	return true
 }
 
-// stopRinging silences the ringing sound.
+// setAlarmsOff switches every alarm off (vacation) or back on: the list and
+// each alarm's own switch stay as they are. On, a ringing alarm stops too (a
+// waiting snooze or re-ring goes with the flag). The error is the state
+// file's: the flag counts anyway until a restart.
+func (d *daemon) setAlarmsOff(on bool) error {
+	if d.alarms == nil {
+		return nil
+	}
+	err := d.alarms.setAllOff(on)
+	if on {
+		d.stopAlarm()
+	}
+	if d.hw.alarmsOff != nil {
+		d.hw.alarmsOff.Set(on)
+	}
+	return err
+}
+
+// stopRinging silences the ringing sound and, at once, the spoken clip
+// over it (alarmspeech.go); the speech goroutine ends with the sound. Both
+// are stopped under d.mu, where a clip about to start checks for the stop:
+// after this returns nothing of the ring sounds.
 func (d *daemon) stopRinging() bool {
 	d.mu.Lock()
-	a := d.alarm
-	d.alarm, d.alarmID = nil, ""
+	a, s := d.alarm, d.speech
+	d.alarm, d.alarmStage, d.speech, d.alarmID = nil, nil, nil, ""
+	d.out.Stop(a)
+	d.out.Stop(s)
 	d.mu.Unlock()
 	if a == nil {
 		return false
 	}
-	d.out.Stop(a)
 	d.face.setRinging(false)
 	d.updateLEDs()
 	return true
@@ -999,5 +1086,6 @@ func (d *daemon) reportWake(id string, near bool) {
 	if near {
 		t += "_near"
 	}
-	d.hw.wakeEv.Trigger(t)
+	ev := d.hw.wakeEv
+	d.haSend(func() { ev.Trigger(t) }) // called from the mic goroutine
 }

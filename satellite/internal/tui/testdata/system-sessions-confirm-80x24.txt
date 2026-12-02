@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls  3 Alarms  4 Player  5 Settings [6 System]
+ ╭─ System ───────────╮ ╭─ Login sessions ────────────────────────────────────╮
+ │  1   Logs          │ │    Browser                      127·0·0·1       bu~ │
+ │  2   Wake word his~│ │  > Firefox on Linux             192·0·2·5       bu~ │
+ │  3   Wi-Fi         │ │                                                     │
+ │  4   Update        │ │   [ Set a password login…  P ]                      │
+ │> 5   Login sessions│ │   [ Log out this TUI  L ]                           │
+ │  6   SSH keys      │ │                                                     │
+ │  7   Processes     │ │                                                     │
+ │  8   USB           │ │                                                     │
+ │  9   Home Assistant│ │                                                     │
+ │  10  Wake word mod~│ │                                                     │
+ │  11  Settings back~│ │                                                     │
+ ╰────────────────────╯ │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        ╰─────────────────────────────────────────────────────╯
+
+ ↑↓  choose   ⏎  revoke   Esc  menu   :  command   ?  help   q  quit

@@ -51,6 +51,8 @@ lawyer.
 
 ## 2. Scope
 
+Line counts as of the 2026-11-25 audit (clockd 1.6.28); the files have grown since.
+
 | File | Lines | First commit | Content |
 |---|---|---|---|
 | `satellite/internal/rtlsdr/usbfs.go` | 125 | 2026-11-21 (v1.2.0) | usbfs ioctls, stick discovery |

@@ -1,0 +1,12 @@
+ Kitchen clock · clockd 1.7.5
+ 1 Home  2 Controls  3 Alarms [4 Player]
+ ▸ Now playing · nothing plays ────────
+ ╭─ USB songs ────────────────────────╮
+ │ No songs: plug in a drive with mu~ │
+ ╰────────────────────────────────────╯
+ ╭─ Stations ─────────────────────────╮
+ │ > 91.2 MHz           Rock          │
+ ╰────────────────────────────────────╯
+
+
+ ↑↓  choose   ⏎  play   -/+  tune

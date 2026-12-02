@@ -1,0 +1,12 @@
+ Kitchen clock · clockd 1.7.5
+[1 Home] 2 Controls  3 Alarms  4 Player
+ ╭─ Clock ────────────────────────────╮
+ │         ░░█ ░░█ ▄ █▀█ █▀▀          │
+ │         ░░█ ░░█ ▄ █░█ █▀█          │
+ │         ░░▀ ░░▀   ▀▀▀ ▀▀▀          │
+ │                                    │
+ │  Monday 30 November · 1 °C Cloudy  │
+ │      light 64% · display 1/16      │
+ ╰────────────────────────────────────╯
+
+ Tab  next tab   1-6  tabs   c  clocks

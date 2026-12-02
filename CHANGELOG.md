@@ -7,6 +7,55 @@ is the line the clock's System > Update page shows for that version: one plain s
 at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version.
 
+## 1.8.0 (2026-12-02)
+
+Alarm profiles with spoken wake-up messages, your own alarm sounds, a terminal UI, HTTPS fixes and license notices built in.
+
+- **Alarm profiles** (a user request): named sets of sound, fade in, spoken message and
+  loudness; a default one for every alarm, chosen in the web page or Home Assistant.
+- **Spoken wake-up message** over the alarm, the alarm sound quieter under it, for all
+  alarms or per alarm; Home Assistant speaks your words once and the clock keeps them
+  (from a user request).
+- **Your own alarm sounds:** upload an MP3, FLAC or WAV on the Alarms tab (from a user
+  request). Your sounds has two lists, Music and Wake-up messages.
+- **Unanswered alarms ring again,** twice by default (0 to 3). Stop ends it for good, also
+  when pressed just as the ring ends by itself. **All alarms off** (web page and a Home
+  Assistant switch) silences every alarm without changing the list.
+- **USB alarm songs** are copied to the clock (the first 5 minutes, up to 30 MB in all), so
+  they still play when the drive is missing or slow; a USB song can be previewed.
+- More alarm details: after setting an alarm with the buttons the face shows how long
+  until it rings ("in 7h 30m"); a ringing alarm or timer turns down while Home Assistant
+  makes an announcement; a tidier Alarms tab that warns when a radio alarm can't reach
+  the stick.
+- **Terminal UI:** `clocktui` from a PC, or `clockd-tui` in an ssh shell on the clock (no
+  login needed as root). Nearly everything the web page does, in panels, with the clock
+  face, braille graphs, light and dark themes, and the face as a picture in terminals
+  with Kitty graphics.
+- **Home Assistant wake words:** models in Home Assistant's custom_wake_words folder are
+  downloaded and offered automatically (Home Assistant 2025.11 or later), checked against
+  the size and checksum it sends.
+- **HTTPS:** with a pinned (self-signed) certificate, TTS answers, announcements and media
+  play too, not only the API calls; the clock trusts Mozilla's current list of
+  certificate authorities as well as the firmware's 2021 one; a refused certificate is
+  logged with its fingerprint, so you can pin it.
+- **When Home Assistant drops off the network** the wake word keeps working, a stalled
+  connection is closed within seconds, and a failed answer beeps instead of staying
+  silent.
+- **Time:** kept over a restart; after a power cut the clock starts from roughly the time
+  it went off, blinks and holds alarms until the time is right again. System › Time sets
+  it by hand.
+- **FM radio:** a stick that comes up half set is reset and tuned again by itself; network
+  stream listeners can be stopped from the FM radio card; station names no longer
+  flicker on stations that scroll text.
+- **Robustness:** fewer flash writes (settings saved only when they change, settings Home
+  Assistant keeps changing at most every 10 minutes); lower memory use for looping alarm
+  sounds; one connection to Home Assistant instead of one per call; a clock whose Wi-Fi
+  chip doesn't start says so instead of restarting Wi-Fi every 5 seconds.
+- **Licenses:** every license notice is built into clockd (Licenses in the web UI footer,
+  `clockd -licenses` in a shell), and each release has a notices file and an archive with
+  the source of the GPL helpers (BusyBox, iptables) and the other helpers. Earlier
+  releases, 1.0.0 included, lacked both; they get the same files added.
+
 ## 1.7.0 (2026-11-28)
 
 A new Player with a USB music library and FM radio, songs and radio for alarms, and clockd is now GPL-3.0-or-later.

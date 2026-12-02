@@ -332,18 +332,15 @@ func (d *daemon) radioRun(node string, hz int, buf *output.Buffer, quit chan str
 		return nil
 	default:
 	}
-	s, err := rtlsdr.Open(node, fmradio.WideRate)
+	s, g, err := d.radioOpen(node, hz)
 	if err != nil {
 		return fail(err)
 	}
-	defer s.Close()
-	g, _ := d.radioGain()
-	s.SetGain(g.lna, g.mixer, g.vga)
-	got, err := s.Tune(hz)
-	if err != nil {
-		return fail(err)
-	}
-	d.log.Info("radio: tuned", "hz", got)
+	defer func() { // s is replaced (or nil) after a reset (below)
+		if s != nil {
+			s.Close()
+		}
+	}()
 	r.mu.Lock()
 	r.hz, r.lastErr, r.name, r.stereo = hz, "", "", false
 	r.mu.Unlock()
@@ -352,6 +349,11 @@ func (d *daemon) radioRun(node string, hz int, buf *output.Buffer, quit chan str
 		r.mu.Lock()
 		if r.quit == quit {
 			r.quit, r.want, r.speaker = nil, 0, false
+			// the run ended on its own (nobody left). A listener that came
+			// in its last block found r.want still set and started no run:
+			// left alone it would wait on a channel nothing feeds or closes,
+			// so it ends with the run (its player's reconnect starts a new one)
+			r.dropListenersLocked()
 		}
 		if r.quit == nil {
 			r.hz, r.name, r.stereo = 0, "", false
@@ -364,6 +366,8 @@ func (d *daemon) radioRun(node string, hz int, buf *output.Buffer, quit chan str
 	spk := buf
 	var pcm []float32
 	n := 0
+	bad, reset := false, false // bad: the stick looks half set up; reset: done once
+stream:
 	err = s.Stream(quit, radioBlock, func(iq []byte) bool {
 		if g.feed(iq) {
 			s.SetGain(g.lna, g.mixer, g.vga)
@@ -376,8 +380,13 @@ func (d *daemon) radioRun(node string, hz int, buf *output.Buffer, quit chan str
 			d.radioNews(hz, dem)
 		}
 		if n == 120 { // ~2 s in: how far off the stick's crystal puts the station
-			if off := dem.OffsetHz(); off > 2000 || off < -2000 {
+			off := dem.OffsetHz()
+			if off > 2000 || off < -2000 {
 				d.log.Info("radio: station off the tuned frequency (stick crystal)", "mhz", float64(hz)/1e6, "khz", int(off/100)/10.0)
+			}
+			if name, _ := dem.StationName(); !reset && radioStickBad(off, name) {
+				bad = true
+				return false
 			}
 		}
 		r.mu.Lock()
@@ -411,6 +420,27 @@ func (d *daemon) radioRun(node string, hz int, buf *output.Buffer, quit chan str
 		// keeps the listeners, so no grace time is needed.
 		return listeners > 0 || spk != nil
 	})
+	if bad && err == nil {
+		// every station a fixed ~10 kHz off and no RDS: a stick its first
+		// setup after the port powered up left half set (2026-11-30, cured
+		// by a replug). Note its registers, reset it as a replug would and
+		// tune again, once per run
+		bad, reset = false, true
+		d.log.Warn("radio: the stick doesn't receive right, resetting it", "mhz", float64(hz)/1e6, "khz", int(dem.OffsetHz()/100)/10.0, "regs", radioStickRegs(s))
+		var stopped bool
+		node, stopped, err = radioResetStick(s, quit)
+		s = nil
+		if !stopped { // stopped meanwhile: end as a stopped run does
+			if err == nil {
+				s, g, err = d.radioOpen(node, hz)
+			}
+			if err != nil {
+				return fail(fmt.Errorf("stick reset: %w", err))
+			}
+			dem, n = fmradio.New(d.radioBand().tau), 0
+			goto stream
+		}
+	}
 	if buf != nil {
 		buf.Close(nil)
 	}
@@ -419,6 +449,67 @@ func (d *daemon) radioRun(node string, hz int, buf *output.Buffer, quit chan str
 		return fail(err)
 	}
 	return nil
+}
+
+// radioOpen opens the stick, sets its gain and tunes it.
+func (d *daemon) radioOpen(node string, hz int) (*rtlsdr.Stick, *radioAGC, error) {
+	s, err := rtlsdr.Open(node, fmradio.WideRate)
+	if err != nil {
+		return nil, nil, err
+	}
+	g, _ := d.radioGain()
+	s.SetGain(g.lna, g.mixer, g.vga)
+	got, err := s.Tune(hz)
+	if err != nil {
+		s.Close()
+		return nil, nil, err
+	}
+	d.log.Info("radio: tuned", "hz", got)
+	return s, g, nil
+}
+
+// radioResetWait: the stick's time to come back after a USB reset.
+const radioResetWait = 1500 * time.Millisecond
+
+// radioResetStick is the cure for a stick that came up half set (see
+// radioStickBad): a USB reset as a replug gives, closed, then radioResetWait
+// for it to come back: the node to reopen. quit (nil = none) ends the wait
+// early: stopped is true then, and the caller ends as a stopped run does.
+func radioResetStick(s *rtlsdr.Stick, quit <-chan struct{}) (node string, stopped bool, err error) {
+	s.Reset()
+	s.Close()
+	select {
+	case <-quit:
+		return "", true, nil
+	case <-time.After(radioResetWait):
+	}
+	node, _, err = rtlsdr.Find()
+	return node, false, err
+}
+
+// radioStickBad: 2 s into a station the demodulator puts it more than 5 kHz
+// off with no RDS name. A real crystal error on these sticks is under 2 kHz
+// (a replug cured a stick showing 10 kHz on every station); an empty channel
+// averages near 0.
+func radioStickBad(offHz float64, name string) bool {
+	return (offHz > 5000 || offHz < -5000) && name == ""
+}
+
+// radioStickRegs is the stick's state for the log: the tuner's registers and
+// every baseband setup register that reads back differently from its write.
+func radioStickRegs(s *rtlsdr.Stick) string {
+	var b strings.Builder
+	if t, err := s.TunerRegs(); err == nil {
+		fmt.Fprintf(&b, "tuner=%x", t)
+	} else {
+		fmt.Fprintf(&b, "tuner=%v", err)
+	}
+	for _, w := range rtlsdr.BasebandInit() {
+		if v, err := s.Read(w); err != nil || v != w.Val {
+			fmt.Fprintf(&b, " %v/%d/%#x=%#x", w.Demod, w.Block, w.Addr, v)
+		}
+	}
+	return b.String()
 }
 
 // pcm16 converts -1..1 samples to 16-bit little-endian PCM.
@@ -565,17 +656,65 @@ func (d *daemon) radioScan(node string) ([]config.RadioStation, error) {
 	r := &d.radio
 	r.dev.Lock()
 	defer r.dev.Unlock()
+	s, err := d.radioOpenScan(node)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { // s is replaced (or nil) after a reset (below)
+		if s != nil {
+			s.Close()
+		}
+	}()
+	steps := (d.radioBand().hi-d.radioBand().lo)/fmStep + 1
+	// the first steps double as the stick's health check (radioScanStuck)
+	hits, err := d.radioWalk(s, 0, radioStickSteps)
+	if err != nil {
+		return nil, err
+	}
+	if radioScanStuck(hits) {
+		// the stick its first setup left half set (2026-11-30, see radioRun):
+		// nothing it shows is a station, so the search would save none. Note
+		// its registers, reset it as a replug would and search again from
+		// the start, once per search
+		d.log.Warn("radio: the stick doesn't receive right, resetting it", "khz", int(hits[0].off/100)/10.0, "regs", radioStickRegs(s))
+		node, _, err = radioResetStick(s, nil)
+		s = nil
+		if err == nil {
+			s, err = d.radioOpenScan(node)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("stick reset: %w", err)
+		}
+		hits = nil
+	}
+	rest, err := d.radioWalk(s, radioStickSteps, steps)
+	if err != nil {
+		return nil, err
+	}
+	return pickStations(append(hits, rest...)), nil
+}
+
+// radioOpenScan opens the stick for a station search: the search's fixed
+// gain; it is tuned per step.
+func (d *daemon) radioOpenScan(node string) (*rtlsdr.Stick, error) {
 	s, err := rtlsdr.Open(node, fmradio.WideRate)
 	if err != nil {
 		return nil, err
 	}
-	defer s.Close()
 	_, g := d.radioGain()
 	s.SetGain(g[0], g[1], g[2])
+	return s, nil
+}
+
+// radioWalk measures steps from..to of the band: the stereo pilot and how
+// far off whatever is there sits (radioHit), 100 ms per step after two blocks
+// of settling.
+func (d *daemon) radioWalk(s *rtlsdr.Stick, from, to int) ([]radioHit, error) {
 	band := d.radioBand()
-	var hits []radioHit
 	steps := (band.hi-band.lo)/fmStep + 1
-	for i := 0; i < steps; i++ {
+	r := &d.radio
+	var hits []radioHit
+	for i := from; i < to; i++ {
 		hz := band.lo + i*fmStep
 		r.mu.Lock()
 		r.progress = float64(i) / float64(steps)
@@ -597,14 +736,40 @@ func (d *daemon) radioScan(node string) ([]config.RadioStation, error) {
 		}); err != nil {
 			return nil, err
 		}
-		hits = append(hits, radioHit{hz, dem.PilotDB()})
+		hits = append(hits, radioHit{hz, dem.PilotDB(), dem.OffsetHz()})
 	}
-	return pickStations(hits), nil
+	return hits, nil
 }
 
 type radioHit struct {
 	hz    int
 	pilot float64
+	off   float64 // Hz: how far off the step's signal sits (the demodulator's DC)
+}
+
+// radioStickSteps: a search measures this many steps (~0.4 s) before it
+// looks at the stick (radioScanStuck); the rest of the band follows.
+const radioStickSteps = 3
+
+// radioScanStuck tells a stick stuck on one tone (2026-11-30: the same
+// ~10 kHz on every frequency, no station) from the first steps of a search:
+// every one of them more than 5 kHz off (radioStickBad) and no station among
+// them. A station counts by its pilot, whatever its offset reads: the search
+// reads it after 100 ms of the 4 ms tracker, which follows a loud programme's
+// bass (+-10 kHz on a real capture). An empty channel of a healthy stick
+// averages near 0 (real capture: within 3.2 kHz), a stuck tone is read
+// exactly (no modulation) and shows no pilot (the tracker removes it before
+// the pilot is measured).
+func radioScanStuck(hits []radioHit) bool {
+	if len(hits) < radioStickSteps {
+		return false
+	}
+	for _, h := range hits[:radioStickSteps] {
+		if h.pilot >= radioPilotOK || !radioStickBad(h.off, "") {
+			return false
+		}
+	}
+	return true
 }
 
 // pickStations keeps one entry per station: strongest first, a step is

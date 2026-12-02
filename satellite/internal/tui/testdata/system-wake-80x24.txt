@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls  3 Alarms  4 Player  5 Settings [6 System]
+ ╭─ System ───────────╮ ╭─ Wake word history ─────────────────────────────────╮
+ │  1   Logs          │ │  Sensitivity slight   2 recent attempts             │
+ │> 2   Wake word his~│ │                                                     │
+ │  3   Wi-Fi         │ │  > [near ] 02:04:00  Hey Jarvis ♪             scor~ │
+ │  4   Update        │ │    [heard] 02:05:00  Okay Nabu                scor~ │
+ │  5   Login sessions│ │                                                     │
+ │  6   SSH keys      │ │                                                     │
+ │  7   Processes     │ │                                                     │
+ │  8   USB           │ │                                                     │
+ │  9   Home Assistant│ │                                                     │
+ │  10  Wake word mod~│ │                                                     │
+ │  11  Settings back~│ │                                                     │
+ ╰────────────────────╯ │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        ╰─────────────────────────────────────────────────────╯
+
+ ↑↓  choose   Esc  menu   :  command   ?  help   q  quit

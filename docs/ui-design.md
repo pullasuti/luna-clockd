@@ -11,8 +11,9 @@ is the reference implementation: when this file and the gallery disagree, fix on
 The setup-hotspot page (setup.html) has no style choice: it always uses the Luna dark look.
 
 Luna is a per-browser style (Appearance > Style: Classic / Luna, localStorage
-`clockd-style`, `body[data-style=luna]`). Classic is the original look and stays the
-default. The Luna CSS is one block at the end of the `<style>` in index.html; light themes
+`clockd-style`, `body[data-style=luna]`). Luna is the default; Classic is the original
+look, kept as a choice. The Luna CSS lives under `body[data-style=luna]`, mostly in one
+block at the end of the `<style>` in index.html; light themes
 are told apart with `html[data-scheme=light]` (set by applyTheme). Layout rules (rows, button
 weights, help, status lines) apply to both styles; Luna only changes the look. Appearance >
 Digits (Luna only): seven-segment digits on the dashboard only, or also for slider values.
@@ -56,7 +57,7 @@ Digits (Luna only): seven-segment digits on the dashboard only, or also for slid
 
 ## Scales (shared)
 
-- Radius: 4 / 6 / 10 / 14 px / full (`--r-xs` ... `--r-l`, `--r-full`). Luna cards and tiles
+- Radius: 4 / 6 / 10 / 14 px / full (literal values; there are no radius tokens). Luna cards and tiles
   use 14, inputs/buttons/chips/segmented 10.
 - Type: 12 / 13 / 15 / 17 / 22 px. Body 15. Card titles 17 semibold, descriptions 13 `--dim`,
   section labels 12 uppercase `--dim`.
@@ -155,3 +156,13 @@ neutral / attention / error. Keep `--bad` clearly apart from each theme's accent
 - Phone layout details beyond the existing accordion (the gallery's Phone view is 390 px).
 - Night schedule: small group headings (When / Clock face / Night light / Room) if the page
   still reads heavy.
+
+## Folding secondary controls
+
+A card that grew past its first job keeps the everyday controls open and folds the rest
+in `<details class="more fold">`: the summary names what is inside ("Settings for all
+alarms: snooze, ring again, spoken message"); a fold that holds per-item choices opens
+itself when the item uses any of them and its summary then names what is set ("More:
+fade in 2 min, sunrise light"). While open it shows a side line so it reads as one group.
+Work that needs a network call (a list from Home Assistant) starts when the fold opens.
+Example: the Alarms tab (1.7.12).

@@ -24,7 +24,7 @@ Short answers; the details are in the [README](../README.md) and [DETAILS.md](..
 - **clockd updates:** signed packages, from the web UI (System › Update), from Home
   Assistant, or with `install-clock.sh`.
 - **Wake words:** web UI › Voice › More wake words (the ESPHome set and about 900
-  community phrases).
+  community phrases), or your own models in Home Assistant's `custom_wake_words` folder.
 - **Your own programs:** static Linux binaries for arm64 (Go, or C built against musl),
   copied over ssh or adb into `/data/local/`. Don't rely on the clock's own libraries.
 - To start them at boot: `/data/local/clockd/user/boot.sh` (see "Your own programs" in
@@ -118,8 +118,9 @@ Short answers; the details are in the [README](../README.md) and [DETAILS.md](..
     - One tool call per message: wait for each result before the next call (some local
       model servers garble a second call in the same message).
   ```
-- By hand: the clock gives HA four actions:
-  `esphome.<clock>_set_alarm`, `_switch_alarm`, `_delete_alarm` and `_list_alarms`
+- By hand: the clock gives HA five alarm actions:
+  `esphome.<clock>_set_alarm`, `_switch_alarm`, `_delete_alarm`, `_list_alarms` and
+  `_set_alarm_profile`
   (`<clock>` is the clock's name with `-` as `_`). Wrap one in a script and expose the
   script to Assist; a language model (LLM) conversation agent then sees it as a tool, with
   the field descriptions as its parameters:

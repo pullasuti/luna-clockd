@@ -25,12 +25,16 @@ type Model struct {
 	Path      string
 	Author    string
 	Source    string // where it was downloaded from (added in the web UI)
+	HA        bool   // fetched from Home Assistant's custom_wake_words folder
+	SHA256    string // of the .tflite, for models from Home Assistant
 }
 
 type manifest struct {
 	WakeWord  string   `json:"wake_word"`
 	Author    string   `json:"author"`
 	Source    string   `json:"source"`
+	HA        bool     `json:"home_assistant"`
+	SHA256    string   `json:"sha256"`
 	Model     string   `json:"model"`
 	Languages []string `json:"trained_languages"`
 	Micro     struct {
@@ -148,6 +152,8 @@ func LoadDir(dir string) ([]Model, error) {
 			Path:      filepath.Join(dir, m.Model),
 			Author:    m.Author,
 			Source:    m.Source,
+			HA:        m.HA,
+			SHA256:    m.SHA256,
 		})
 	}
 	return out, nil

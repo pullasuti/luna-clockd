@@ -7,6 +7,7 @@ package main
 // the filter from it; nothing per click comes back to the clock.
 
 import (
+	"bytes"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -166,8 +167,9 @@ func (l *musicLib) scan(drive string) {
 		entries = append(entries, e)
 		read++
 	}
-	// the cache keeps this drive's files (another drive's are read again later)
-	if b, err := json.Marshal(entries); err == nil {
+	// the cache keeps this drive's files (another drive's are read again
+	// later); not rewritten when nothing changed (flash writes)
+	if b, err := json.Marshal(entries); err == nil && !sameFile(l.cache, b) {
 		tmp := l.cache + ".tmp"
 		if os.WriteFile(tmp, b, 0o600) == nil {
 			os.Rename(tmp, l.cache)
@@ -216,6 +218,13 @@ var (
 // libGuess fills what the tags lack from the names: the album (and artist,
 // year) from the folder ("Artist - Album (Year)"), the title and track
 // number from the file name.
+// sameFile reports whether the file at p holds exactly b (a rewrite would
+// change nothing).
+func sameFile(p string, b []byte) bool {
+	old, err := os.ReadFile(p)
+	return err == nil && bytes.Equal(old, b)
+}
+
 func libGuess(t libTrack) libTrack {
 	dir := path.Dir(t.Path)
 	base := path.Base(dir)

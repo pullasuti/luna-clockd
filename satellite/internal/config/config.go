@@ -4,14 +4,20 @@
 package config
 
 import (
+	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode"
+
+	"lenovo-satellite/internal/alarms"
 )
 
 // Time sources.
@@ -124,6 +130,25 @@ type Voice struct {
 	AlarmSound string `json:"alarm_sound"`
 	// SnoozeMinutes is how long a snoozed alarm waits (0 = 10).
 	SnoozeMinutes int `json:"snooze_minutes"`
+	// AlarmRepeats is how many times an alarm nobody stops or snoozes rings
+	// again after its 5 minutes, each after the snooze length (0 = once; at
+	// most MaxAlarmRepeats). Timers from Home Assistant ring once.
+	AlarmRepeats int `json:"alarm_repeats"`
+	// AlarmSpeech is the spoken clip played over a ringing alarm's sound
+	// every AlarmSpeechEvery seconds, for alarms that don't say otherwise
+	// (alarms.Alarm Speech and SpeechEvery; cmd/clockd/alarmspeech.go): ""
+	// (none) or "upload:<id>", an uploaded sound.
+	AlarmSpeech string `json:"alarm_speech"`
+	// AlarmSpeechEvery is the seconds between the starts of two clips
+	// (alarms.SpeechEveryMin-SpeechEveryMax; 0 = DefaultAlarmSpeechEvery).
+	AlarmSpeechEvery int `json:"alarm_speech_every"`
+	// AlarmProfiles are the named alarm audio profiles (AlarmProfile), at
+	// most MaxAlarmProfiles, in the user's order; AlarmProfile is the id of
+	// the default one ("" = none). An alarm without its own choice
+	// (alarms.Alarm Profile) rings with the default profile: what it plays
+	// is resolved at ring time (cmd/clockd/alarmprofile.go).
+	AlarmProfiles []AlarmProfile `json:"alarm_profiles"`
+	AlarmProfile  string         `json:"alarm_profile"`
 	// WakeSensitivity: "slight" (the model's cutoff, default), "moderate", "very".
 	WakeSensitivity string `json:"wake_sensitivity"`
 	// WakeEasierPlaying: one sensitivity step easier while the clock plays sound
@@ -154,6 +179,204 @@ type Voice struct {
 }
 
 const DefaultStopCutoff = 0.3
+
+// MaxAlarmRepeats is the most re-rings an unanswered alarm may have
+// (Voice.AlarmRepeats); a file with more (or a negative number) gets the default.
+const MaxAlarmRepeats = 5
+
+// DefaultAlarmSpeechEvery is Voice.AlarmSpeechEvery when unset or out of
+// range (an old file has no such field).
+const DefaultAlarmSpeechEvery = 60
+
+// MaxAlarmProfiles is the most alarm audio profiles a clock keeps.
+const MaxAlarmProfiles = 8
+
+// AlarmProfile is a named set of what a ringing alarm plays with, for the
+// alarms that choose it or, as the default, for every alarm that doesn't
+// say otherwise (Voice.AlarmProfile, alarms.Alarm Profile; resolved at ring
+// time in cmd/clockd/alarmprofile.go: an alarm's own Sound, Fade, Speech
+// and SpeechEvery win). The fields mean what they mean on an alarm, with
+// one difference: a profile's empty Speech says nothing over the sound,
+// where an alarm's empty Speech is the clock's default (Voice.AlarmSpeech).
+type AlarmProfile struct {
+	// ID is 6 lowercase letters and digits, made by the clock when a
+	// profile is saved without one (alarms.ProfileID).
+	ID string `json:"id"`
+	// Name is what the user calls it: 1-30 printable characters, unique
+	// (any case); "none" is reserved (alarms.Alarm Profile).
+	Name string `json:"name"`
+	// Sound is what rings: a timer sound name, "fm:91.2", "usb:/Music/a.mp3"
+	// or "upload:<id>" (an uploaded sound); "" = the clock's timer sound.
+	Sound string `json:"sound,omitempty"`
+	// Fade is the minutes the sound fades in from near silence (1-3); 0 =
+	// the quick 30 s ramp.
+	Fade int `json:"fade,omitempty"`
+	// Speech is the spoken clip over the sound every SpeechEvery seconds:
+	// "upload:<id>" or "" (none).
+	Speech string `json:"speech,omitempty"`
+	// SpeechEvery is the seconds between the starts of two clips
+	// (alarms.SpeechEveryMin-SpeechEveryMax); 0 = the clock's default
+	// (Voice.AlarmSpeechEvery).
+	SpeechEvery int `json:"speech_every,omitempty"`
+	// Volume is the percent of the clock's volume the ring ramps up to
+	// (10-100; 0 = 100).
+	Volume int `json:"volume,omitempty"`
+}
+
+// Clean checks a profile as the web UI or a file gives it and normalises
+// it: the name trimmed, a sound shaped like an alarm's (Clean there; a
+// timer sound by name only when sounds has it, nil = not checked), an
+// upload as speech, the ranges, the volume 0 as 100. An id must have the
+// clock's shape when there is one (one is given on save otherwise).
+func (p AlarmProfile) Clean(sounds map[string]bool) (AlarmProfile, error) {
+	p.Name = strings.TrimSpace(p.Name)
+	if n := []rune(p.Name); len(n) == 0 || len(n) > 30 || !ProfileNameOK(p.Name) {
+		return AlarmProfile{}, fmt.Errorf("name %q: want 1-30 printable characters", p.Name)
+	}
+	if strings.EqualFold(p.Name, alarms.ProfileNone) {
+		return AlarmProfile{}, fmt.Errorf("name %q is reserved (it means no profile)", p.Name)
+	}
+	if p.ID != "" && !alarms.ProfileID(p.ID) {
+		return AlarmProfile{}, fmt.Errorf("id %q: want 6 lowercase letters and digits, or nothing for a new one", p.ID)
+	}
+	if hz, radio := alarms.RadioHz(p.Sound); radio {
+		p.Sound = fmt.Sprintf("fm:%.1f", float64(hz)/1e6)
+	} else if path, usb := strings.CutPrefix(p.Sound, "usb:"); usb {
+		if !strings.HasPrefix(path, "/") || len(path) > 1024 || strings.ContainsRune(path, 0) {
+			return AlarmProfile{}, fmt.Errorf("sound %q: want a file on the USB drive such as usb:/Music/song.mp3", p.Sound)
+		}
+	} else if strings.HasPrefix(p.Sound, "fm:") {
+		return AlarmProfile{}, fmt.Errorf("sound %q: want an FM frequency such as fm:91.2", p.Sound)
+	} else if _, up := strings.CutPrefix(p.Sound, "upload:"); up {
+		if _, ok := alarms.UploadIDOf(p.Sound); !ok {
+			return AlarmProfile{}, fmt.Errorf("sound %q: want upload:<id> with the id the sounds list gives", p.Sound)
+		}
+	} else if p.Sound != "" && sounds != nil && !sounds[p.Sound] {
+		return AlarmProfile{}, fmt.Errorf("unknown sound %q", p.Sound)
+	}
+	if p.Fade < 0 || p.Fade > 3 {
+		return AlarmProfile{}, fmt.Errorf("fade-in %d minutes (want 0-3)", p.Fade)
+	}
+	if p.Speech != "" {
+		if _, ok := alarms.UploadIDOf(p.Speech); !ok {
+			return AlarmProfile{}, fmt.Errorf("speech %q: want upload:<id> with the id the sounds list gives, or nothing for none", p.Speech)
+		}
+	}
+	if e := p.SpeechEvery; e != 0 && (e < alarms.SpeechEveryMin || e > alarms.SpeechEveryMax) {
+		return AlarmProfile{}, fmt.Errorf("speech interval %d seconds (want %d-%d)", e, alarms.SpeechEveryMin, alarms.SpeechEveryMax)
+	}
+	if p.Volume != 0 && (p.Volume < 10 || p.Volume > 100) {
+		return AlarmProfile{}, fmt.Errorf("volume %d %% (want 10-100, or 0 for 100)", p.Volume)
+	}
+	if p.Volume == 0 {
+		p.Volume = 100
+	}
+	return p, nil
+}
+
+// ProfileNameOK: every rune printable (no control characters).
+func ProfileNameOK(s string) bool {
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// CleanProfiles checks a profile list for a save and gives the profiles
+// without one their id: at most MaxAlarmProfiles, each one valid
+// (AlarmProfile.Clean; sounds as there), ids and names unique (names any
+// case). The first wrong one is the error, named by its place.
+func CleanProfiles(l []AlarmProfile, sounds map[string]bool) ([]AlarmProfile, error) {
+	if len(l) > MaxAlarmProfiles {
+		return nil, fmt.Errorf("at most %d profiles", MaxAlarmProfiles)
+	}
+	var b profileBuilder
+	for i, p := range l {
+		if err := b.add(p, sounds); err != nil {
+			return nil, fmt.Errorf("profile %d: %w", i+1, err)
+		}
+	}
+	if b.out == nil {
+		b.out = []AlarmProfile{} // written as [] in the file, not null
+	}
+	return b.out, nil
+}
+
+// loadProfiles reads a file's profiles: a wrong one is dropped (the clock
+// must keep working on a hand-edited file) and the rest kept.
+func loadProfiles(l []AlarmProfile) []AlarmProfile {
+	var b profileBuilder
+	for i, p := range l {
+		if len(b.out) == MaxAlarmProfiles {
+			slog.Warn("config: alarm profiles beyond the maximum dropped", "kept", MaxAlarmProfiles)
+			break
+		}
+		if err := b.add(p, nil); err != nil {
+			slog.Warn("config: alarm profile dropped", "profile", i+1, "name", p.Name, "err", err)
+		}
+	}
+	if b.out == nil {
+		b.out = []AlarmProfile{}
+	}
+	return b.out
+}
+
+// profileBuilder builds a checked list: each addition is checked against
+// the ones already in.
+type profileBuilder struct {
+	out        []AlarmProfile
+	ids, names map[string]bool
+}
+
+func (b *profileBuilder) add(p AlarmProfile, sounds map[string]bool) error {
+	q, err := p.Clean(sounds)
+	if err != nil {
+		return err
+	}
+	if b.ids == nil {
+		b.ids, b.names = map[string]bool{}, map[string]bool{}
+	}
+	if q.ID == "" {
+		q.ID = newProfileID(b.ids)
+	}
+	if b.ids[q.ID] {
+		return fmt.Errorf("id %s twice", q.ID)
+	}
+	if b.names[strings.ToLower(q.Name)] {
+		return fmt.Errorf("the name %q is taken (names count any case alike)", q.Name)
+	}
+	b.ids[q.ID], b.names[strings.ToLower(q.Name)] = true, true
+	b.out = append(b.out, q)
+	return nil
+}
+
+// newProfileID is an id no taken profile has: 6 lowercase letters and
+// digits (alarms.ProfileID).
+func newProfileID(taken map[string]bool) string {
+	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+	for {
+		var b [6]byte
+		rand.Read(b[:]) // crypto/rand: never fails (the program would stop if it could)
+		for i := range b {
+			b[i] = alphabet[int(b[i])%len(alphabet)]
+		}
+		if id := string(b[:]); !taken[id] {
+			return id
+		}
+	}
+}
+
+// Profile is the profile with this id.
+func (v Voice) Profile(id string) (AlarmProfile, bool) {
+	for _, p := range v.AlarmProfiles {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return AlarmProfile{}, false
+}
 
 // StopThreshold is the effective stop word threshold.
 func (v Voice) StopThreshold() float64 {
@@ -279,7 +502,7 @@ func Defaults() Config {
 		NTPIntervalMinutes: 60,
 		WakeWords:          []string{"okay_nabu"},
 		Display:            Display{Enabled: true, Brightness: 10, Clock24h: true, ColonBlink: true, AutoBrightness: true, ScrollMs: 250, BrightnessMin: 1, Eyes: false, StartupAnimation: true, HALostHint: "icon"},
-		Voice:              Voice{WakeSound: true, WakeVote: true, StopWord: true, StopCutoff: DefaultStopCutoff, AlarmSound: "gentle", SnoozeMinutes: 10, WakeSensitivity: "slight", WakeEasierPlaying: true, StartupSound: "arpeggio", MicSource: "webrtc", AttemptClips: true, Shush: false},
+		Voice:              Voice{WakeSound: true, WakeVote: true, StopWord: true, StopCutoff: DefaultStopCutoff, AlarmSound: "gentle", SnoozeMinutes: 10, AlarmRepeats: 2, AlarmSpeechEvery: DefaultAlarmSpeechEvery, AlarmProfiles: []AlarmProfile{}, WakeSensitivity: "slight", WakeEasierPlaying: true, StartupSound: "arpeggio", MicSource: "webrtc", AttemptClips: true, Shush: false},
 		LEDs:               DefaultLEDs(),
 		Sendspin:           Sendspin{Enabled: true, ShowNowPlaying: true},
 		Chime:              Chime{Volume: 40, Quiet: "night", QuietStart: "22:00", QuietEnd: "08:00", NotWhilePlaying: true},
@@ -301,6 +524,7 @@ type Store struct {
 	Path string
 	mu   sync.Mutex
 	cfg  Config
+	last []byte // the file as last read or written: an unchanged config isn't rewritten
 }
 
 // Load reads the file, filling defaults; a missing file is created.
@@ -313,6 +537,7 @@ func Load(path string) (*Store, error) {
 	case err != nil:
 		return nil, err
 	}
+	s.last = data
 	if err := json.Unmarshal(data, &s.cfg); err != nil {
 		// a corrupt config (power cut mid-write) must not brick the clock:
 		// keep the file for inspection, continue from defaults
@@ -344,6 +569,19 @@ func Load(path string) (*Store, error) {
 	if s.cfg.Night.DarkLevel < 1 || s.cfg.Night.DarkLevel > 50 {
 		s.cfg.Night.DarkLevel = 5
 	}
+	if s.cfg.Voice.AlarmRepeats < 0 || s.cfg.Voice.AlarmRepeats > MaxAlarmRepeats {
+		s.cfg.Voice.AlarmRepeats = 2
+	}
+	if e := s.cfg.Voice.AlarmSpeechEvery; e < alarms.SpeechEveryMin || e > alarms.SpeechEveryMax {
+		s.cfg.Voice.AlarmSpeechEvery = DefaultAlarmSpeechEvery // unset in an old file, or out of range
+	}
+	if _, ok := alarms.UploadIDOf(s.cfg.Voice.AlarmSpeech); !ok {
+		s.cfg.Voice.AlarmSpeech = "" // only an uploaded sound can be the default speech
+	}
+	s.cfg.Voice.AlarmProfiles = loadProfiles(s.cfg.Voice.AlarmProfiles)
+	if _, ok := s.cfg.Voice.Profile(s.cfg.Voice.AlarmProfile); !ok {
+		s.cfg.Voice.AlarmProfile = "" // none, or one the file no longer has
+	}
 	if s.cfg.NTPIntervalMinutes <= 0 {
 		s.cfg.NTPIntervalMinutes = 60
 	}
@@ -360,14 +598,32 @@ func (s *Store) Get() Config {
 	defer s.mu.Unlock()
 	c := s.cfg
 	c.WakeWords = append([]string(nil), s.cfg.WakeWords...)
+	c.Voice.AlarmProfiles = append([]AlarmProfile{}, s.cfg.Voice.AlarmProfiles...) // a copy: a caller may edit its list
 	return c
 }
 
-// Update applies fn and saves.
+// Update applies fn and saves (nothing is written when fn changed nothing).
 func (s *Store) Update(fn func(*Config)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fn(&s.cfg)
+	return s.save()
+}
+
+// Apply changes the config in memory only: it counts at once, and the next
+// Update or Save writes it. For settings Home Assistant sends as a stream
+// (a slider, an automation stepping a value): the caller saves once, after
+// the stream settles, instead of on every value.
+func (s *Store) Apply(fn func(*Config)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(&s.cfg)
+}
+
+// Save writes the config unless it is unchanged since the last write.
+func (s *Store) Save() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.save()
 }
 
@@ -376,14 +632,22 @@ func (s *Store) save() error {
 	if err != nil {
 		return err
 	}
+	data = append(data, '\n')
+	if bytes.Equal(data, s.last) {
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return err
 	}
 	tmp := s.Path + ".tmp"
-	if err := writeDurable(tmp, append(data, '\n')); err != nil {
+	if err := writeDurable(tmp, data); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.Path)
+	if err := os.Rename(tmp, s.Path); err != nil {
+		return err
+	}
+	s.last = data
+	return nil
 }
 
 // writeDurable writes and fsyncs before the caller renames: without the fsync,
@@ -409,6 +673,9 @@ func writeDurable(path string, data []byte) error {
 type State struct {
 	Timezone string `json:"timezone"`  // last timezone Home Assistant reported
 	MicMuted bool   `json:"mic_muted"` // software mic mute (survives restarts)
+	// AlarmsOff: every alarm silenced (vacation) without touching the alarm
+	// list (cmd/clockd/alarms.go); the HA switch "All alarms off".
+	AlarmsOff bool `json:"alarms_off,omitempty"`
 	// Volume is the speaker volume 0..1 (nil = never set: 0.5).
 	Volume *float32 `json:"volume,omitempty"`
 	// NightLight is the night light level 0..255 last set by hand or by the
@@ -448,12 +715,19 @@ type RadioStation struct {
 var stateMu sync.Mutex
 
 // UpdateState loads, modifies and saves the state file atomically with respect
-// to other UpdateState calls.
+// to other UpdateState calls. A change that leaves the state as it was is not
+// written (each write is an fsync on the flash).
 func UpdateState(path string, fn func(*State)) error {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	st := LoadState(path)
+	before, _ := json.Marshal(st)
 	fn(&st)
+	if after, _ := json.Marshal(st); bytes.Equal(before, after) {
+		if _, err := os.Stat(path); err == nil {
+			return nil
+		}
+	}
 	return SaveState(path, st)
 }
 

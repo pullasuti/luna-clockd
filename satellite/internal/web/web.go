@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"lenovo-satellite"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/haapi"
 	"lenovo-satellite/internal/wifi"
@@ -85,7 +86,11 @@ func audioType(name string) string {
 }
 
 // radioStall: how long a radio stream write may block before the listener
-// counts as gone (a variable for the tests).
+// counts as gone (a variable for the tests). The deadline only bites once the
+// kernel buffers are full (the socket's send buffer and the client's receive
+// window: MBs with Linux defaults), so a listener that stops reading is gone
+// within radioStall plus those at the stream's rate: about a minute for WAV,
+// two for FLAC. A client that closes is released at once by the context.
 var radioStall = 10 * time.Second
 
 func (s *Server) Handler() http.Handler {
@@ -150,6 +155,12 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.Backend.ShowText(m.Text, m.Repeat)
 		writeJSON(w, map[string]any{"ok": true})
+	})
+	// the license notices built into clockd (footer: Licenses); open like
+	// the page itself
+	mux.HandleFunc("GET /licenses.txt", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, notices.Text())
 	})
 	mux.HandleFunc("GET /api/ha", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"token_set": s.HA.Token() != "", "configured": s.HA.Configured()})
@@ -749,6 +760,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, m.WakeModels())
 	})
 	s.updateRoutes(mux)
+	s.soundRoutes(mux)
 	s.sshRoutes(mux)
 	mux.HandleFunc("GET /api/face", func(w http.ResponseWriter, r *http.Request) {
 		f, ok := s.Backend.(interface{ Face() map[string]any })

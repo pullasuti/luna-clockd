@@ -81,6 +81,8 @@ func (ms *micSource) capture(ctx context.Context, max time.Duration, w io.Writer
 	start := time.Now()
 	end := time.NewTimer(max)
 	defer end.Stop()
+	silent := time.NewTimer(3 * time.Second) // reset per block (a timer per block was ~60 live at once)
+	defer silent.Stop()
 	var bytes int64
 	defer func() {
 		ms.d.log.Info("test capture ended", "seconds", float64(bytes)/(2*captureChannels*localmic.Rate),
@@ -92,13 +94,14 @@ func (ms *micSource) capture(ctx context.Context, max time.Duration, w io.Writer
 			return nil
 		case <-end.C:
 			return nil
-		case <-time.After(3 * time.Second):
+		case <-silent.C:
 			return errors.New("no audio for 3 s (microphone source changed?)")
 		case b := <-chunks:
 			if _, err := w.Write(b); err != nil {
 				return nil // the client went away
 			}
 			bytes += int64(len(b))
+			silent.Reset(3 * time.Second) // Go 1.23+: a value of the old timer never arrives
 			if len(chunks) == 0 {
 				flush()
 			}

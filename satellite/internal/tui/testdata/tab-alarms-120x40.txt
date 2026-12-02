@@ -1,0 +1,40 @@
+ Kitchen clock · clockd 1.7.5                                                                      ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls [3 Alarms] 4 Player  5 Settings  6 System
+ ╭─ Alarms ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Next alarm  tomorrow 07:00 (in 19 h 54 min)                                                                        │
+ │                                                                                                                    │
+ │  > ( ●) 07:00     Mon to Fri                                                                                       │
+ │                                                                                                                    │
+ │   [ New alarm  n ]                                                                                                 │
+ │   [ All alarms off  o ]                                                                                            │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓  choose   ⏎  what to do   space  on/off   :  command   ?  help   q  quit

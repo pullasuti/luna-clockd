@@ -75,7 +75,7 @@ satellite/tools/dump-partitions.sh <adb-serial> backup-<clock-name>
   - `$WIFI_PASSWORD`: the Wi-Fi password without asking (empty = open network). Only the
     derived WPA key is sent to the clock.
 - **Updating:** with a signed release package.
-  - Web UI: System > Update. Choose the file, check what changes, Install and restart.
+  - Web UI: System › Update. Choose the file, check what changes, Install and restart.
   - Online check: "Check for updates online" on the same page (off by default). The clock
     asks GitHub once a day for the latest release and offers to download it; installing
     stays your click.
@@ -91,8 +91,8 @@ satellite/tools/dump-partitions.sh <adb-serial> backup-<clock-name>
   - From source: run `install-clock.sh --build` again. For clockd alone:
     `adb push satellite/build/clockd-arm64 /data/local/clockd/clockd.new`, then
     `adb shell /sbin/busybox sh /data/local/clockd/restart.sh`.
-  - Making packages: `satellite/release.sh` (needs the signing key, see "Release packages"
-    in [docs/notes.md](docs/notes.md)). The notes on the Update page come from
+  - Making packages: `satellite/release.sh` (needs the signing key, see "Release packages and the
+    update engine" in [docs/notes.md](docs/notes.md)). The notes on the Update page come from
     [CHANGELOG.md](CHANGELOG.md).
 - **Back to stock** (by adb):
   - `adb shell rm /data/local/clockd/enabled`, then power-cycle: Cast boots.
@@ -174,8 +174,8 @@ internet or Home Assistant needed:
   Americas and South Korea, or Japan) and Reception (Weak gives the tuner more gain for
   far stations, Strong less when a transmitter nearby makes stations bleed together).
 - The stick goes in the USB socket with System › USB on "USB drive" (a hub is untested).
-  On an unlocked clock a restart switches the socket back to adb, so switch it again
-  after a power cut; a locked clock stays on USB drive.
+  On an unlocked clock a reboot (a power cut) switches the socket back to adb, so switch
+  it again afterwards; a locked clock stays on USB drive.
 
 **Music from a USB drive:** with System › USB on "USB drive" (FAT or ext2-4, mounted
 read-only), Audio › Player › USB drive is a music library: albums with their covers,
@@ -216,9 +216,32 @@ time is known):
 - The alarm button stops one; any other button snoozes it (5-20 minutes).
 - Ten sounds (beeps and short tunes, all generated on the clock), an FM station when
   an RTL-SDR stick is plugged in, or a song from the USB drive (Sound › Music from the
-  USB drive…, then find the song). The song repeats until you stop the alarm. If the
-  drive or the song is missing, or the song doesn't start within 3 seconds, the alarm
-  rings with the timer sound instead, so it always rings.
+  USB drive…, then find the song). The song repeats until you stop the alarm. The clock
+  keeps a copy of the song's first 5 minutes (up to 30 MB for all alarm songs): if the
+  drive or the song is missing, or the song doesn't start within 2 seconds, the copy
+  plays, and without a copy the timer sound, so it always rings.
+- Your own sounds (Alarms › Your sounds), in two lists: Music (an alarm's or a profile's
+  Sound) and Wake-up messages (its Spoken message; a recording you upload or words Home
+  Assistant speaks). Move puts a sound in the other list. Upload an MP3, FLAC or WAV (up
+  to 60 MB), for example music with a recorded wake-up message mixed in (that is music). The
+  clock keeps the first 5 minutes (FLAC and WAV as 24 kHz mono FLAC) in the same 30 MB as
+  the USB song copies. If the file is gone, the alarm rings the timer sound.
+- A spoken message over the alarm (Alarms › Spoken message): a sound from Your sounds is
+  said every 30 s to 5 min while the alarm rings, the alarm sound quieter under it. Set
+  one for all alarms (also those set by voice or Home Assistant) or per alarm. Your
+  sounds › Spoken message has Home Assistant speak your words once with any of its
+  text-to-speech services and keeps the recording, so the alarm needs neither Home
+  Assistant nor the internet when it rings (needs the Home Assistant API token).
+- Alarm profiles (Alarms › Alarm profiles): up to 8 named recipes of sound, fade in,
+  spoken message (and how often) and the loudest the alarm gets (10-100 % of the clock's
+  volume). One can be the default: every alarm follows it unless it chooses another
+  profile or none, also alarms set by voice or Home Assistant. What an alarm sets itself
+  (its sound, fade in, message) wins over the profile. In Home Assistant: the Alarm
+  profile dropdown chooses the default, `_set_alarm_profile` one alarm's.
+- An alarm nobody answers rings for 5 minutes, then snoozes itself and rings again
+  (twice by default; Alarms › Ring again if not answered). Stopping it ends it.
+- All alarms off (Alarms tab, or a Home Assistant switch) silences every alarm for a
+  holiday without changing the list.
 - Optional sunrise: the night light comes up before the alarm when the room is dark.
 - Home Assistant sees the next alarm and can set, switch, delete and list alarms
   ([actions](#home-assistant-actions)).
@@ -234,10 +257,46 @@ alarms, timers or answers. A switch in HA.
 **Night schedule:** fixed times or sunset/sunrise from HA; dims or turns off the face and
 fades the night light; a switch in HA.
 
-**Web UI** on port 80 (Status, Display, Audio, Home Assistant, System): every setting
+**Web UI** on port 80 (Status, Display, Alarms, Audio, Home Assistant, System): every setting
 applies instantly; Wi-Fi scan and switching with fallback; a clock picker for your other
-clocks; a readable live log; login by button (a 4-digit code on the face, approve with the
-action button); colour themes.
+clocks; a readable live log; login by button (a 4-digit code on the face, approve by holding
+the action button for a second); colour themes.
+
+**Terminal UI:** the web UI's tabs in a terminal (Home, Controls, Alarms, Player, Settings,
+System), with keyboard and mouse. Home's clock card mirrors the clock's own display; in
+terminals with Kitty graphics (Ghostty, kitty, WezTerm) `f` shows it as a picture.
+
+## Terminal UI
+
+On the clock itself, over ssh (recommended):
+
+    ssh -t root@<clock-ip> clockd-tui
+
+In an ssh shell on the clock, `clockd-tui` (or `clockd -tui`) works from any directory:
+clockd links itself into `/data/local/clockd/bin`, which is on the ssh PATH (adb's shell
+has its own PATH: use the full path `/data/local/clockd/clockd -tui` there).
+
+A root shell on the clock needs no login: whoever is root there controls the clock anyway.
+clockd serves its API to the TUI on a local socket only root can open
+(`/tmp/clockd-tui.sock`); nothing changes on the network side.
+
+Over adb, put your PC's terminal in raw mode around it. The clocks' adbd is too old to
+set up a terminal for a command, so without this your keys are echoed and only sent on
+Enter:
+
+    stty raw -echo; adb -s <serial> shell -t /data/local/clockd/clockd -tui; stty sane
+
+From a PC with the `clocktui` program (built from `satellite/cmd/clocktui`), over the
+network or an adb forward; this one logs in like a browser (button or Home Assistant):
+
+    clocktui http://<clock-ip>
+    adb -s <serial> forward tcp:18080 tcp:80 && clocktui
+
+Keys: `1`-`6` or Tab for the tabs, arrows to move, Enter to open or change, Esc back,
+`:` for a command palette, `?` for help, `q` to quit. `clockd -tui -h` lists the options
+(`-theme`, `-face text|picture|time`, `-ascii`, `-no-mouse`, ...); `-caps` shows what your
+terminal can do. It adapts by itself: a light theme on a light terminal, true colour,
+plain ASCII on a basic terminal.
 
 ## Home Assistant actions
 
@@ -252,6 +311,7 @@ call (a misspelt colour, an unknown alarm) is logged on the clock (System › Lo
 | `_show_text`, `_clear_text` | scroll a message across the face; drop the messages |
 | `_led_notify`, `_led_clear` | a colour on the status LEDs; end it early |
 | `_set_alarm`, `_switch_alarm`, `_delete_alarm` | add, switch on/off or remove one of the clock's alarms |
+| `_set_alarm_profile` | the alarm profile one alarm uses |
 | `_list_alarms` | the alarms and the next one, as a response |
 
 ### Text on the face
@@ -300,7 +360,8 @@ data:
 | `_set_alarm` | `time` `HH:MM` (24 h); `days` `once` (or empty), `daily`, `weekdays`, `weekends` or day names such as `mon,wed,fri`; `label` (optional, a name to find it by). A new alarm is on, with the default sound and fade |
 | `_switch_alarm` | `alarm` its label or `HH:MM`; `on` true or false |
 | `_delete_alarm` | `alarm` its label or `HH:MM` |
-| `_list_alarms` | none; returns `alarms` (each with `id`, `time`, `on`, and when set `days` as numbers 0 = Sunday to 6 = Saturday, `label`, `sound`, `sunrise`, `fade`) and `next` (`at` as a full date and time, `time`, `label`; empty when no alarm is on) |
+| `_set_alarm_profile` | `alarm` its label or `HH:MM`; `profile` a profile's name, `none` (no profile for this alarm) or empty (the default profile) |
+| `_list_alarms` | none; returns `alarms` (each with `id`, `time`, `on`, and when set `days` as numbers 0 = Sunday to 6 = Saturday, `label`, `sound`, `sunrise`, `fade`, `profile_name`), `next` (`at` as a full date and time, `time`, `label`; empty when no alarm is on) and `default_profile` |
 
 ```yaml
 action: esphome.<clock>_set_alarm
@@ -369,8 +430,9 @@ What is left running: clockd and its helpers (`apmd` for the microphone, `udhcpc
   (DHCP, DNS). Time, weather and voice go through Home Assistant; whether Home Assistant
   itself uses cloud services for speech is its own setting. The one optional exception is
   the update check (System › Update, off by default), which asks GitHub for new versions.
-- **Web UI:** everything is in the clock (icons, fonts, scripts); the page loads nothing
-  from the internet. New browsers are approved with the button on the clock.
+- **Web UI:** everything is in the clock (icons, fonts, scripts). The one fetch from the
+  internet is the community wake word list, which your browser loads from GitHub when you
+  open that list; the clock itself stays offline. New browsers are approved with the button on the clock.
 - **Updates:** signed packages only, checked file by file before anything changes, with
   automatic rollback. You install them (web UI or adb); nothing updates by itself.
 
@@ -424,6 +486,13 @@ are added later from the web UI (Voice › More wake words), which browses the E
 collection and [Tater Totterson's Tater-Wake-Words](https://github.com/TaterTotterson/Tater-Wake-Words)
 (about 900 community phrases, MIT).
 
+Home Assistant 2025.11 and later also hands out the microWakeWord models in its
+`config/custom_wake_words` folder (a `.json` and a `.tflite` with the same name; Home
+Assistant reads the folder when it starts). The clock downloads each one from Home
+Assistant, checks it against the size and SHA-256 Home Assistant sent over the encrypted
+API, and offers it in Home Assistant's wake word list. A model replaced in the folder is
+updated on the clock; one removed from the folder stays until you remove it in the web UI.
+
 By hand, `install-clock.sh` does:
 
 ```sh
@@ -444,7 +513,7 @@ Optional helpers, built into `satellite/build/`:
 
 ssh (dropbear, root, keys only, port 22) starts at boot when
 `/data/local/clockd/ssh/authorized_keys` exists on the clock; there is no password login.
-Licence texts of the built tools: `satellite/tools/toolbox/licenses/`.
+Licence texts of the built tools: `satellite/licenses/` (with `README.txt`: what each file covers and the exact sources).
 
 `install.sh` can be run again at any time: it never touches settings, keys or wake word
 models already on the clock (missing models are added).
@@ -486,7 +555,8 @@ unlock and `install-clock.sh`.
 
 | Path | What |
 |---|---|
-| `satellite/cmd/clockd/` | the daemon: voice pipeline, face, LEDs, buttons, night schedule, web backend |
+| `satellite/cmd/clockd/` | the daemon: voice pipeline, face, LEDs, buttons, night schedule, web backend; `clockd -tui` |
+| `satellite/cmd/clocktui/`, `internal/tui`, `internal/tuicmd` | the terminal UI (PC program and `clockd -tui`) |
 | `satellite/internal/` | packages: `display`, `output` (mixer), `capture`, `localmic`, `wake`, `web` (API + embedded UI), `wifi`, `sendspin`, `config`, `haapi`, `hw`, `timesync`, `release` (signed packages, install engine) |
 | `satellite/device/` | `stage.sh` (PC) and the on-device scripts: `install.sh`, `uninstall.sh`, `start.sh`, `restart.sh`, `setup-ap.sh`, wrappers in `system/` |
 | `satellite/release.sh` | build, stage and sign a release package (`tools/release`: keygen, pack, verify) |
@@ -507,7 +577,7 @@ This is a home-LAN device for now:
   on it, and it closes once the clock is connected. The setup page works only after the
   action button on the clock was held. On an open hotspot the Wi-Fi password typed on the
   page crosses the air unencrypted; set a hotspot password if that matters to you.
-- Internet: none by default. The optional update check (System > Update) talks to GitHub
+- Internet: none by default. The optional update check (System › Update) talks to GitHub
   over HTTPS (`api.github.com` once a day, and the package download from GitHub when you
   ask for it); the package's signature is what makes it trusted, not the download.
 
@@ -520,10 +590,33 @@ This is a home-LAN device for now:
 
 clockd is licensed under the GNU GPL version 3 or later (releases up to 1.0.0: Apache-2.0).
 
+- Go libraries clockd is built on (full license texts in
+  `satellite/THIRD_PARTY_LICENSES`; every license text is built into clockd: Licenses
+  in the web UI footer, `clockd -licenses`, and a notices file beside each release):
+  - [go-esphome-device](https://github.com/ygelfand/go-esphome-device) by Yuri Gelfand
+    (ygelfand, MIT): the ESPHome native API that Home Assistant talks to: the voice
+    satellite, media player, entities, Bluetooth proxy and mDNS. Much of clockd's Home
+    Assistant side rests on it.
+  - [microwakeword](https://github.com/zserge/microwakeword) by Serge Zaitsev (zserge,
+    MIT): the pure-Go microWakeWord engine that runs the wake word models.
+  - [sendspin-go](https://github.com/Sendspin/sendspin-go) (Apache-2.0): the Sendspin
+    (Music Assistant) player.
+  - [yobert/alsa](https://github.com/yobert/alsa) (MIT): ALSA audio without cgo.
+  - [go-mp3](https://github.com/hajimehoshi/go-mp3) by Hajime Hoshi (Apache-2.0),
+    [mewkiz/flac](https://github.com/mewkiz/flac) (Unlicense): MP3 and FLAC decoding.
+  - [zeroconf](https://github.com/libp2p/zeroconf) (MIT), [miekg/dns](https://github.com/miekg/dns)
+    (BSD-3), [gorilla/websocket](https://github.com/gorilla/websocket) (BSD-2),
+    [flynn/noise](https://github.com/flynn/noise) (BSD-3),
+    [flatbuffers](https://github.com/google/flatbuffers) and
+    [icza/bitio](https://github.com/icza/bitio) (Apache-2.0), Go's protobuf and
+    `golang.org/x` modules and standard library (BSD-3).
 - FM radio: the RTL2832U setup follows [librtlsdr](https://osmocom.org/projects/rtl-sdr)
   (osmocom rtl-sdr, GPL-2.0-or-later) by Steve Markgraf, Dimitri Stolnikov and
   contributors. The R820T tuner driver is written from Rafael Micro's R820T2 register
   description. Where the code came from: `docs/radio-provenance.md`.
+- HTTPS: Mozilla's CA certificate list, as published by [curl](https://curl.se/docs/caextract.html)
+  (MPL-2.0, `satellite/internal/certs/cacert.pem`, unmodified), embedded next to the
+  firmware's own list for checking Home Assistant's and GitHub's certificates.
 - Icons: [Lucide](https://lucide.dev) (ISC, `satellite/internal/web/LICENSE-lucide.txt`),
   embedded so nothing loads from the internet.
 - [webrtc-audio-processing](https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing)

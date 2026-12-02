@@ -1,0 +1,12 @@
+ Kitchen clock · clockd 1.7.5
+ 1 Home  2 Controls  3 Alarms [4 Player]
+ ▸ Now playing · Playing: Radio Rock ~
+ ╭─ USB songs ────────────────────────╮
+ │   Song for someone   U2       3:21 │
+ │ > One                U2       4:26 │
+ ╰────────────────────────────────────╯
+ ▸ Stations · 3 stations ──────────────
+
+
+
+ ↑↓  choose   ⏎  play   -/+  tune

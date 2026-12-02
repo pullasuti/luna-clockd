@@ -4,9 +4,12 @@ package main
 // short clip of what the microphone heard is saved (16 kHz mono, after the
 // digital gain — exactly the signal the detector scored), so "why didn't it
 // hear me" can be answered by ear from the web UI's Recent attempts list.
-// The clips live in <state>/clips and are kept capped: the newest clipKeep,
+// The clips live in clipDir and are kept capped: the newest clipKeep,
 // a few MB at most. Nothing leaves the clock; web.go serves one clip per
 // request to a logged-in browser.
+// clipDir is in RAM (/tmp, 32 MB tmpfs): the clips survive a clockd restart
+// but not a reboot, and a busy wake word no longer writes ~100 KB to the
+// flash per attempt (the Recent attempts list is in memory anyway).
 
 import (
 	"encoding/binary"
@@ -25,6 +28,7 @@ const (
 	clipSeconds    = 3          // saved per attempt
 	clipKeep       = 40         // newest clips kept on disk
 	clipNamePrefix = "attempt-" // names sort by time (Unix ms)
+	clipDir        = "/tmp/clockd-clips"
 )
 
 // attemptClips keeps a rolling buffer of the last clipSeconds of detector

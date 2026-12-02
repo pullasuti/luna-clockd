@@ -1,0 +1,12 @@
+ Kitchen clock · clockd 1.7.5
+ 1 Home  2 Controls  3 Alarms  4 Player
+ ╭─ System ───────────────────────────╮
+ │ > 1   Logs                         │
+ │   2   Wake word history            │
+ │   3   Wi-Fi                        │
+ │   4   Update                       │
+ │   5   Login sessions               │
+ ╰────────────────────────────────────╯
+ ▸ Logs ───────────────────────────────
+
+ ↑↓  page   ⏎  open   :  command

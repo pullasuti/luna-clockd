@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls [3 Alarms] 4 Player  5 Settings  6 System
+ ▸ Alarms · 06:30 · 2 alarms ──────────────────────────────────────────────────
+ ╭─ Edit alarm ───────────────────────────────────────────────────────────────╮
+ │                                                                            │
+ │  > Time             06:30                                                  │
+ │    Repeat           Weekdays                                               │
+ │    Label            News                                                   │
+ │    Sunrise light    off                                                    │
+ │    Sound            FM 89.3 MHz                                            │
+ │    Fade in          Quick: louder over 30 s                                │
+ │    Save                                                                    │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+ ↑↓  field   ⏎  change   p  play sound   Esc  close   q  quit

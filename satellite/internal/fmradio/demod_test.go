@@ -117,6 +117,36 @@ func rdsBlock(data uint32, off uint32) uint32 {
 	return data<<10 | (reg&0x3ff ^ off)
 }
 
+// Text scrolled through the name field: the fragments come round equally
+// often, and the name must not follow each one (every change is a state.json
+// write and the name on the face). A name sent more often than the rest wins.
+func TestRDSNameScrolling(t *testing.T) {
+	r := newRDS()
+	frags := []string{"NOW", "PLAYING", "SOME", "SONG"}
+	var changes []string
+	last := ""
+	for round := 0; round < 20; round++ {
+		for _, f := range frags {
+			r.addName(f)
+			if r.name != last {
+				changes = append(changes, r.name)
+				last = r.name
+			}
+		}
+	}
+	if len(changes) != 1 || changes[0] != "NOW" {
+		t.Errorf("name changes %q, want only [NOW]", changes)
+	}
+	// a station name between the fragments (sent more often) takes over
+	for round := 0; round < 30; round++ {
+		r.addName("RADIO X")
+		r.addName(frags[round%len(frags)])
+	}
+	if r.name != "RADIO X" {
+		t.Errorf("name %q, want RADIO X", r.name)
+	}
+}
+
 // the name and PI arrive from a station sending group 0A
 func TestRDSName(t *testing.T) {
 	const pi = 0x6201

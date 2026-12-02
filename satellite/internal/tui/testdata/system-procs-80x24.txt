@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls  3 Alarms  4 Player  5 Settings [6 System]
+ ╭─ System ───────────╮ ╭─ Processes ─────────────────────────────────────────╮
+ │  1   Logs          │ │  11.5 % CPU busy (4 cores) · 80 of 480 MB memory    │
+ │  2   Wake word his~│ │  in use · 2 processes                               │
+ │  3   Wi-Fi         │ │                                                     │
+ │  4   Update        │ │    Process          CPU      Memory    Up           │
+ │  5   Login sessions│ │  > clockd           8.7 %    28 MB     1h 50m       │
+ │  6   SSH keys      │ │    init             0.0 %    2.0 MB    1h 56m       │
+ │> 7   Processes     │ │                                                     │
+ │  8   USB           │ │   [ Show kernel threads and helpers  e ]            │
+ │  9   Home Assistant│ │   [ Show command lines  w ]                         │
+ │  10  Wake word mod~│ │   [ Restart clockd  R ]                             │
+ │  11  Settings back~│ │                                                     │
+ ╰────────────────────╯ │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        ╰─────────────────────────────────────────────────────╯
+
+ ↑↓  choose   ⏎  press   Esc  menu   :  command   ?  help   q  quit

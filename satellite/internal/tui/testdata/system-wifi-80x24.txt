@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls  3 Alarms  4 Player  5 Settings [6 System]
+ ╭─ System ───────────╮ ╭─ Wi-Fi ─────────────────────────────────────────────╮
+ │  1   Logs          │ │  Network home   -45 dBm ▂▄▆█      192.0.2.10        │
+ │  2   Wake word his~│ │                                                     │
+ │> 3   Wi-Fi         │ │  Saved networks, then nearby ones (Enter on one: wh │
+ │  4   Update        │ │  > 0  home  (in use)                                │
+ │  5   Login sessions│ │    1  other                                         │
+ │  6   SSH keys      │ │       cafe  -70 dBm ▂▄    2.4 GHz ch 6  open        │
+ │  7   Processes     │ │       neighbour  -80 dBm       2.4 GHz ch 13  WPA2  │
+ │  8   USB           │ │                                                     │
+ │  9   Home Assistant│ │   [ Scan for networks  s ]                          │
+ │  10  Wake word mod~│ │   [ Other / hidden network…  h ]                    │
+ │  11  Settings back~│ │                                                     │
+ ╰────────────────────╯ │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        ╰─────────────────────────────────────────────────────╯
+
+ ↑↓  choose   ⏎  switch/join/press   Esc  menu   :  command   ?  help   q  quit

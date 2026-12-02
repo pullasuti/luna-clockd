@@ -1,0 +1,12 @@
+
+          Log in to 192.0.2.10:80
+
+          Code 1234 is on the clock's display.
+          Hold its action button (long press) to approve.
+          ·  42 s left
+
+
+
+
+
+ ⏎  code   Esc  back   ?  help   q  quit

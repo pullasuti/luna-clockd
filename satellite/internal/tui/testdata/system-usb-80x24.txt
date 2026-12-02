@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls  3 Alarms  4 Player  5 Settings [6 System]
+ ╭─ System ───────────╮ ╭─ USB ───────────────────────────────────────────────╮
+ │  1   Logs          │ │  USB socket: USB drive mounted                      │
+ │  2   Wake word his~│ │  /dev/sda1                                          │
+ │  3   Wi-Fi         │ │                                                     │
+ │  4   Update        │ │  Pull the drive out to switch back to adb           │
+ │  5   Login sessions│ │  One socket: a USB drive and adb over a cable       │
+ │  6   SSH keys      │ │  exclude each other· A restart always returns to    │
+ │  7   Processes     │ │  adb·                                               │
+ │> 8   USB           │ │                                                     │
+ │  9   Home Assistant│ │ > [ Switch the socket back to adb (unplug Acme USB~ │
+ │  10  Wake word mod~│ │                                                     │
+ │  11  Settings back~│ │                                                     │
+ ╰────────────────────╯ │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        │                                                     │
+                        ╰─────────────────────────────────────────────────────╯
+
+ ↑↓  choose   ⏎  press   Esc  menu   :  command   ?  help   q  quit

@@ -212,7 +212,7 @@ func (d *daemon) chimeLoop(ctx context.Context) {
 			why = "quiet time"
 		case d.dnd.On():
 			why = "do not disturb"
-		case d.out.Busy("alert") || d.out.Busy("voice"):
+		case d.out.Busy("alert") || d.out.Busy(alarmGroup) || d.out.Busy("voice"):
 			why = "something else sounds"
 		case c.NotWhilePlaying && d.out.Busy("media"):
 			why = "media playing"

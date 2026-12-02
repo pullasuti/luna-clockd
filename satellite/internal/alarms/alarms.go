@@ -3,6 +3,8 @@
 package alarms
 
 import (
+	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,35 @@ import (
 // Max is how many alarms a clock keeps.
 const Max = 10
 
+// The seconds between the starts of two speech clips over a ringing alarm
+// (Alarm.SpeechEvery, config Voice.AlarmSpeechEvery).
+const (
+	SpeechEveryMin = 20
+	SpeechEveryMax = 600
+)
+
+// SpeechOff is Alarm.Speech for an alarm that says nothing, whatever the
+// clock's default.
+const SpeechOff = "off"
+
+// ProfileNone is Alarm.Profile for an alarm that uses no audio profile
+// (config AlarmProfile), whatever the clock's default one.
+const ProfileNone = "none"
+
+// ProfileID reports whether id has the shape of a profile's id: 6 lowercase
+// letters and digits, made by the clock (config newProfileID).
+func ProfileID(id string) bool {
+	if len(id) != 6 {
+		return false
+	}
+	for _, c := range []byte(id) {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z') {
+			return false
+		}
+	}
+	return true
+}
+
 // Alarm is one alarm. Days empty = rings once (then turns itself off).
 type Alarm struct {
 	ID      string `json:"id"`
@@ -23,9 +54,24 @@ type Alarm struct {
 	Days    []int  `json:"days,omitempty"` // 0 = Sunday ... 6 = Saturday
 	On      bool   `json:"on"`
 	Label   string `json:"label,omitempty"`
-	Sound   string `json:"sound,omitempty"` // a timer sound name, or "fm:91.2" (the FM radio); "" = the clock's timer sound
+	Sound   string `json:"sound,omitempty"` // a timer sound name, "fm:91.2" (the FM radio), "usb:/Music/song.mp3" (a file on the USB drive) or "upload:<id>" (an uploaded sound, web UI); "" = the clock's timer sound
 	Sunrise bool   `json:"sunrise,omitempty"`
-	Fade    int    `json:"fade,omitempty"` // minutes the sound fades in from near silence (1-3); 0 = the quick 30 s ramp
+	// Speech is a spoken clip played over the sound every SpeechEvery
+	// seconds while the alarm rings (cmd/clockd/alarmspeech.go):
+	// "upload:<id>" (an uploaded sound; the TTS cache stores its clips the
+	// same way), "off" (none for this alarm) or "" = the clock's default
+	// (config Voice.AlarmSpeech).
+	Speech string `json:"speech,omitempty"`
+	// SpeechEvery is the seconds between the starts of two clips
+	// (SpeechEveryMin-SpeechEveryMax); 0 = the clock's default.
+	SpeechEvery int `json:"speech_every,omitempty"`
+	Fade        int `json:"fade,omitempty"` // minutes the sound fades in from near silence (1-3); 0 = the quick 30 s ramp
+	// Profile is the audio profile the alarm rings with (config
+	// AlarmProfiles; resolved at ring time, cmd/clockd/alarmprofile.go):
+	// a profile's id, ProfileNone ("none": no profile, whatever the clock's
+	// default) or "" = the clock's default profile. The alarm's own Sound,
+	// Fade, Speech and SpeechEvery win over the profile's.
+	Profile string `json:"profile,omitempty"`
 	// Skip is a day ("2006-01-02") the alarm does not ring on: "skip the next
 	// one" (a past day is harmless and just never matches again)
 	Skip string `json:"skip,omitempty"`
@@ -133,8 +179,27 @@ func RadioHz(sound string) (int, bool) {
 	return int(f*10+0.5) * 100_000, true
 }
 
+// UploadID reports whether id is an uploaded sound's (web UI): 16 lowercase
+// hex digits, the name of its file in the alarm music directory.
+func UploadID(id string) bool {
+	if len(id) != 16 || strings.ToLower(id) != id {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
+
+// UploadIDOf is the id in an uploaded sound's name ("upload:<id>"); false
+// for any other sound.
+func UploadIDOf(sound string) (string, bool) {
+	id, ok := strings.CutPrefix(sound, "upload:")
+	return id, ok && UploadID(id)
+}
+
 // Clean checks a list from the web UI or Home Assistant: valid times and
-// days, ids given to new alarms, days sorted and unique, at most Max.
+// days, ids given to new alarms, days sorted and unique, at most Max. An
+// uploaded sound must have the "upload:<id>" shape; whether that upload
+// exists is for clockd to say (it knows the directory).
 func (l List) Clean(sounds map[string]bool) (List, error) {
 	if len(l) > Max {
 		return nil, fmt.Errorf("at most %d alarms", Max)
@@ -171,11 +236,30 @@ func (l List) Clean(sounds map[string]bool) (List, error) {
 			}
 		} else if strings.HasPrefix(a.Sound, "fm:") {
 			return nil, fmt.Errorf("alarm %d: sound %q: want an FM frequency such as fm:91.2", i+1, a.Sound)
+		} else if _, up := strings.CutPrefix(a.Sound, "upload:"); up {
+			if _, ok := UploadIDOf(a.Sound); !ok {
+				return nil, fmt.Errorf("alarm %d: sound %q: want upload:<id> with the id the sounds list gives", i+1, a.Sound)
+			}
 		} else if a.Sound != "" && sounds != nil && !sounds[a.Sound] {
 			return nil, fmt.Errorf("alarm %d: unknown sound %q", i+1, a.Sound)
 		}
 		if a.Fade < 0 || a.Fade > 3 {
 			return nil, fmt.Errorf("alarm %d: fade-in %d minutes (want 0-3)", i+1, a.Fade)
+		}
+		// the profile: none, "" (the clock's default) or an id; whether that
+		// profile exists is for clockd to say (it knows the config)
+		if a.Profile != "" && a.Profile != ProfileNone && !ProfileID(a.Profile) {
+			return nil, fmt.Errorf("alarm %d: profile %q: want a profile's id, %s, or nothing for the clock's default", i+1, a.Profile, ProfileNone)
+		}
+		// the speech over the sound: "off", or an uploaded clip of the
+		// "upload:<id>" shape (whether that upload exists is clockd's call)
+		if a.Speech != "" && a.Speech != SpeechOff {
+			if _, ok := UploadIDOf(a.Speech); !ok {
+				return nil, fmt.Errorf("alarm %d: speech %q: want %s or upload:<id> with the id the sounds list gives", i+1, a.Speech, SpeechOff)
+			}
+		}
+		if e := a.SpeechEvery; e != 0 && (e < SpeechEveryMin || e > SpeechEveryMax) {
+			return nil, fmt.Errorf("alarm %d: speech interval %d seconds (want %d-%d)", i+1, e, SpeechEveryMin, SpeechEveryMax)
 		}
 		if _, err := time.Parse(time.DateOnly, a.Skip); a.Skip != "" && err != nil {
 			return nil, fmt.Errorf("alarm %d: skip %q: want a date such as 2026-11-24", i+1, a.Skip)
@@ -215,18 +299,23 @@ func Load(path string) (List, error) {
 }
 
 // Save writes the list durably (data synced before the rename: UBIFS can
-// otherwise leave a zero-byte file after a power cut).
+// otherwise leave a zero-byte file after a power cut). A list that is what
+// the file already holds is not written again (each write is on the flash).
 func Save(path string, l List) error {
 	if l == nil {
 		l = List{}
 	}
 	data, _ := json.MarshalIndent(l, "", "  ")
+	data = append(data, '\n')
+	if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) {
+		return nil
+	}
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(append(data, '\n')); err != nil {
+	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
 	}

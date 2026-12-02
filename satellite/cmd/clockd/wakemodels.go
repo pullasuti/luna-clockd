@@ -59,6 +59,20 @@ func (d *daemon) activeWakeIDs() []string {
 
 // installModel checks and stores a model under id.
 func (d *daemon) installModel(id string, manifestJSON, tflite []byte, source string) (wake.Model, error) {
+	return d.storeModel(id, manifestJSON, tflite, modelOrigin{source: source})
+}
+
+// modelOrigin says where a model came from and how to store it.
+type modelOrigin struct {
+	source  string
+	phrase  string // overrides the manifest's (Home Assistant's selects hold phrases)
+	ha      bool   // from Home Assistant's custom_wake_words folder
+	sha256  string // of the .tflite (Home Assistant models)
+	replace bool   // swap an installed Home Assistant model for a new version
+	check   func(wake.Model) error
+}
+
+func (d *daemon) storeModel(id string, manifestJSON, tflite []byte, o modelOrigin) (wake.Model, error) {
 	if !modelID.MatchString(id) {
 		return wake.Model{}, fmt.Errorf("bad model name %q (a-z, 0-9 and _)", id)
 	}
@@ -69,7 +83,7 @@ func (d *daemon) installModel(id string, manifestJSON, tflite []byte, source str
 		return wake.Model{}, fmt.Errorf("the model file is %d bytes; expected up to %d", len(tflite), maxModelBytes)
 	}
 	for _, m := range d.models() {
-		if m.ID == id {
+		if m.ID == id && !(o.replace && m.HA) {
 			return wake.Model{}, fmt.Errorf("%q is already installed", id)
 		}
 	}
@@ -77,7 +91,15 @@ func (d *daemon) installModel(id string, manifestJSON, tflite []byte, source str
 	if err != nil {
 		return wake.Model{}, err
 	}
-	m.Source = source
+	if o.check != nil {
+		if err := o.check(m); err != nil {
+			return wake.Model{}, err
+		}
+	}
+	m.Source, m.HA, m.SHA256 = o.source, o.ha, o.sha256
+	if o.phrase != "" {
+		m.Phrase = o.phrase
+	}
 	final := m.Path
 	tmp := filepath.Join(d.modelsDir, "."+id+".tflite.new")
 	if err := os.WriteFile(tmp, tflite, 0o600); err != nil {
@@ -90,25 +112,47 @@ func (d *daemon) installModel(id string, manifestJSON, tflite []byte, source str
 	}
 	// a plain microWakeWord v2 manifest, whatever format came in
 	man := map[string]any{
-		"type": "micro", "version": 2, "wake_word": m.Phrase, "author": m.Author, "source": source,
+		"type": "micro", "version": 2, "wake_word": m.Phrase, "author": m.Author, "source": m.Source,
 		"model": id + ".tflite", "trained_languages": m.Languages,
 		"micro": map[string]any{"probability_cutoff": m.Cutoff, "sliding_window_size": m.Window, "feature_step_size": m.StepMs},
 	}
+	if m.HA {
+		man["home_assistant"], man["sha256"] = true, m.SHA256
+	}
 	b, _ := json.MarshalIndent(man, "", "  ")
-	if err := os.Rename(tmp, final); err != nil {
+	manPath := filepath.Join(d.modelsDir, id+".json")
+	if err := os.WriteFile(manPath+".new", append(b, '\n'), 0o600); err != nil {
 		os.Remove(tmp)
 		return wake.Model{}, err
 	}
-	if err := os.WriteFile(filepath.Join(d.modelsDir, id+".json"), append(b, '\n'), 0o600); err != nil {
-		os.Remove(final)
+	if err := os.Rename(tmp, final); err != nil {
+		os.Remove(tmp)
+		os.Remove(manPath + ".new")
+		return wake.Model{}, err
+	}
+	if err := os.Rename(manPath+".new", manPath); err != nil {
+		os.Remove(manPath + ".new")
+		if !o.replace {
+			os.Remove(final)
+		}
 		return wake.Model{}, err
 	}
 	m.Path = final
 	d.modelsMu.Lock()
-	d.allModels = append(d.allModels, m)
+	if i := slices.IndexFunc(d.allModels, func(x wake.Model) bool { return x.ID == id }); i >= 0 {
+		d.allModels[i] = m
+	} else {
+		d.allModels = append(d.allModels, m)
+	}
 	d.modelsMu.Unlock()
 	d.modelsChanged()
-	d.log.Info("wake word installed", "id", id, "phrase", m.Phrase, "cutoff", m.Cutoff, "source", source)
+	if active := d.activeWakeIDs(); o.replace && slices.Contains(active, id) {
+		// the running detector still holds the old version
+		if err := d.loadDetectors(active); err != nil {
+			d.log.Warn("wake word reload", "id", id, "err", err)
+		}
+	}
+	d.log.Info("wake word installed", "id", id, "phrase", m.Phrase, "cutoff", m.Cutoff, "source", m.Source, "replaced", o.replace)
 	return m, nil
 }
 

@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls [3 Alarms] 4 Player  5 Settings  6 System
+ ╭─ Alarms ───────────────────────────────────────────────────────────────────╮
+ │ Snoozed  Rings again tomorrow 07:15 (in 20 h 9 min)                        │
+ │                                                                            │
+ │    ( ●) 07:00     Mon to Fri                                               │
+ │  > (○ ) 09:30     Sat and Sun · Slow                                       │
+ │                                                                            │
+ │   [ New alarm  n ]                                                         │
+ │   [ All alarms off  o ]                                                    │
+ │   [ Cancel the snooze  u ]                                                 │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓  choose   ⏎  what to do   space  on/off   :  command   ?  help   q  quit

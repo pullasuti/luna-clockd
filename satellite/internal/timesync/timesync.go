@@ -89,3 +89,23 @@ func Set(t time.Time) error {
 	tv := unix.NsecToTimeval(t.UnixNano())
 	return unix.Settimeofday(&tv)
 }
+
+// RTCDevice is the clock's real-time clock: aml_vrtc, no battery. It keeps
+// counting across a soft reboot (the kernel sets the system clock from it at
+// boot) but starts at 2015-01-01 after a power cut, and nothing writes it on
+// its own. Writing it touches no flash.
+const RTCDevice = "/dev/rtc0"
+
+// WriteRTC sets the real-time clock to t (UTC, whole seconds).
+func WriteRTC(dev string, t time.Time) error {
+	fd, err := unix.Open(dev, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	u := t.UTC()
+	return unix.IoctlSetRTCTime(fd, &unix.RTCTime{
+		Sec: int32(u.Second()), Min: int32(u.Minute()), Hour: int32(u.Hour()),
+		Mday: int32(u.Day()), Mon: int32(u.Month()) - 1, Year: int32(u.Year()) - 1900,
+	})
+}

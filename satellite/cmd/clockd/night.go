@@ -173,6 +173,15 @@ func (n *nightCtl) tick() {
 		n.lastDesired = desired
 	}
 	n.mu.Unlock()
+	if changed {
+		// a hand change still waiting goes out first: hold reads the saved
+		// level as the day level it hands back, and the fade's own save must
+		// be the last word. Only here (a few times a day), not on every tick:
+		// a waiting change keeps its write window otherwise.
+		if lvl, ok := n.d.nlSaver.Flush(); ok {
+			st.NightLight = lvl
+		}
+	}
 	if changed && takes && !st.NightLightHeld {
 		n.hold(st.NightLight)
 	}
@@ -311,13 +320,16 @@ func (d *daemon) setNightLight(level int) {
 }
 
 // setNightLightByHand is a user change (web UI / HA): it stops any fade and
-// sticks until the schedule next changes its mind.
+// sticks until the schedule next changes its mind. The light takes the level
+// at once; nlSaver saves it like the volume (Home Assistant sends a
+// brightness slider or an automation stepping it as a stream, and each value
+// used to write state.json).
 func (d *daemon) setNightLightByHand(level int) {
 	if d.night != nil {
 		d.night.cancelFade()
 	}
 	d.setNightLight(level)
-	d.saveNightLight(level)
+	d.nlSaver.Set(level)
 }
 
 // saveNightLight remembers the intended level across restarts.

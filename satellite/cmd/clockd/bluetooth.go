@@ -325,6 +325,8 @@ func (s *btSession) bringUp() error {
 			alive = true
 			break
 		}
+		tty.Close() // not this one's turn: the next try opens its own
+		tty = nil
 		d.log.Info("bluetooth: port not answering yet after the reopen", "try", try+1)
 	}
 	if !alive {

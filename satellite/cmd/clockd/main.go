@@ -9,6 +9,10 @@
 package main
 
 import (
+	"crypto/tls"
+	"errors"
+	"lenovo-satellite/internal/tuicmd"
+
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -36,6 +40,8 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 	"github.com/ygelfand/go-esphome-device/mdns"
 
+	"lenovo-satellite"
+	"lenovo-satellite/internal/certs"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/haapi"
 	"lenovo-satellite/internal/output"
@@ -45,7 +51,7 @@ import (
 	"lenovo-satellite/internal/wifi"
 )
 
-const version = "1.7.0"
+const version = "1.8.0"
 
 type state int
 
@@ -101,62 +107,75 @@ type daemon struct {
 	modelsMu    sync.Mutex
 	allModels   []wake.Model // wake words (not the stop word); see models()
 	modelsDir   string
+	haWake      haWakeWords // models offered by Home Assistant (hawakewords.go)
 	continueReq bool
 	ttsVoice    *output.Voice
 	alarm       *output.Voice
-	alarmID     string          // the clock alarm ringing in alarm ("" = a timer)
-	alarms      *alarmCtl       // the clock's own alarms
-	alarmUI     *alarmUI        // setting them on the clock (alarmset.go)
-	sleep       *sleepCtl       // sleep sounds + sleep timer (sleep.go)
-	ssh         *sshCtl         // dropbear and its keys (ssh.go)
-	dlna        *dlnaCtl        // DLNA media server and renderer (dlna.go)
-	chimeSel    *esphome.Select // the "Hourly chime" dropdown (chime.go)
-	media       *output.Voice
-	mediaName   string     // what d.media is (URL or drive path), for the status page
-	mediaSrc    string     // where d.media comes from: fm, usb, dlna, url (Home Assistant), sleep
-	ssNow       string     // Music Assistant's "artist - title" (Sendspin metadata)
-	usbQ        *usbQueue  // the USB drive folder being played through, if any
-	usbPaused   *usbPaused // that folder paused, with where it stopped
-	usbShuffle  bool       // player options, remembered across folders (d.mu)
-	usbRepeat   repeatMode // d.mu
-	auth        *web.Auth
-	sendspin    *sendspin.Player
-	bt          *bluetoothCtl
-	micGain     micGain
-	amb         *ambient
-	night       *nightCtl
-	dnd         *dndCtl
-	fw          *firmware      // the Firmware update entity in Home Assistant
-	playDown    time.Time      // action button press time (long press approves a web login)
-	playUsed    bool           // that press was consumed by the long-press action
-	haSeen      time.Time      // last time Home Assistant was connected (or clockd start)
-	volStop     chan struct{}  // stops volume-button auto-repeat
-	volSave     *time.Timer    // debounced save of the volume
-	speaking    bool           // the response audio has started (thinking before that)
-	stopDet     *wake.Detector // "stop" word, active while something is sounding
-	soundSince  time.Time      // mic goroutine: when the current sound started (zero: silent)
-	dipUntil    time.Time      // mic goroutine: music is turned down to listen closer until then
-	nearMisses  map[*wake.Detector]*nearMiss
-	stopNM      nearMiss      // stop word near misses (mic goroutine only)
-	wakeHist    wakeHistory   // recent attempts for the web UI
-	clips       *attemptClips // a short clip per attempt (mic goroutine + its writers)
-	echo        echoMeter     // leftover-echo log line after each sound (mic goroutine)
-	hwMuted     bool          // hardware mic switch
-	softMuted   bool          // web UI / Home Assistant mute
-	announcing  bool
-	annCancel   bool
-	statePath   string
-	mediaBuf    *output.Buffer
-	ttsPCM      []byte
-	muted       bool
-	face        *face
-	setup       *setupMode
-	micMu       sync.Mutex  // serializes onMic
-	resetDets   atomic.Bool // endTurn: reset the detectors on the mic goroutine
-	music       mediaLevel  // the music's level: turn, announcement, mute and dip ask here
-	turn        uint64      // counts turns (d.mu): a finished run only ends its own turn
-	annN        int         // announcements playing (announcing = annN > 0)
-	nullHold    atomic.Bool // the music is turned down for a voice: the two-mic null must not learn
+	alarmID     string // the clock alarm ringing in alarm ("" = a timer)
+	// lastStop and alarmEnded: when a stop was last pressed and a ring last
+	// ended by itself; a stop within endGrace of the end stops the re-ring
+	lastStop, alarmEnded time.Time
+	speech               *output.Voice   // the spoken clip over a ringing alarm just now (alarmspeech.go; nil between clips)
+	alarmStage           *gainStage      // the ringing sound's gain stage: the speech layer ducks it (alarmspeech.go)
+	preview              *previewVoice   // an uploaded sound's preview from the web UI (alert group; a new one fades it out, alarmsound.go)
+	alarms               *alarmCtl       // the clock's own alarms
+	alarmUI              *alarmUI        // setting them on the clock (alarmset.go)
+	sleep                *sleepCtl       // sleep sounds + sleep timer (sleep.go)
+	ssh                  *sshCtl         // dropbear and its keys (ssh.go)
+	dlna                 *dlnaCtl        // DLNA media server and renderer (dlna.go)
+	chimeSel             *esphome.Select // the "Hourly chime" dropdown (chime.go)
+	profiles             profileSelect   // the "Alarm profile" dropdown (alarmprofile.go)
+	media                *output.Voice
+	mediaName            string     // what d.media is (URL or drive path), for the status page
+	mediaSrc             string     // where d.media comes from: fm, usb, dlna, url (Home Assistant), sleep
+	ssNow                string     // Music Assistant's "artist - title" (Sendspin metadata)
+	usbQ                 *usbQueue  // the USB drive folder being played through, if any
+	usbPaused            *usbPaused // that folder paused, with where it stopped
+	usbShuffle           bool       // player options, remembered across folders (d.mu)
+	usbRepeat            repeatMode // d.mu
+	auth                 *web.Auth
+	sendspin             *sendspin.Player
+	bt                   *bluetoothCtl
+	micGain              micGain
+	amb                  *ambient
+	night                *nightCtl
+	dnd                  *dndCtl
+	fw                   *firmware       // the Firmware update entity in Home Assistant
+	playDown             time.Time       // action button press time (long press approves a web login)
+	playUsed             bool            // that press was consumed by the long-press action
+	haSeen               time.Time       // last time Home Assistant was connected (or clockd start)
+	volStop              chan struct{}   // stops volume-button auto-repeat
+	volSaver             *saver[float32] // paces the volume's save (setVolume); initSavers
+	ledSaver             *saver[int]     // the LED brightness's (setLEDBrightness)
+	nlSaver              *saver[int]     // the night light level's (setNightLightByHand)
+	speaking             bool            // the response audio has started (thinking before that)
+	stopDet              *wake.Detector  // "stop" word, active while something is sounding
+	soundSince           time.Time       // mic goroutine: when the current sound started (zero: silent)
+	dipUntil             time.Time       // mic goroutine: music is turned down to listen closer until then
+	nearMisses           map[*wake.Detector]*nearMiss
+	stopNM               nearMiss      // stop word near misses (mic goroutine only)
+	wakeHist             wakeHistory   // recent attempts for the web UI
+	clips                *attemptClips // a short clip per attempt (mic goroutine + its writers)
+	echo                 echoMeter     // leftover-echo log line after each sound (mic goroutine)
+	hwMuted              bool          // hardware mic switch
+	softMuted            bool          // web UI / Home Assistant mute
+	announcing           bool
+	annCancel            bool
+	statePath            string
+	tk                   *timeKeeper  // nil in tests: timeOK falls back to the year
+	haq                  *haQueue     // sends for the mic goroutine (haconn.go); nil in tests
+	haPeer               atomic.Value // string: where the API connection comes from
+	mediaBuf             *output.Buffer
+	ttsPCM               []byte
+	muted                bool
+	face                 *face
+	setup                *setupMode
+	micMu                sync.Mutex  // serializes onMic
+	resetDets            atomic.Bool // endTurn: reset the detectors on the mic goroutine
+	music                mediaLevel  // the music's level: turn, announcement, mute and dip ask here
+	turn                 uint64      // counts turns (d.mu): a finished run only ends its own turn
+	annN                 int         // announcements playing (announcing = annN > 0)
+	nullHold             atomic.Bool // the music is turned down for a voice: the two-mic null must not learn
 	// both volume buttons (setup hotspot combination)
 	volUpDown, volDnDown, comboOn bool
 	comboAt                       time.Time
@@ -178,6 +197,23 @@ type daemon struct {
 }
 
 func main() {
+	// every certificate check trusts Mozilla's CA list as well as the
+	// firmware's 2021 one (haapi, the update check)
+	haapi.Roots = certs.Pool
+	// clockd -tui: the terminal UI against the clockd already running on
+	// this clock (its local socket; root needs no login), never a second daemon
+	if len(os.Args) > 1 && (os.Args[1] == "-tui" || os.Args[1] == "--tui") {
+		os.Exit(tuicmd.Main("clockd -tui", os.Args[2:], version, "unix:"+web.LocalSocket))
+	}
+	// clockd -licenses: the license notices built into this binary
+	if len(os.Args) > 1 && (os.Args[1] == "-licenses" || os.Args[1] == "--licenses") {
+		fmt.Print(notices.Text())
+		return
+	}
+	// clockd-tui (bin/clockd-tui links here, cmdlink.go): the same, shorter
+	if filepath.Base(os.Args[0]) == "clockd-tui" {
+		os.Exit(tuicmd.Main("clockd-tui", os.Args[1:], version, "unix:"+web.LocalSocket))
+	}
 	var (
 		name      = flag.String("name", "", "device name (hostname Home Assistant sees; default: chosen once, see names.go)")
 		friendly  = flag.String("friendly", "", "friendly name (default: chosen once)")
@@ -238,6 +274,7 @@ func main() {
 		cfg.Update(func(c *config.Config) { c.WakeWords = strings.Split(*wakeIDs, ",") })
 	}
 	tk := newTimeKeeper(log, cfg, filepath.Join(*stateDir, "state.json"))
+	tk.boot()
 
 	_, keyErr := os.Stat(filepath.Join(*stateDir, "api.key"))
 	mac := macAddress()
@@ -290,9 +327,13 @@ func main() {
 		chimeTick:  output.Tone(-20, [2]float64{1500, 25}),
 	}
 	d.music.apply = func(g float32) { d.out.SetGroupGain("media", g) }
+	d.haq = newHAQueue(log)
 	d.cfg = cfg
 	d.statePath = tk.statePath
-	d.clips = newAttemptClips(log, filepath.Join(*stateDir, "clips"))
+	d.tk = tk
+	d.initSavers()
+	d.clips = newAttemptClips(log, clipDir)
+	go os.RemoveAll(filepath.Join(*stateDir, "clips")) // where 1.7.1 and older kept them (flash)
 	d.softMuted = config.LoadState(d.statePath).MicMuted
 	d.muted = d.softMuted
 	if err := d.setActiveWakeWords(cfg.Get().WakeWords); err != nil {
@@ -309,7 +350,8 @@ func main() {
 	}
 
 	srv := &esphome.Server{
-		Addr: *addr,
+		Addr:         *addr,
+		WriteTimeout: apiWriteTimeout,
 		Info: esphome.Info{
 			Name:         *name,
 			FriendlyName: *friendly,
@@ -373,6 +415,7 @@ func main() {
 
 	ents := esphome.NewEntities()
 	haMgr := &haapi.Manager{Cfg: cfg, TokenPath: filepath.Join(*stateDir, "ha_token")}
+	mediaPin = func() string { return haapi.NormalizeFingerprint(cfg.Get().HA.TLSFingerprint) }
 	wx := &weather{log: log, cfg: cfg, ha: haMgr}
 	d.wx = wx
 	d.amb = &ambient{d: d}
@@ -396,7 +439,7 @@ func main() {
 	d.face.haDown = d.haDown
 	d.face.sleepLeft = d.sleep.left
 	d.esp, d.ents = srv, ents
-	if err := ents.Add(append([]esphome.Entity{d.player, wx.entitySelect(), d.amb.entity(), d.night.entity(), d.dnd.entity(), d.fw.ent}, append(append(d.buildPeripherals(), d.sleep.entities()...), d.chimeEntity())...)...); err != nil {
+	if err := ents.Add(append([]esphome.Entity{d.player, wx.entitySelect(), d.amb.entity(), d.night.entity(), d.dnd.entity(), d.fw.ent}, append(append(d.buildPeripherals(), d.sleep.entities()...), d.chimeEntity(), d.alarmProfileEntity())...)...); err != nil {
 		fatal(err)
 	}
 	if len(config.LoadState(d.statePath).RadioStations) > 0 {
@@ -470,7 +513,15 @@ func main() {
 	go d.chimeLoop(ctx)
 	go d.runButtons(ctx)
 	d.updateLEDs()
-	defer func() { stop(); <-faceDone; <-micDone }() // blank the display, give iot_audio back
+	defer func() {
+		stop()
+		<-faceDone      // blank the display
+		<-micDone       // give iot_audio back, save the two-mic null
+		d.flushSavers() // a change in its 2 s, or held for its window, must survive the restart
+		if d.auth != nil {
+			d.auth.Flush()
+		}
+	}()
 	go func() {
 		ch := make(chan os.Signal, 1)
 		signal.Notify(ch, syscall.SIGUSR1)
@@ -484,6 +535,7 @@ func main() {
 	// Wi-Fi: wpa_supplicant's control socket; its events drive the DHCP renew
 	// and the mDNS advertiser. Back to the vendor wpa_cli:
 	// touch /data/local/clockd/use-wpa_cli
+	go watchWifiChip(ctx, log)
 	wm := wifi.New()
 	wm.Log = log
 	if _, err := os.Stat(filepath.Join(*stateDir, "use-wpa_cli")); err == nil {
@@ -500,7 +552,7 @@ func main() {
 		d.restart = stop
 		tk.restart = stop
 		wb := &webBackend{d: d, tk: tk, started: time.Now(), restart: stop, dir: *stateDir,
-			name: *name, friendly: *friendly, apiAddr: *addr, apiKey: psk.String()}
+			name: *name, friendly: *friendly, apiAddr: *addr, apiKey: psk.String(), ha: haMgr}
 		// a drive plugged in while the socket is in drive mode: "usb" on the
 		// face, then "err" when it has no filesystem the clock can read
 		wb.lib = &musicLib{cache: filepath.Join(*stateDir, "library.json"), log: log}
@@ -512,7 +564,9 @@ func main() {
 		})
 		go func() { // index a mounted drive's music without waiting for the page
 			for {
-				wb.lib.ensure(wb.usb.Drive())
+				drive := wb.usb.Drive()
+				wb.lib.ensure(drive)
+				d.alarms.copies.ensure(drive) // the alarm music copies wait for a drive
 				select {
 				case <-ctx.Done():
 					return
@@ -551,6 +605,12 @@ func main() {
 		go func() {
 			if err := ws.Run(); err != nil {
 				log.Error("web UI stopped", "err", err)
+			}
+		}()
+		cmdLink(*stateDir, log)
+		go func() { // clockd -tui in a shell on the clock (web/local.go)
+			if err := ws.RunLocal(web.LocalSocket); err != nil {
+				log.Warn("local socket for clockd -tui not available", "err", err)
 			}
 		}()
 	}
@@ -673,7 +733,11 @@ func main() {
 		"wake", c.WakeWords, "models", len(models), "time_source", c.TimeSource,
 		"ntp_server", c.NTPServer, "local_time", tk.Now().Format("2006-01-02 15:04:05 MST"))
 	go watchUpdate(ctx, log, *stateDir, func() error { return d.healthy(*webAddr) })
-	if err := srv.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		fatal(err)
+	}
+	if err := srv.Serve(ctx, apiListener{Listener: ln, peer: &d.haPeer}); err != nil && ctx.Err() == nil {
 		fatal(err)
 	}
 }
@@ -693,6 +757,12 @@ func (d *daemon) setActiveWakeWords(ids []string) error {
 	if len(cur) > 0 && slices.Equal(cur, trimmed(ids)) {
 		return nil
 	}
+	return d.loadDetectors(ids)
+}
+
+// loadDetectors builds fresh detectors for ids (also when they are the
+// running ones: a replaced model file needs that).
+func (d *daemon) loadDetectors(ids []string) error {
 	var dets []*wake.Detector
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
@@ -886,9 +956,11 @@ func (d *daemon) onMic(s []int16) {
 				binary.LittleEndian.PutUint16(buf[i*2:], uint16(v))
 			}
 		}
-		if err := d.sat.SendAudio(buf); err != nil {
-			d.log.Debug("send audio", "err", err)
-		}
+		d.haSend(func() {
+			if err := d.sat.SendAudio(buf); err != nil {
+				d.log.Debug("send audio", "err", err)
+			}
+		})
 	}
 }
 
@@ -1070,13 +1142,13 @@ func (d *daemon) buildSatellite() *esphome.VoiceSatellite {
 	}
 	v.OnSubscribed = func(on bool) { d.log.Info("Home Assistant voice subscription", "subscribed", on) }
 	v.OnSetActiveWakeWords = func(ids []string) {
-		if err := d.setActiveWakeWords(ids); err != nil {
-			d.log.Warn("set wake words", "err", err)
-		} else {
-			d.log.Info("active wake words", "ids", ids)
-			d.cfg.Update(func(c *config.Config) { c.WakeWords = ids })
+		// a word from Home Assistant's folder may still be downloading
+		if ids = d.haWantWakeWords(ids); len(ids) == 0 {
+			return
 		}
+		d.applyWakeWordsFromHA(ids)
 	}
+	v.OnExternalWakeWords = d.onHAWakeWords
 	v.OnStartRequestAccepted = func(port uint32, isErr bool) {
 		if isErr {
 			d.log.Warn("Home Assistant refused the turn")
@@ -1088,6 +1160,19 @@ func (d *daemon) buildSatellite() *esphome.VoiceSatellite {
 	v.OnAnnounce = d.onAnnounce
 	v.OnTimer = d.onTimer
 	return v
+}
+
+// applyWakeWordsFromHA switches to the wake words Home Assistant picked and
+// saves them.
+func (d *daemon) applyWakeWordsFromHA(ids []string) {
+	if err := d.setActiveWakeWords(ids); err != nil {
+		d.log.Warn("set wake words", "err", err)
+		return
+	}
+	d.log.Info("active wake words", "ids", ids)
+	if d.cfg != nil {
+		d.cfg.Update(func(c *config.Config) { c.WakeWords = ids })
+	}
 }
 
 func (d *daemon) onPipelineEvent(e esphome.PipelineEvent) {
@@ -1151,8 +1236,12 @@ func (d *daemon) playTTS(u string) {
 	d.speaking = true
 	d.mu.Unlock()
 	go func() {
-		if err := fetchAudio(d.log, u, buf, 2*time.Minute); err != nil {
+		if err := fetchAudioVia(d.log, u, d.haPeerIP(), buf, 2*time.Minute); err != nil {
 			d.log.Warn("TTS playback", "err", err)
+			if w, _ := buf.Progress(); w == 0 { // nothing heard: say so instead of silence
+				d.out.Play(output.NewSamples(d.chimeError, 0), 1, "alert")
+				d.flashError()
+			}
 		}
 	}()
 }
@@ -1231,6 +1320,9 @@ func (d *daemon) onAnnounce(a esphome.Announce) {
 		d.mu.Lock()
 		if d.annN++; d.annN == 1 {
 			d.announcing, d.annCancel = true, false
+			// a ringing alarm or timer goes down too, so an HA automation
+			// can speak over it (also one that starts during the announcement)
+			d.out.SetGroupGain(alarmGroup, duckGain)
 		}
 		d.mu.Unlock()
 		d.music.set(lvlAnnounce, duckGain)
@@ -1244,7 +1336,7 @@ func (d *daemon) onAnnounce(a esphome.Announce) {
 			}
 			buf := output.NewBuffer(5)
 			v := d.out.Play(buf, 1, "voice")
-			if err := fetchAudio(d.log, u, buf, time.Minute); err != nil {
+			if err := fetchAudioVia(d.log, u, d.haPeerIP(), buf, time.Minute); err != nil {
 				d.log.Warn("announcement", "err", err)
 				ok = false
 			}
@@ -1261,6 +1353,7 @@ func (d *daemon) onAnnounce(a esphome.Announce) {
 		if d.annN--; d.annN == 0 {
 			d.announcing, d.annCancel = false, false
 			d.music.clear(lvlAnnounce)
+			d.out.SetGroupGain(alarmGroup, 1)
 		}
 		d.mu.Unlock()
 		d.sat.AnnounceFinished(ok)
@@ -1276,7 +1369,7 @@ func (d *daemon) onTimer(t esphome.TimerEvent) {
 	if t.Type.String() != "VOICE_ASSISTANT_TIMER_FINISHED" {
 		return
 	}
-	d.ring("", "", 0) // at most 5 minutes; the wake word, "stop" or a button stops it
+	d.ring("", "", 0, 100) // at most 5 minutes; the wake word, "stop" or a button stops it
 }
 
 // ---- media player ----
@@ -1418,10 +1511,57 @@ func (d *daemon) stopMedia() {
 
 // ---- helpers ----
 
-var httpClient = &http.Client{Timeout: 0, Transport: &http.Transport{ResponseHeaderTimeout: 15 * time.Second}}
+var httpClient = &http.Client{Timeout: 0, Transport: &http.Transport{ResponseHeaderTimeout: 15 * time.Second,
+	DialContext:     mediaDial,
+	DialTLSContext:  mediaDialTLS,
+	IdleConnTimeout: 90 * time.Second}} // an answer's connection goes after this; otherwise it waits for the server to hang up
+
+// mediaPin is Home Assistant's pinned certificate fingerprint (normalised,
+// "" = none) for audio and media URLs; main points it at the config.
+var mediaPin = func() string { return "" }
+
+// dialVia in a request's context: dial this address instead of the URL's
+// host (the port kept). TLS still checks the URL's name.
+type dialVia struct{}
+
+var mediaDialer = &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
+
+func mediaDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if ip, _ := ctx.Value(dialVia{}).(string); ip != "" {
+		if _, port, err := net.SplitHostPort(addr); err == nil {
+			addr = net.JoinHostPort(ip, port)
+		}
+	}
+	return mediaDialer.DialContext(ctx, network, addr)
+}
+
+// mediaDialTLS: HTTPS for audio and media URLs under haapi.MediaTLS (the
+// pinned certificate or one valid for the URL's name).
+func mediaDialTLS(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	raw, err := mediaDial(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	c := tls.Client(raw, haapi.MediaTLS(host, mediaPin()))
+	if err := c.HandshakeContext(ctx); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	return c, nil
+}
 
 // fetchAudio streams a WAV, FLAC or MP3 URL into buf. maxDur > 0 caps the whole transfer.
 func fetchAudio(log *slog.Logger, u string, buf *output.Buffer, maxDur time.Duration) error {
+	return fetchAudioVia(log, u, "", buf, maxDur)
+}
+
+// fetchAudioVia is fetchAudio with a second address: when the URL's host
+// can't be reached, the same URL on alt (Home Assistant's API peer address).
+func fetchAudioVia(log *slog.Logger, u, alt string, buf *output.Buffer, maxDur time.Duration) error {
 	ctx := context.Background()
 	if maxDur > 0 {
 		var cancel context.CancelFunc
@@ -1435,6 +1575,18 @@ func fetchAudio(log *slog.Logger, u string, buf *output.Buffer, maxDur time.Dura
 		return err
 	}
 	resp, err := httpClient.Do(req)
+	if err != nil && dialFailed(err) && otherHost(u, alt) {
+		// same URL (HTTPS still checks its name), dialled at the peer's address
+		log.Warn("audio URL unreachable: trying Home Assistant's address", "url", shortURL(u), "via", alt, "err", err)
+		if req, err = http.NewRequestWithContext(context.WithValue(ctx, dialVia{}, alt), http.MethodGet, u, nil); err == nil {
+			resp, err = httpClient.Do(req)
+		}
+	}
+	var ce *haapi.CertError
+	if errors.As(err, &ce) {
+		log.Warn("audio URL: certificate not trusted (pin Home Assistant's certificate in its settings if this is it)",
+			"url", shortURL(u), "subject", ce.Subject, "sha256", ce.Fingerprint, "why", ce.Err)
+	}
 	if err != nil {
 		buf.Close(err)
 		return err

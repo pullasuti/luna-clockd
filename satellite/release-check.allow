@@ -1,0 +1,19 @@
+# release-check.allow - what satellite/release-check.sh does not count against a
+# release. One entry per line, '#' starts a comment. Two kinds of lines:
+#
+#   <path>              a Go file gofmt -l may list (path from satellite/):
+#                       pre-existing, to be reformatted when the file is next
+#                       touched (a whole-file reformat in a release is noise)
+#   ids: <file>:<id>    an id a web UI script looks up with a literal that the
+#                       HTML does not define: made by a script at run time, or
+#                       an optional lookup the code handles. <file> is the name
+#                       under internal/web/ui/. Only what was checked by hand:
+#                       a real miss is fixed, not listed here.
+#
+# gofmt: the known hit (the key alignment of a map literal in a test; listed
+# by gofmt 1.27, untouched until the file is next edited)
+cmd/clockd/ssh_test.go
+#
+# ids: none so far (2026-12-01: index.html 369, setup.html 20 literal ids, all
+# defined). Example of the line format:
+# ids: index.html:example

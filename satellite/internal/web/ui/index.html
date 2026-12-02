@@ -392,6 +392,8 @@ body:not([data-texture=granite]) .hero.fabric { background:linear-gradient(135de
 .step { display:flex; gap:12px; align-items:flex-start; padding:10px 0; border-top:1px solid var(--line); } .step .ic { color:var(--acc); margin-top:2px; }
 details.more summary { cursor:pointer; color:var(--dim); } details.more[open] summary { margin-bottom:6px; }
 details.more h3 { margin-top:6px; border-top:0; padding-top:0; }
+details.fold { margin-top:14px; } details.fold[open] { padding-left:12px; border-left:2px solid var(--line); } details.fold > summary { margin-left:-2px; }
+details.fold[open] > summary { margin-left:-14px; }
 .up-notes { font-size:12px; color:var(--dim); margin:6px 0; } details.up-notes summary { cursor:pointer; }
 ul.up-notes, .up-notes ul { padding-left:18px; margin:6px 0; max-height:12em; overflow-y:auto; } .up-notes li { margin:2px 0; } .up-notes b { color:var(--fg); font-weight:600; margin-right:4px; }
 @media (max-width: 720px) {
@@ -1107,6 +1109,8 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
     <div class="grid">
       <div class="card" data-group="Alarms" data-icon="alarm-clock"><h2>Alarms</h2>
         <div class="ha-state"><span class="pill" id="al-pill">checking…</span><span class="hint" id="al-sub"></span><button class="btn quiet" type="button" id="al-unsnooze" hidden>Cancel snooze</button></div>
+        <label class="set"><span class="set-t"><span class="set-n">All alarms off</span><span class="set-d">For a holiday: nothing rings and the list stays as it is</span></span><input type="checkbox" id="al-alloff"></label>
+        <div class="hint warn" id="al-radiowarn" role="status" hidden></div>
         <div class="tunes" id="al-list" role="list" aria-label="Alarms"></div>
         <div class="actions" id="al-addrow"><button class="btn sec" type="button" id="al-add">Add alarm</button></div>
         <div id="al-edit" hidden>
@@ -1116,34 +1120,127 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
           <label for="al-rep">Repeat</label>
           <select id="al-rep" data-seg><option value="once">Once</option><option value="daily" data-short="Daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekends">Weekends</option><option value="custom" data-short="Days" title="">Chosen days</option></select>
           <div class="tgls" id="al-days" role="group" aria-label="Days" hidden><label class="tgl"><input type="checkbox" data-day="1"><span>Mon</span></label><label class="tgl"><input type="checkbox" data-day="2"><span>Tue</span></label><label class="tgl"><input type="checkbox" data-day="3"><span>Wed</span></label><label class="tgl"><input type="checkbox" data-day="4"><span>Thu</span></label><label class="tgl"><input type="checkbox" data-day="5"><span>Fri</span></label><label class="tgl"><input type="checkbox" data-day="6"><span>Sat</span></label><label class="tgl"><input type="checkbox" data-day="0"><span>Sun</span></label></div>
-          <label for="al-label">Label <span class="hint">(optional)</span></label>
-          <input id="al-label" maxlength="40" placeholder="e.g. Work">
-          <label class="set"><span class="set-t"><span class="set-n">Sunrise light</span><span class="set-d">The night light comes up over 10 minutes before the alarm, if the room is dark</span></span><input type="checkbox" id="al-sun"></label>
+          <div id="al-profrow" hidden>
+          <label for="al-profile">Profile</label>
+          <select id="al-profile"></select>
+          </div>
           <label for="al-sound">Sound</label>
           <select id="al-sound" aria-describedby="al-fmhint"><option value="">Same as timers</option><option value="gentle">Gentle beeps</option><option value="chime">Chime</option><option value="classic">Classic beeps</option><option value="urgent">Urgent beeps</option><option value="morning">Morning Mood (Grieg)</option><option value="birds">Birdsong</option><option value="bells">Westminster bells</option><option value="reveille">Reveille (bugle)</option><option value="rise">Rising chord</option><option value="cuckoo">Cuckoo</option></select>
-          <label>Fade in</label>
-          <select id="al-fade" data-seg><option value="0" data-short="Quick">Quick: louder over 30 seconds</option><option value="1">1 min</option><option value="2">2 min</option><option value="3">3 min</option></select>
           <div class="hint" id="al-fmhint" hidden>The radio plays the station at the alarm time. Without the stick (or with it in use for a station search) the alarm rings with the timer sound.</div>
           <div id="al-usb" hidden>
             <input id="al-usbq" type="search" placeholder="Find a song on the USB drive" aria-label="Find a song on the USB drive">
             <div id="al-usblist" role="listbox" aria-label="Songs"></div>
-            <div class="hint">The song plays from the USB drive and repeats until you stop the alarm. If the drive or the song isn't there, or the song doesn't start within 3 seconds, the alarm rings with the timer sound.</div>
+            <div class="hint">The song plays from the USB drive and repeats until you stop the alarm. The clock keeps a copy of its first 5 minutes: if the drive or the song isn't there, or the song doesn't start within 2 seconds, the copy plays, and without a copy the timer sound.</div>
+            <div class="hint" id="al-copy" hidden></div>
           </div>
           <div class="actions"><button class="btn sec" type="button" id="al-play">Play sound</button></div>
+          <details class="more fold" id="al-more"><summary>More: fade in, spoken message, sunrise light, label</summary>
+          <label>Fade in</label>
+          <select id="al-fade" data-seg><option value="0" data-short="Quick">Quick: louder over 30 seconds</option><option value="1">1 min</option><option value="2">2 min</option><option value="3">3 min</option></select>
+          <label for="al-speech">Spoken message</label>
+          <select id="al-speech" aria-describedby="al-speechhint"></select>
+          <div id="al-speechrow">
+            <label>Say it every</label>
+            <select id="al-speech-every" data-seg><option value="0">Default</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select>
+          </div>
+          <div class="hint" id="al-speechhint">A wake-up message (Your sounds › Wake-up messages) spoken over the alarm, the alarm sound quieter under it.</div>
+          <label for="al-label">Label</label>
+          <input id="al-label" maxlength="40" placeholder="e.g. Work">
+          <label class="set"><span class="set-t"><span class="set-n">Sunrise light</span><span class="set-d">The night light comes up over 10 minutes before the alarm, if the room is dark</span></span><input type="checkbox" id="al-sun"></label>
+          </details>
           <div class="actions">
             <button class="btn" type="button" id="al-save">Save alarm</button>
             <button class="btn quiet" type="button" id="al-cancel">Cancel</button>
             <button class="btn quiet del" type="button" id="al-del" style="margin-left:auto" hidden>Delete</button>
           </div>
         </div>
+        <details class="more fold" id="al-all"><summary>Settings for all alarms: snooze, ring again, spoken message</summary>
         <label>Snooze</label>
         <select name="voice.snooze_minutes" data-seg data-num>
           <option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="20">20 min</option>
         </select>
+        <label>Ring again if not answered</label>
+        <select name="voice.alarm_repeats" data-seg data-num>
+          <option value="0" data-short="No">No, ring once</option><option value="1">Once</option><option value="2">Twice</option><option value="3" data-short="3 times">Three times</option>
+        </select>
+        <div class="hint">An alarm nobody stops rings for 5 minutes, then again after the snooze time. Stopping it ends it.</div>
         <div class="hint">While it rings: the alarm button or "stop" stops it, any other button snoozes it. <span class="q" role="button" tabindex="0" aria-label="More about this" aria-expanded="false">?</span></div>
-        <div class="hint set-help" hidden>The sound starts quieter and reaches full volume in 30 seconds, and rings for up to 5 minutes. Alarms work without Home Assistant, but the clock has no battery-backed clock: after a power cut nothing rings until it has the time again. After a sunrise alarm the light stays on: a short press of the alarm button turns it off (or it goes off by itself after 30 minutes). Snoozing shows the minutes on the face; pressing a button again while they show makes it 5 minutes longer (10, 15, 20, then 5 again). The skip button next to a repeating alarm leaves out its next ring only.</div>
-        <div class="subhead">On the clock</div>
+        <div class="hint set-help" hidden>The sound starts quieter and reaches full volume in 30 seconds, and rings for up to 5 minutes; unanswered, it snoozes itself and rings again as set above (a snooze by hand starts the count over). Alarms work without Home Assistant, but the clock has no battery-backed clock: after a power cut nothing rings until it has the time again. After a sunrise alarm the light stays on: a short press of the alarm button turns it off (or it goes off by itself after 30 minutes). Snoozing shows the minutes on the face; pressing a button again while they show makes it 5 minutes longer (10, 15, 20, then 5 again). The skip button next to a repeating alarm leaves out its next ring only.</div>
+        <label for="al-defspeech">Spoken message</label>
+        <select name="voice.alarm_speech" id="al-defspeech"><option value="">None</option></select>
+        <label>Say it every</label>
+        <select name="voice.alarm_speech_every" data-seg data-num>
+          <option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option>
+        </select>
+        <div class="hint">For every alarm that doesn't choose its own and has no profile, also ones set by voice or Home Assistant. Add one under Your sounds › Wake-up messages.</div>
+        </details>
+        <details class="more fold" id="al-buttons"><summary>Using the clock's buttons</summary>
         <div class="hint">A short press of the alarm button shows the next alarm; volume up and down step through the others. Hold the alarm button for 2 seconds to set the alarm shown, or a new one: volume up and down change the blinking part, a short alarm press goes on to the next part (repeat, hours, minutes, AM/PM) and saves after the last. To delete the alarm shown, press the alarm button and volume down together briefly. The action button skips the next ring of the alarm shown ("skip"; again: "on"), or switches a one-time alarm on and off.</div>
+        </details>
+      </div>
+      <div class="card" data-group="Alarms" data-icon="sparkles" id="pr-card"><h2>Alarm profiles</h2>
+        <div class="hint">A profile is a ready-made way to wake up: the sound, a spoken message, how slowly it fades in and how loud it gets. Alarms use the default profile unless they choose another, also ones set by voice or Home Assistant.</div>
+        <label for="pr-default">Default for alarms</label>
+        <select name="voice.alarm_profile" id="pr-default"><option value="">None: the settings below the alarm list</option></select>
+        <div class="tunes" id="pr-list" role="list" aria-label="Alarm profiles"></div>
+        <div class="actions" id="pr-addrow"><button class="btn sec" type="button" id="pr-add">Add profile</button></div>
+        <div id="pr-edit" hidden>
+          <div class="subhead" id="pr-edit-h">New profile</div>
+          <label for="pr-name">Name</label>
+          <input id="pr-name" maxlength="30" placeholder="e.g. Gentle morning">
+          <label for="pr-sound">Sound</label>
+          <select id="pr-sound"></select>
+          <div class="actions"><button class="btn sec" type="button" id="pr-play">Play sound</button></div>
+          <label>Fade in</label>
+          <select id="pr-fade" data-seg><option value="0" data-short="Quick">Quick: louder over 30 seconds</option><option value="1">1 min</option><option value="2">2 min</option><option value="3">3 min</option></select>
+          <label for="pr-speech">Spoken message</label>
+          <select id="pr-speech"></select>
+          <div class="hint">Wake-up messages from Your sounds.</div>
+          <div id="pr-speechrow">
+            <label>Say it every</label>
+            <select id="pr-every" data-seg><option value="0">Default</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select>
+          </div>
+          <div class="srow"><label>Loudest <span id="pr-volv"></span></label><input type="range" id="pr-vol" min="10" max="100" step="10"></div>
+          <div class="hint">Of the clock's volume: the alarm fades in up to this.</div>
+          <div class="actions">
+            <button class="btn" type="button" id="pr-save">Save profile</button>
+            <button class="btn quiet" type="button" id="pr-cancel">Cancel</button>
+            <button class="btn quiet del" type="button" id="pr-del" style="margin-left:auto" hidden>Delete</button>
+          </div>
+        </div>
+        <div class="hint">An alarm's own sound, fade in or message (under its More) wins over the profile's. In Home Assistant: the Alarm profile dropdown and the set_alarm_profile action.</div>
+      </div>
+      <div class="card" data-group="Your sounds" data-icon="music"><h2>Your sounds</h2>
+        <div class="hint">Your own alarm music and wake-up messages: MP3, FLAC or WAV files, or words Home Assistant speaks once. The clock keeps the first 5 minutes of each.</div>
+        <div class="subhead">Music</div>
+        <div class="tunes" id="snd-list" role="list" aria-label="Music"></div>
+        <div class="actions">
+          <label class="btn sec" style="margin:0"><svg class="ic"><use href="#i-upload"/></svg> Add music…<input type="file" id="snd-file" data-role="music" accept=".mp3,.flac,.wav,audio/mpeg,audio/flac,audio/wav" hidden></label>
+        </div>
+        <div class="hint">For an alarm's or a profile's Sound.</div>
+        <div class="subhead">Wake-up messages</div>
+        <div class="tunes" id="msg-list" role="list" aria-label="Wake-up messages"></div>
+        <div class="actions">
+          <label class="btn sec" style="margin:0"><svg class="ic"><use href="#i-upload"/></svg> Add a recording…<input type="file" id="msg-file" data-role="message" accept=".mp3,.flac,.wav,audio/mpeg,audio/flac,audio/wav" hidden></label>
+        </div>
+        <div class="hint">For an alarm's or a profile's Spoken message: said over the alarm sound, which goes quieter under it.</div>
+        <details class="more fold" id="tts-box"><summary>Make a spoken message</summary>
+        <label for="tts-text">Words</label>
+        <input id="tts-text" maxlength="300" placeholder="Hey, good morning. It's time to wake up.">
+        <label for="tts-engine">Voice service</label>
+        <select id="tts-engine"></select>
+        <input id="tts-engine-x" placeholder="tts.entity_id" aria-label="Voice service entity id" hidden>
+        <label for="tts-voice">Voice (optional)</label>
+        <input id="tts-voice" maxlength="100" placeholder="the service's default">
+        <label for="tts-lang">Language (optional)</label>
+        <input id="tts-lang" maxlength="20" placeholder="e.g. en-US">
+        <div class="actions"><button class="btn sec" type="button" id="tts-make">Make the message</button></div>
+        <div class="hint" id="tts-hint">Home Assistant speaks it once and the clock keeps the recording, so the alarm needs neither Home Assistant nor the internet when it rings.</div>
+        </details>
+        <div class="hint" id="snd-progress" role="status" hidden></div>
+        <div class="hint" id="snd-budget"></div>
+        <div class="hint">The space is shared with the copies of USB drive songs. In the wrong list? Its Move button puts it in the other one. <span class="q" role="button" tabindex="0" aria-label="More about this" aria-expanded="false">?</span></div>
+        <div class="hint set-help" hidden>MP3 files are kept as they are (a long one is cut at 5 minutes). FLAC and WAV files become mono FLAC at 24 kHz, which sounds the same on the clock's speaker and takes a fraction of the space; a long WAV takes a minute or two to convert. Files up to 60 MB can be sent. A sound an alarm or a profile uses can't be deleted: give it another sound first. If the file goes missing, the alarm rings the timer sound. Music with a message already mixed in is music: it rings as it is.</div>
       </div>
       <div class="card" data-group="Timers" data-icon="timer"><h2>Timers</h2>
         <label for="tm-sound">Timer sound</label>
@@ -1370,7 +1467,7 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
         <audio id="pl-uaudio" preload="auto"></audio>
       </div>
       <div class="card" data-group="Streaming" data-icon="audio-lines"><h2>FM radio</h2>
-        <div class="ha-state"><span class="pill" id="rd-pill">checking…</span><span class="hint" id="rd-sub"></span></div>
+        <div class="ha-state"><span class="pill" id="rd-pill">checking…</span><span class="hint" id="rd-sub"></span><button class="btn quiet" type="button" id="rd-stopstream" hidden>Stop the stream</button></div>
         <div class="hint">Stations and playing: the Player card. Here: the stick, the stream link and the tuner settings.</div>
         <div class="subhead">Stream link</div>
         <div class="row">
@@ -1445,6 +1542,9 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
           <button class="btn sec" type="button" id="ww-files-add" style="flex:0 0 auto">Add</button>
         </div>
         <div class="hint">Pick the .json and its .tflite together.</div>
+        <h3>From Home Assistant</h3>
+        <div class="hint">Models in Home Assistant's <code>custom_wake_words</code> folder are fetched by this clock on their own and show up in Home Assistant's wake word list for it. <span class="q" role="button" tabindex="0" aria-label="More about this" aria-expanded="false">?</span></div>
+        <div class="hint set-help" hidden>Put the .json and the .tflite with the same name into the folder (next to configuration.yaml) and restart Home Assistant: it only looks there when it starts. The clock fetches each model from Home Assistant and checks it against the size and checksum Home Assistant sent; a model replaced in the folder is updated here too. Removing one from the folder leaves the clock's copy: remove it here too, after the folder (or it comes back).</div>
         <div class="hint" id="ww-msg" role="status"></div>
       </div>
       <div class="card" data-group="Voice" data-icon="hand"><h2>Stop word</h2>
@@ -1548,6 +1648,7 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
         <div class="actions"><button class="btn danger" data-act="restart">Restart clockd</button></div>
       </div>
       <div class="card" data-group="Device" data-icon="calendar-clock"><h2>Time</h2>
+        <div class="ha-state"><span class="pill" id="time-pill">checking…</span><span class="hint" id="time-sub"></span></div>
         <label>Time source</label>
         <select name="time_source" data-seg>
           <option value="homeassistant" data-short="Home Assistant">Home Assistant</option>
@@ -1562,7 +1663,13 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
         <input name="ntp_interval_minutes" type="number" min="1">
         <label>Timezone override</label>
         <input name="timezone" placeholder="empty = use Home Assistant's (e.g. Europe/Helsinki)">
-        <div class="actions"><button class="btn sec" data-act="sync_time">Sync time now</button></div>
+        <div class="actions"><button class="btn sec" data-act="sync_time">Sync time now</button>
+          <button class="btn sec" type="button" id="time-here">Use this device's time</button></div>
+        <label>Set by hand</label>
+        <div class="row" style="align-items:center"><input type="datetime-local" id="time-manual" step="1" style="flex:1">
+          <button class="btn sec" type="button" id="time-set" style="flex:0 0 auto">Set</button></div>
+        <div class="hint">For a clock that can't reach a time source. <span class="q" role="button" tabindex="0" aria-label="More about this" aria-expanded="false">?</span></div>
+        <div class="hint set-help" hidden>The clock has no battery: it keeps the time over a restart, but after a power cut it only knows roughly when it went off. Until a sync or a time set here, the digits blink and alarms wait. Home Assistant or NTP corrects a time set by hand at the next sync.</div>
       </div>
       <div class="card" data-group="Network &amp; access" data-icon="wifi"><h2>Wi-Fi</h2>
         <div class="kv" id="wifi-status"></div>
@@ -1774,12 +1881,15 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
   <footer class="foot">
     <span>Lenovo Smart Clock · <b id="f-ver">clockd</b></span>
     <a href="https://github.com/pullasuti/luna-clockd" target="_blank" rel="noopener">Source on GitHub</a>
-    <span class="foot-credits">Built with <a href="https://lucide.dev" target="_blank" rel="noopener">Lucide</a> icons (ISC),
+    <span class="foot-credits">Built with <a href="https://github.com/ygelfand/go-esphome-device" target="_blank" rel="noopener">go-esphome-device</a> (MIT),
+      <a href="https://github.com/zserge/microwakeword" target="_blank" rel="noopener">microwakeword</a> (MIT),
+      <a href="https://lucide.dev" target="_blank" rel="noopener">Lucide</a> icons (ISC),
       <a href="https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing" target="_blank" rel="noopener">WebRTC audio processing</a> (BSD-3) and
       <a href="https://github.com/esphome/micro-wake-word-models" target="_blank" rel="noopener">microWakeWord</a> models (Apache-2.0),
       <a href="https://github.com/mewkiz/flac" target="_blank" rel="noopener">flac</a> (Unlicense) and
       <a href="https://github.com/hajimehoshi/go-mp3" target="_blank" rel="noopener">go-mp3</a> (Apache-2.0); the FM radio
-      stick setup follows <a href="https://osmocom.org/projects/rtl-sdr" target="_blank" rel="noopener">librtlsdr</a> (GPL-2.0+).
+      stick setup follows <a href="https://osmocom.org/projects/rtl-sdr" target="_blank" rel="noopener">librtlsdr</a> (GPL-2.0+);
+      Mozilla's CA list (MPL-2.0). Every license text: <a href="/licenses.txt" target="_blank" rel="noopener">Licenses</a>.
       clockd: GPL-3.0-or-later. Not affiliated with Lenovo or Google.</span>
   </footer>
 </main>
@@ -1940,7 +2050,7 @@ function showTab(name, slug) {
   $$('main > section').forEach(s => s.hidden = s.id !== 'tab-' + name);
   if (name === 'system') { loadLogs(); loadSessions(); loadWifi(); loadUpdate(); loadUSB(); loadSSH(); }
   if (name === 'audio') { wakeHist(); loadDLNA(); loadRadio(); }
-  if (name === 'alarms') loadAlarms();
+  if (name === 'alarms') { loadAlarms(); loadSounds(); }
   showSub(name, slug);
 }
 // navigate: a step the browser's back button can undo (tab switches, dashboard
@@ -2601,13 +2711,14 @@ function renderDash(s) {
     {name: 'Music Assistant', icon: 'music', go: 'audio/music-assistant',
      st: !s.sendspin_enabled ? 'off' : s.sendspin_server ? 'ok' : 'warn',
      text: !s.sendspin_enabled ? 'Off' : s.sendspin_playing ? 'Playing' : s.sendspin_server ? 'Connected' : 'Waiting for Music Assistant'},
-    {name: 'Time', icon: 'calendar-clock', st: s.time_source === 'none' ? 'off' : syncOK ? 'ok' : 'warn', go: 'system/time',
-     text: s.last_sync ? 'From ' + esc(s.last_sync_source) + ', ' + ago(s.last_sync_age) : 'Not synced yet'},
+    {name: 'Time', icon: 'calendar-clock', st: s.time_set === false ? 'bad' : s.time_source === 'none' ? 'off' : syncOK ? 'ok' : 'warn', go: 'system/time',
+     text: s.time_set === false ? (s.time_approx ? 'Approximate, alarms wait' : 'Not set, alarms wait')
+       : s.last_sync ? 'From ' + esc(s.last_sync_source) + ', ' + ago(s.last_sync_age) : 'Not synced yet'},
     {name: 'Weather', icon: wx[0], st: !s.weather_entity ? 'off' : wxOK ? 'ok' : 'warn', go: 'display/weather',
      text: !s.weather_entity ? 'Not set' : wxOK ? 'Updated ' + ago(s.weather_age)
        : s.weather_age < 0 ? 'No data yet' : 'No update for ' + dur(s.weather_age)},
     {name: 'Wi-Fi', icon: 'wifi', st: !sig ? 'bad' : sig >= -67 ? 'ok' : 'warn', go: 'system/wi-fi',
-     text: (wifiInfo && wifiInfo.ssid ? esc(wifiInfo.ssid) : sig ? 'Connected' : 'No signal') + ((s.ip || [])[0] ? ' · ' + esc(s.ip[0]) : '')},
+     text: s.wifi_chip === false ? 'Wi-Fi chip not detected (hardware)' : (wifiInfo && wifiInfo.ssid ? esc(wifiInfo.ssid) : sig ? 'Connected' : 'No signal') + ((s.ip || [])[0] ? ' · ' + esc(s.ip[0]) : '')},
   ];
   put($('#d-services'), services.map(tile).join(''));
 
@@ -2726,6 +2837,7 @@ async function loadStatus() {
     ['Encryption', pill(true, 'Noise (API key)', '')],
   ]);
   btUI(s);
+  timeUI(s);
   setText($('#ambhint'), s.ambient_light !== undefined
     ? `Light sensor: ${s.ambient_light}% (raw ${s.ambient_raw}). Display now at ${s.display_brightness}/16.` : 'Light sensor unavailable.');
   $('#nightnow').checked = s.night_active;
@@ -3062,9 +3174,9 @@ async function loadUpdate() {
   catch (e) { if (upTarget) upTimer = setTimeout(loadUpdate, 2000); } // clockd restarting
 }
 // raw body upload with progress (fetch has no upload progress)
-const upSend = (file, onProgress) => new Promise((resolve, reject) => {
+const upSend = (file, onProgress, path = '/api/update/upload') => new Promise((resolve, reject) => {
   const x = new XMLHttpRequest();
-  x.open('POST', '/api/update/upload');
+  x.open('POST', path);
   x.upload.onprogress = e => e.lengthComputable && onProgress(e.loaded / e.total);
   x.onload = () => {
     let j = {}; try { j = JSON.parse(x.responseText); } catch {}
@@ -3134,7 +3246,7 @@ async function loadModels() {
   const on = new Set(cfg ? cfg.wake_words : r.active);
   $('#wakelist').innerHTML = wmodels.map(m => `<div class="wwrow">
     <label><input type="checkbox" class="ww" value="${esc(m.id)}" ${on.has(m.id) ? 'checked' : ''}>
-      <span><b>${esc(m.phrase)}</b><span class="hint"> ${esc(m.id)} · ${esc(srcLabel(m.source))} · cutoff ${m.cutoff.toFixed(2)}</span></span></label>
+      <span><b>${esc(m.phrase)}</b><span class="hint"> ${esc(m.id)} · ${esc(m.ha ? 'Home Assistant' : srcLabel(m.source))} · cutoff ${m.cutoff.toFixed(2)}</span></span></label>
     <button class="icon-btn" type="button" data-wwdel="${esc(m.id)}" title="Remove" aria-label="Remove ${esc(m.phrase)}" ${on.has(m.id) ? 'disabled' : ''}><svg class="ic"><use href="#i-trash-2"/></svg></button>
   </div>`).join('');
   $$('[data-wwdel]').forEach(b => b.onclick = async () => {
@@ -3304,7 +3416,7 @@ async function loadConfig() {
   $('#brminv').textContent = cfg.display.brightness_min;
   $('#nbv').textContent = cfg.night.display_brightness;
   $('#dlv').textContent = cfg.night.dark_level;
-  nightUI(); fadeUI(); nightDeps();
+  nightUI(); fadeUI(); nightDeps(); defSpeechOpts(); renderProfiles();
   $('#nllv').textContent = cfg.night.night_light_level;
   autoUI();
   syncWx();
@@ -3527,17 +3639,24 @@ function renderAlarms() {
   const d = alData; if (!d) return;
   const pill = $('#al-pill');
   if (d.ringing) { pill.className = 'pill ok'; pill.textContent = 'Ringing now'; $('#al-sub').textContent = 'The alarm button stops it, any other button snoozes it; pressing again within 3 s makes the snooze 5 minutes longer (after 20: 5).'; }
+  else if (d.all_off) { pill.className = 'pill bad'; pill.textContent = 'All alarms off'; $('#al-sub').textContent = 'Nothing rings until you switch them back on.'; }
   else if (!d.time_known) { pill.className = 'pill bad'; pill.textContent = 'Waiting for the time'; $('#al-sub').textContent = 'The clock doesn\'t know the time yet (after a power cut); alarms ring once it does.'; }
   else if (d.snoozed_until) { pill.className = 'pill ok'; pill.textContent = 'Snoozed'; $('#al-sub').textContent = 'Rings again ' + alWhen(d.snoozed_until); }
   else if (d.next && d.next.at) { pill.className = 'pill ok'; pill.textContent = 'Next alarm'; $('#al-sub').textContent = alWhen(d.next.at) + (d.next.label ? ' · ' + d.next.label : ''); }
-  else { pill.className = 'pill'; pill.textContent = d.alarms.length ? 'All alarms off' : 'No alarms'; $('#al-sub').textContent = ''; }
+  else { pill.className = 'pill'; pill.textContent = d.alarms.length ? 'No alarm on' : 'No alarms'; $('#al-sub').textContent = ''; }
   setHidden($('#al-unsnooze'), !d.snoozed_until || d.ringing);
+  $('#al-alloff').checked = !!d.all_off;
+  // a radio alarm without the stick rings the timer sound: say so before it does
+  const fmOn = d.alarms.some(a => a.on && (a.sound || '').startsWith('fm:'));
+  $('#al-radiowarn').textContent = alRadioWarn(d);
+  setHidden($('#al-radiowarn'), !fmOn || d.radio_stick || d.all_off);
+  if (alEdit) alCopySync();
   const list = [...d.alarms].sort((a, b) => a.time.localeCompare(b.time));
   // a repeating alarm can skip its next ring (the clock picks the day)
   const skipping = a => a.skip && a.skip >= (d.today || '');
   const skipDay = a => DAYN[new Date(a.skip + 'T12:00').getDay()];
   $('#al-list').innerHTML = list.map(a => '<div class="tunerow' + (alEdit && alEdit.id === a.id ? ' sel' : '') + '" role="listitem" tabindex="0" data-id="' + esc(a.id) + '">' +
-    '<span class="tunename"><b class="al-t">' + esc(alClock(a.time)) + '</b><span>' + esc(alDays(a.days || [])) + (a.on && skipping(a) ? ' · skips ' + skipDay(a) : '') + (a.label ? ' · ' + esc(a.label) : '') + (a.sunrise ? ' · sunrise' : '') + ((a.sound || '').startsWith('fm:') ? ' · radio ' + esc(a.sound.slice(3)) : '') + ((a.sound || '').startsWith('usb:') ? ' · ' + esc(alUsbName(a.sound)) : '') + '</span></span>' +
+    '<span class="tunename"><b class="al-t">' + esc(alClock(a.time)) + '</b><span>' + esc(alDays(a.days || [])) + (a.on && skipping(a) ? ' · skips ' + skipDay(a) : '') + (a.label ? ' · ' + esc(a.label) : '') + (a.sunrise ? ' · sunrise' : '') + ((a.sound || '').startsWith('fm:') ? ' · radio ' + esc(a.sound.slice(3)) : '') + ((a.sound || '').startsWith('usb:') ? ' · ' + esc(alUsbName(a.sound)) : '') + ((a.sound || '').startsWith('upload:') ? ' · ' + esc(sndName(a.sound)) : '') + ((a.speech || '').startsWith('upload:') ? ' · says “' + esc(sndName(a.speech)) + '”' : '') + (prOf(a.profile) ? ' · ' + esc(prOf(a.profile).name) : '') + '</span></span>' +
     ((a.days || []).length && a.on ? '<button class="icon-btn al-skip' + (skipping(a) ? ' on' : '') + '" type="button" data-alskip="' + esc(a.id) + '" aria-pressed="' + !!skipping(a) + '" title="' + (skipping(a) ? 'Ring on ' + skipDay(a) + ' after all' : 'Skip the next one') + '" aria-label="Skip the next ring of ' + esc(a.time) + '"><svg class="ic"><use href="#i-skip-forward"/></svg></button>' : '') +
     '<input type="checkbox" data-alon="' + esc(a.id) + '" aria-label="Alarm ' + esc(a.time) + ' on"' + (a.on ? ' checked' : '') + '></div>').join('');
   $('#al-addrow').hidden = !!alEdit || d.alarms.length >= d.max;
@@ -3545,20 +3664,34 @@ function renderAlarms() {
 function alOpen(a) {
   alEdit = a ? structuredClone(a) : {id: '', time: '07:00', days: [], on: true, label: '', sound: ''};
   $('#al-edit-h').textContent = a ? 'Edit alarm' : 'New alarm';
-  alRadioOpts(alEdit.sound); alUsbOpts(alEdit.sound);
+  alProfOpts(); $('#al-profile').value = alEdit.profile || '';
+  setHidden($('#al-profrow'), !prList().length && !alEdit.profile);
+  alRadioOpts(alEdit.sound); alUsbOpts(alEdit.sound); sndOpts(alEdit.sound);
   api('/api/radio').then(st => { // the latest stations (also before the Audio tab was opened)
     rdLast = st; const v = $('#al-sound').value; alRadioOpts(v); $('#al-sound').value = v;
   }).catch(() => {});
   $('#al-usbq').value = '';
   if (usbDrive && !lib) libFetch();
   $('#al-fade').value = String(alEdit.fade || 0);
+  speechOpts(); $('#al-speech').value = alEdit.speech || ''; $('#al-speech-every').value = String(alEdit.speech_every || 0);
+  if (!$('#al-speech-every').value) $('#al-speech-every').value = '0';
+  speechSync();
   $('#al-time').value = alEdit.time; $('#al-label').value = alEdit.label || ''; $('#al-sound').value = alEdit.sound || ''; $('#al-sun').checked = !!alEdit.sunrise; syncSegs();
-  alSoundSync();
+  alSoundSync(); alProfSync(); alMoreSync(true);
   alRep(alRepOf(alEdit.days));
   $('#al-del').hidden = !a;
   $('#al-edit').hidden = false; renderAlarms();
   $('#al-time').focus();
 }
+// the editor's "More": names what is set and opens itself for an alarm that uses any of it
+function alMoreSync(open) {
+  const set = [+$('#al-fade').value ? 'fade in ' + $('#al-fade').value + ' min' : '',
+    $('#al-speech').value.startsWith('upload:') ? 'says “' + sndName($('#al-speech').value) + '”' : $('#al-speech').value === 'off' ? 'no spoken message' : '',
+    $('#al-sun').checked ? 'sunrise light' : '', $('#al-label').value.trim() ? 'label' : ''].filter(Boolean);
+  $('#al-more summary').textContent = set.length ? 'More: ' + set.join(', ') : 'More: fade in, spoken message, sunrise light, label';
+  if (open) $('#al-more').open = set.length > 0;
+}
+['#al-fade', '#al-speech', '#al-sun', '#al-label'].forEach(q => $(q).addEventListener('change', () => alMoreSync(false)));
 function alClose() { alEdit = null; $('#al-edit').hidden = true; renderAlarms(); }
 // the repeat choice; "Days" shows the day chips
 function alRep(r) {
@@ -3575,7 +3708,14 @@ async function alSave(list) {
 $('#al-add').onclick = () => alOpen(null);
 $('#al-unsnooze').onclick = async () => { await act_('snooze_cancel'); loadAlarms(); };
 $('#al-cancel').onclick = alClose;
-$('#al-play').onclick = () => act_('sound_' + ($('#al-sound').value || $('[name="voice.alarm_sound"]').value || 'gentle'));
+// what rings: the alarm's own sound, else its profile's, else the timer sound
+function alEffSound() { const p = alEdit && alProf(); return $('#al-sound').value || (p && p.sound) || ''; }
+// plays a sound's preview: a song's first 8 seconds, an upload, a built-in tune
+function playPreview(v) {
+  if (v.startsWith('usb:/')) return act_('sound_usb:' + encodeURIComponent(v.slice(4)));
+  act_('sound_' + (v || $('[name="voice.alarm_sound"]').value || 'gentle'));
+}
+$('#al-play').onclick = () => playPreview(alEffSound());
 // FM stations as alarm sounds ("fm:91.2"): the found stations, plus the one
 // the alarm already has; shown once the clock has a radio stick or stations
 function alRadioOpts(cur) {
@@ -3621,15 +3761,290 @@ $('#al-usblist').addEventListener('click', e => {
   alUsbOpts(v); $('#al-sound').value = v; alUsbList();
 });
 $('#al-usblist').addEventListener('keydown', e => { const r = e.target.closest('.lib-row'); if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); r.click(); } });
-// no preview for the radio or a song (they would keep playing); the hints say what happens without them
+// a song plays its first 8 seconds; the radio has no preview (its hint says what
+// happens without the stick), so its button goes rather than sit there greyed out
 function alSoundSync() {
-  const v = $('#al-sound').value, fm = v.startsWith('fm:'), usb = v.startsWith('usb:');
-  $('#al-play').disabled = fm || usb;
+  const v = $('#al-sound').value, fm = v.startsWith('fm:'), usb = v.startsWith('usb:'), eff = alEffSound();
+  setHidden($('#al-play').parentElement, eff.startsWith('fm:') || v === 'usb:');
+  $('#al-play').textContent = usb ? 'Play the start' : 'Play sound';
   setHidden($('#al-fmhint'), !fm);
+  // right now without the stick: the same warning as above the list
+  const h = $('#al-fmhint'), noStick = fm && alData && !alData.radio_stick;
+  h.dataset.base ??= h.textContent;
+  h.textContent = noStick ? alRadioWarn(alData) : h.dataset.base;
+  h.classList.toggle('warn', !!noStick);
   setHidden($('#al-usb'), !usb);
   if (usb) alUsbList();
+  alCopySync();
 }
 $('#al-sound').addEventListener('change', alSoundSync);
+function alRadioWarn(d) {
+  return d.usb_mode === 'host' ? 'The radio stick isn\'t plugged in: a radio alarm rings the timer sound instead.'
+    : 'The radio stick can\'t be reached: the USB socket is in adb mode (System › USB), so a radio alarm rings the timer sound instead.';
+}
+// your sounds: uploaded files as alarm sounds ("upload:<id>", GET /api/sounds)
+let sndData = null;
+const sndName = v => { const e = sndData && sndData.sounds.find(x => x.sound === v); return e ? e.name : 'Your sound (missing)'; };
+const sndMB = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+const sndLen = sec => sec ? Math.floor(sec / 60) + ':' + String(Math.round(sec % 60)).padStart(2, '0') : '';
+async function loadSounds() {
+  try { sndData = await api('/api/sounds'); } catch (e) { setText($('#snd-budget'), 'Not available: ' + e.message); return; }
+  renderSounds(); renderAlarms();
+}
+// a sound's role sorts it into Music or Wake-up messages (clocks before 1.7.17
+// send none: guessed the way the clock guesses old files)
+const sndRole = x => x.role || (x.kind === 'tts' || (x.seconds && x.seconds < 20) ? 'message' : 'music');
+function renderSounds() {
+  const d = sndData; if (!d) return;
+  const row = x => {
+    const used = x.used_by.length || (x.used_by_profiles || []).length, msg = sndRole(x) === 'message';
+    return '<div class="tunerow" role="listitem">' +
+    '<span class="tunename"><b>' + esc(x.name) + '</b><span>' + [x.kind === 'tts' ? 'spoken' : '', sndLen(x.seconds), sndMB(x.bytes) + ' MB', x.used_by.length ? 'alarm ' + x.used_by.map(alClock).join(', ') : '', (x.used_by_profiles || []).length ? 'profile ' + x.used_by_profiles.join(', ') : ''].filter(Boolean).map(esc).join(' · ') + '</span></span>' +
+    '<button class="btn quiet" type="button" data-sndrole="' + esc(x.id) + '" data-to="' + (msg ? 'music' : 'message') + '" title="Move to ' + (msg ? 'Music' : 'Wake-up messages') + '">Move</button>' +
+    '<button class="icon-btn" type="button" data-sndplay="' + esc(x.sound) + '" title="Play on the clock" aria-label="Play ' + esc(x.name) + ' on the clock"><svg class="ic"><use href="#i-play"/></svg></button>' +
+    '<button class="icon-btn" type="button" data-snddel="' + esc(x.id) + '" title="' + (x.used_by.length ? 'An alarm uses it' : used ? 'A profile uses it' : 'Delete') + '" aria-label="Delete ' + esc(x.name) + '"' + (used ? ' disabled' : '') + '><svg class="ic"><use href="#i-trash-2"/></svg></button></div>';
+  };
+  $('#snd-list').innerHTML = d.sounds.filter(x => sndRole(x) === 'music').map(row).join('') || '<div class="hint">No music yet.</div>';
+  $('#msg-list').innerHTML = d.sounds.filter(x => sndRole(x) === 'message').map(row).join('') || '<div class="hint">No messages yet.</div>';
+  setText($('#snd-budget'), sndMB(d.bytes.used) + ' of ' + sndMB(d.bytes.max) + ' MB used (your sounds and USB song copies).');
+  if (alEdit) { const v = $('#al-sound').value; sndOpts(v); $('#al-sound').value = v; const sp = $('#al-speech').value; speechOpts(); $('#al-speech').value = sp; speechSync(); }
+  defSpeechOpts(); renderProfiles();
+}
+function sndOpts(cur) {
+  const sel = $('#al-sound');
+  sel.querySelector('optgroup[data-g=up]')?.remove();
+  const list = (sndData ? sndData.sounds : []).filter(x => sndRole(x) === 'music' || x.sound === cur).map(x => ({v: x.sound, name: x.name}));
+  if ((cur || '').startsWith('upload:') && !list.some(o => o.v === cur)) list.push({v: cur, name: 'Your sound (missing)'});
+  if (!list.length) return;
+  const g = document.createElement('optgroup'); g.label = 'Your music'; g.dataset.g = 'up';
+  g.innerHTML = list.map(o => `<option value="${esc(o.v)}">${esc(o.name)}</option>`).join('');
+  sel.insertBefore(g, sel.querySelector('optgroup'));
+}
+$('#snd-list').onclick = $('#msg-list').onclick = async e => {
+  const p = e.target.closest('[data-sndplay]'), d = e.target.closest('[data-snddel]'), mv = e.target.closest('[data-sndrole]');
+  if (mv) {
+    try { sndData = await post('/api/sounds/' + encodeURIComponent(mv.dataset.sndrole) + '/role', {role: mv.dataset.to}); renderSounds(); toast(mv.dataset.to === 'message' ? 'Moved to Wake-up messages' : 'Moved to Music'); }
+    catch (err) { toast('Not moved: ' + err.message); }
+    return;
+  }
+  if (p) act_('sound_' + p.dataset.sndplay);
+  if (d) {
+    const x = sndData.sounds.find(s => s.id === d.dataset.snddel);
+    if (!x || !confirm('Delete ' + x.name + ' from the clock?')) return;
+    try { sndData = await api('/api/sounds/' + encodeURIComponent(x.id), {method: 'DELETE'}); renderSounds(); loadAlarms(); toast('Deleted'); }
+    catch (err) { toast('Not deleted: ' + err.message); }
+  }
+};
+// spoken messages: the alarm editor's choice ("" = the clock default, "off", upload:<id>)
+// and the clock default (voice.alarm_speech); the options are the wake-up messages
+const sndOptHTML = (cur, role = 'message') => {
+  const l = (sndData ? sndData.sounds : []).filter(x => sndRole(x) === role || x.sound === cur).map(x => [x.sound, x.name]);
+  if ((cur || '').startsWith('upload:') && !l.some(o => o[0] === cur)) l.push([cur, 'Your sound (missing)']);
+  return l.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('');
+};
+// what "" means: the profile's message (a profile without one says nothing), else the clock default
+function speechDefault() { const p = alEdit && alProf(); return p ? p.speech || '' : (cfg && cfg.voice.alarm_speech) || ''; }
+function speechOpts() {
+  const def = speechDefault(), from = alEdit && alProf() ? 'From the profile' : 'Clock default';
+  $('#al-speech').innerHTML = `<option value="">${from} (${def ? esc(sndName(def)) : 'none'})</option><option value="off">None for this alarm</option>` + sndOptHTML(alEdit && alEdit.speech);
+}
+function speechSync() { setHidden($('#al-speechrow'), !$('#al-speech').value.startsWith('upload:') && !($('#al-speech').value === '' && speechDefault())); }
+$('#al-speech').addEventListener('change', speechSync);
+// the default's select gets its options when the sounds or the config arrive (either first):
+// a value with no option yet would read as "" and be saved over the real one
+function defSpeechOpts() {
+  if (!cfg) return;
+  const el = $('#al-defspeech'), v = cfg.voice.alarm_speech || '';
+  el.innerHTML = '<option value="">None</option>' + (sndData ? sndOptHTML(v) : v ? `<option value="${esc(v)}">Your sound</option>` : '');
+  el.value = v;
+}
+// ---- alarm profiles (voice.alarm_profiles; the default: voice.alarm_profile) ----
+// A profile is a whole recipe (sound, fade, message, interval, loudest); an
+// alarm follows the default one ("" profile), none ("none") or its own pick.
+let prEdit = null; // the profile being edited (id '' = new)
+const prList = () => (cfg && cfg.voice.alarm_profiles) || [];
+const prOf = id => id ? prList().find(p => p.id === id) : undefined;
+const FADEN = ['quick fade', 'fades in 1 min', 'fades in 2 min', 'fades in 3 min'];
+function soundLabel(v) {
+  if (!v) return 'timer sound';
+  if (v.startsWith('upload:')) return sndName(v);
+  if (v.startsWith('fm:')) return 'radio ' + v.slice(3) + ' MHz';
+  if (v.startsWith('usb:')) return alUsbName(v);
+  const o = [...$('#tm-sound').options].find(o => o.value === v);
+  return o ? o.textContent : v;
+}
+function prSummary(p) {
+  return [soundLabel(p.sound), FADEN[p.fade || 0], p.speech ? 'says “' + sndName(p.speech) + '”' : '', (p.volume || 100) < 100 ? 'up to ' + p.volume + ' %' : ''].filter(Boolean).join(' · ');
+}
+function renderProfiles() {
+  if (!cfg) return;
+  const def = cfg.voice.alarm_profile || '';
+  $('#pr-list').innerHTML = prList().map(p => '<div class="tunerow' + (prEdit && prEdit.id === p.id ? ' sel' : '') + '" role="listitem" tabindex="0" data-prid="' + esc(p.id) + '">' +
+    '<span class="tunename"><b>' + esc(p.name) + '</b><span>' + esc((p.id === def ? 'default · ' : '') + prSummary(p)) + '</span></span></div>').join('')
+    || '<div class="hint">No profiles yet.</div>';
+  setHidden($('#pr-addrow'), !!prEdit || prList().length >= 8);
+  prDefaultOpts();
+}
+// the default's select gets its options with the config (a value with no option would save as "")
+function prDefaultOpts() {
+  const el = $('#pr-default'), v = cfg.voice.alarm_profile || '';
+  el.innerHTML = '<option value="">None</option>' + prList().map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  el.value = v;
+}
+function prSoundOpts(cur) {
+  const up = sndOptHTML(cur.startsWith('upload:') ? cur : '', 'music');
+  const fm = (rdLast && rdLast.stations || []).map(x => 'fm:' + (x.hz / 1e6).toFixed(1));
+  if (cur.startsWith('fm:') && !fm.includes(cur)) fm.push(cur);
+  $('#pr-sound').innerHTML = '<option value="">Same as timers</option>' + [...$('#tm-sound').options].map(o => `<option value="${esc(o.value)}">${esc(o.textContent)}</option>`).join('')
+    + (up ? '<optgroup label="Your music">' + up + '</optgroup>' : '')
+    + (fm.length ? '<optgroup label="FM radio">' + fm.map(v => `<option value="${esc(v)}">${esc(v.slice(3))} MHz</option>`).join('') + '</optgroup>' : '')
+    + (cur.startsWith('usb:') ? `<optgroup label="USB drive"><option value="${esc(cur)}">${esc(alUsbName(cur))}</option></optgroup>` : '');
+  $('#pr-sound').value = cur;
+  prSoundSync();
+}
+function prOpen(p) {
+  prEdit = p ? structuredClone(p) : {id: '', name: '', sound: '', fade: 0, speech: '', speech_every: 0, volume: 100};
+  $('#pr-edit-h').textContent = p ? 'Edit profile' : 'New profile';
+  $('#pr-name').value = prEdit.name;
+  prSoundOpts(prEdit.sound || '');
+  $('#pr-fade').value = String(prEdit.fade || 0);
+  $('#pr-speech').innerHTML = '<option value="">None</option>' + sndOptHTML(prEdit.speech);
+  $('#pr-speech').value = prEdit.speech || '';
+  $('#pr-every').value = String(prEdit.speech_every || 0);
+  if (!$('#pr-every').value) $('#pr-every').value = '0';
+  $('#pr-vol').value = prEdit.volume || 100; prVolSync();
+  syncSegs(); prSpeechSync();
+  $('#pr-del').hidden = !p;
+  $('#pr-edit').hidden = false; renderProfiles();
+  $('#pr-name').focus();
+}
+function prClose() { prEdit = null; $('#pr-edit').hidden = true; renderProfiles(); }
+function prVolSync() { $('#pr-volv').textContent = $('#pr-vol').value + ' %'; }
+function prSpeechSync() { setHidden($('#pr-speechrow'), !$('#pr-speech').value); }
+$('#pr-vol').addEventListener('input', prVolSync);
+$('#pr-speech').addEventListener('change', prSpeechSync);
+// saved on its own (not by the page's autosave), on top of the clock's current settings
+async function prSave(list) {
+  try {
+    const fresh = (await api('/api/config')).config;
+    fresh.voice.alarm_profiles = list;
+    if (!list.some(p => p.id === fresh.voice.alarm_profile)) fresh.voice.alarm_profile = ''; // the default went
+    await post('/api/config', fresh);
+    const now = (await api('/api/config')).config; // the ids the clock gave
+    cfg.voice.alarm_profiles = now.voice.alarm_profiles; cfg.voice.alarm_profile = now.voice.alarm_profile;
+    renderProfiles(); renderAlarms(); loadSounds();
+    return true;
+  } catch (e) { toast('Not saved: ' + e.message); return false; }
+}
+$('#pr-add').onclick = () => prOpen(null);
+$('#pr-play').onclick = () => playPreview($('#pr-sound').value);
+function prSoundSync() { setHidden($('#pr-play').parentElement, $('#pr-sound').value.startsWith('fm:')); } // the radio has no preview
+$('#pr-sound').addEventListener('change', prSoundSync);
+$('#pr-cancel').onclick = prClose;
+$('#pr-save').onclick = async () => {
+  const name = $('#pr-name').value.trim();
+  if (!name) return toast('Give the profile a name');
+  const sp = $('#pr-speech').value;
+  const p = {...prEdit, name, sound: $('#pr-sound').value, fade: +$('#pr-fade').value, speech: sp, speech_every: sp ? +$('#pr-every').value : 0, volume: +$('#pr-vol').value};
+  const list = prEdit.id ? prList().map(x => x.id === p.id ? p : x) : prList().concat([p]);
+  if (await prSave(list)) { toast('Profile saved'); prClose(); }
+};
+$('#pr-del').onclick = async () => {
+  if (!prEdit || !confirm('Delete the profile ' + prEdit.name + '?')) return;
+  if (await prSave(prList().filter(x => x.id !== prEdit.id))) { toast('Profile deleted'); prClose(); }
+};
+$('#pr-list').onclick = e => { const r = e.target.closest('[data-prid]'); if (r) prOpen(prOf(r.dataset.prid)); };
+$('#pr-list').onkeydown = e => { const r = e.target.closest('[data-prid]'); if (r && e.target === r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); r.click(); } };
+// the alarm editor's choice: the default, none, or one; the Sound and message
+// lists say what "from the profile" is
+function alProfOpts() {
+  const def = prOf(cfg && cfg.voice.alarm_profile);
+  const l = prList().map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  const cur = alEdit && alEdit.profile;
+  $('#al-profile').innerHTML = `<option value="">Default (${def ? esc(def.name) : 'none'})</option><option value="none">None for this alarm</option>` + l
+    + (cur && cur !== 'none' && !prOf(cur) ? `<option value="${esc(cur)}">A deleted profile</option>` : '');
+}
+function alProf() { const v = $('#al-profile').value; return v === 'none' ? null : prOf(v || (cfg && cfg.voice.alarm_profile)); }
+function alProfSync() {
+  const p = alProf(), o = $('#al-sound').querySelector('option[value=""]');
+  if (o) o.textContent = p ? 'From the profile: ' + soundLabel(p.sound) : 'Same as timers';
+  const sv = $('#al-speech').value; speechOpts(); $('#al-speech').value = sv; speechSync();
+}
+$('#al-profile').addEventListener('change', () => { alProfSync(); alSoundSync(); alMoreSync(false); });
+// making one: Home Assistant renders it once (POST /api/sounds/tts)
+let ttsEngines = null;
+async function loadEngines() {
+  if (ttsEngines) return;
+  const sel = $('#tts-engine'), h = $('#tts-hint');
+  try {
+    ttsEngines = (await api('/api/sounds/tts/engines')).engines;
+    sel.innerHTML = ttsEngines.map(e => `<option value="${esc(e.entity_id)}">${esc(e.name)}</option>`).join('') + '<option value="">Other (type its entity id)…</option>';
+    $('#tts-make').disabled = false;
+  } catch (e) {
+    sel.innerHTML = '<option value="">Other (type its entity id)…</option>';
+    if (/not set up/i.test(e.message)) { h.textContent = 'Spoken messages need the Home Assistant API: add a token on the Home Assistant tab (Home Assistant API).'; h.classList.add('warn'); $('#tts-make').disabled = true; }
+    else { h.textContent = 'Couldn\'t list the voice services: ' + e.message; }
+  }
+  ttsEngineSync();
+}
+function ttsEngineSync() { setHidden($('#tts-engine-x'), $('#tts-engine').value !== ''); }
+$('#tts-engine').onchange = ttsEngineSync;
+$('#tts-box').addEventListener('toggle', e => { if (e.target.open) loadEngines(); });
+$('#tts-make').onclick = async () => {
+  const text = $('#tts-text').value.trim(), engine = ($('#tts-engine').value || $('#tts-engine-x').value).trim();
+  if (!text) return toast('Write the words first');
+  if (!engine) return toast('Choose a voice service');
+  const b = $('#tts-make'), pr = $('#snd-progress');
+  b.disabled = true; pr.hidden = false; pr.textContent = 'Home Assistant is speaking it…';
+  try {
+    const x = await post('/api/sounds/tts', {text, engine, voice: $('#tts-voice').value.trim(), language: $('#tts-lang').value.trim()});
+    pr.hidden = true; toast('Message ready: ' + x.name); $('#tts-text').value = '';
+    await loadSounds();
+  } catch (err) { pr.textContent = 'Not made: ' + err.message; }
+  finally { b.disabled = false; }
+};
+// what the file is, from its first bytes (the clock checks too; a refused big
+// file may only show as a cut-off upload in the browser)
+async function sndKind(f) {
+  const b = new Uint8Array(await f.slice(0, 12).arrayBuffer()), t = String.fromCharCode(...b);
+  if (t.startsWith('ID3') || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return 'mp3';
+  if (t.startsWith('fLaC')) return 'flac';
+  if (t.startsWith('RIFF') && t.slice(8, 12) === 'WAVE') return 'wav';
+  return '';
+}
+$('#snd-file').onchange = $('#msg-file').onchange = async e => {
+  const f = e.target.files[0], role = e.target.dataset.role; e.target.value = '';
+  if (!f) return;
+  const pr = $('#snd-progress');
+  if (!await sndKind(f)) return toast(f.name + ' is not an MP3, FLAC or WAV file');
+  if (f.size > 60 * 1048576) return toast(f.name + ' is over 60 MB');
+  pr.hidden = false;
+  try {
+    const x = await upSend(f, v => { pr.textContent = v < 1 ? `Sending ${f.name}… ${Math.round(v * 100)} %` : 'Converting on the clock…'; }, '/api/sounds?name=' + encodeURIComponent(f.name) + '&role=' + role);
+    pr.hidden = true; toast('Added ' + x.name);
+    await loadSounds(); loadAlarms();
+  } catch (err) { pr.textContent = 'Not added: ' + err.message; }
+};
+// the copy of a USB alarm song on the clock (made in the background after saving)
+function alCopySync() {
+  const v = $('#al-sound').value, el = $('#al-copy');
+  if (!v.startsWith('usb:/') || !alData) return setHidden(el, true);
+  const c = (alData.music_copy || {})[v], b = alData.music_copy_bytes || {}, mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+  const room = b.max ? ' (' + mb(b.used || 0) + ' of ' + mb(b.max) + ' MB used for copies)' : '';
+  const saved = (alData.alarms || []).some(a => a.sound === v);
+  el.textContent = !c ? (saved ? 'No copy yet: it is made when the USB drive is in.' : 'A copy is made on the clock when you save.')
+    : c.state === 'ready' ? 'Copy on the clock: ' + mb(c.bytes || 0) + ' MB' + room + '.'
+    : c.state === 'copying' ? 'Making the copy on the clock…'
+    : c.state === 'too big' ? 'No room for a copy' + room + ': without the drive the timer sound rings.'
+    : c.state === 'failed' ? 'The copy failed' + (c.error ? ' (' + c.error + ')' : '') + ': without the drive the timer sound rings.'
+    : 'No copy yet: it is made when the USB drive is in.';
+  setHidden(el, false);
+}
+$('#al-alloff').onchange = async e => {
+  if (!await act_('alarms_off', e.target.checked ? 1 : 0)) { e.target.checked = !e.target.checked; return; }
+  toast(e.target.checked ? 'All alarms off' : 'Alarms back on');
+  loadAlarms();
+};
 $('#al-rep').onchange = e => alRep(e.target.value);
 $('#al-days').onchange = () => { alEdit.days = $$('#al-days input:checked').map(i => +i.dataset.day); };
 $('#al-save').onclick = async () => {
@@ -3638,7 +4053,7 @@ $('#al-save').onclick = async () => {
   const rep = $('#al-rep').value;
   if (rep === 'custom' && !alEdit.days.length) return toast('Choose at least one day');
   if ($('#al-sound').value === 'usb:') return toast('Choose a song');
-  const a = {...alEdit, time: t, label: $('#al-label').value.trim(), sound: $('#al-sound').value, sunrise: $('#al-sun').checked, fade: +$('#al-fade').value, on: true, skip: ''};
+  const a = {...alEdit, time: t, label: $('#al-label').value.trim(), sound: $('#al-sound').value, sunrise: $('#al-sun').checked, fade: +$('#al-fade').value, speech: $('#al-speech').value, speech_every: $('#al-speech').value === 'off' ? 0 : +$('#al-speech-every').value, profile: $('#al-profile').value, on: true, skip: ''};
   const list = alData.alarms.filter(x => x.id !== a.id).concat([a]);
   if (await alSave(list)) { toast('Alarm saved'); alClose(); }
 };
@@ -3662,10 +4077,26 @@ $('#al-list').onchange = e => {
   const id = e.target.dataset.alon; if (id === undefined) return;
   alSave(alData.alarms.map(a => a.id === id ? {...a, on: e.target.checked} : a));
 };
-loadAlarms(); setInterval(() => { if (tab === 'alarms' && !alEdit) loadAlarms(); }, 15000);
+loadAlarms(); loadSounds(); setInterval(() => { if (tab === 'alarms' && !alEdit) loadAlarms(); }, 15000);
 
 // ---- Home Assistant API ----
 // the API card's status line: in use and reachable / in use but failing / not set up
+// the Time card's status line: set (and from where) / approximate / not set
+function timeUI(s) {
+  const p = $('#time-pill'); if (!p || s.time_set === undefined) return;
+  let st = 'ok', txt = 'Set', sub = s.last_sync ? 'From ' + s.last_sync_source + ', ' + dur(s.last_sync_age) + ' ago' : '';
+  if (!s.time_set) {
+    st = 'bad'; txt = s.time_approx ? 'Approximate' : 'Not set';
+    sub = (s.time_approx ? 'Roughly the time of the power cut. ' : '') + 'Alarms wait until the time is synced or set by hand.';
+  }
+  setAttr(p, 'class', 'pill ' + st); setText(p, txt); setText($('#time-sub'), sub);
+}
+async function setTimeTo(ms, what) {
+  if (!isFinite(ms)) { toast('Pick a date and time first'); return; }
+  if (await act_('set_time', ms / 1000)) { toast('Time set ' + what); loadStatus(); }
+}
+$('#time-here').onclick = () => setTimeTo(Date.now(), 'from this device');
+$('#time-set').onclick = () => { const v = $('#time-manual').value; setTimeTo(v ? new Date(v).getTime() : NaN, 'by hand'); };
 function btUI(s) {
   const p = $('#bt-pill'); if (!p || s.bt_state === undefined) return;
   const on = !!s.bt_enabled;
@@ -4083,12 +4514,18 @@ function renderRadio(st) {
   setText($('#rd-sub'), st.error && !st.playing ? st.error
     : st.playing ? mhz(st.playing) + ' MHz · ' + (st.stereo ? 'stereo' : 'mono') + (st.listeners ? ' · ' + st.listeners + ' listening' : '')
     : st.found ? st.stick : 'Plug an RTL-SDR stick in and switch System › USB to USB drive (a restart switches it back to adb)');
+  // only network listeners hold the stick (a player left on somewhere): end it from here
+  setHidden($('#rd-stopstream'), !(st.playing && !st.speaker && st.listeners));
   rdLast = st;
   if (typeof plTakeFavs === 'function') plTakeFavs(st);
   const link = location.origin + st.stream;
   if ($('#rd-link').value !== link) $('#rd-link').value = link;
   plRender();
 }
+$('#rd-stopstream').onclick = async () => {
+  await rdDo('stop');
+  toast('Stream stopped. A player that keeps reconnecting: make a New link below.');
+};
 async function rdDo(path, body) {
   try { renderRadio(await post('/api/radio/' + path, body || {})); } catch (err) { toast(err.message); }
 }

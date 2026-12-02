@@ -173,7 +173,7 @@ func mp3Header(r io.Reader) (info TrackInfo, err error) {
 		}
 		return info, nil
 	}
-	return info, errors.New("mp3: no frame found")
+	return info, ErrNoFrame
 }
 
 // findMP3Sync finds the first Layer III frame header followed by another

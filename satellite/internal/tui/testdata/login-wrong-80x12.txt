@@ -1,0 +1,12 @@
+
+          Log in to 192.0.2.10:80
+
+          Enter  ask for a code (approve it on the clock)
+
+          wrong password
+
+
+
+
+
+ ⏎  code   Esc  back   ?  help   q  quit

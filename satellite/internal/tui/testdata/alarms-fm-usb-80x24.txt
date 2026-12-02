@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls [3 Alarms] 4 Player  5 Settings  6 System
+ ╭─ Alarms ───────────────────────────────────────────────────────────────────╮
+ │ Next alarm  tomorrow 06:30 (in 19 h 24 min) · News                         │
+ │ The radio stick can't be reached: the USB socket is in adb mode (System ~  │
+ │                                                                            │
+ │  > ( ●) 06:30     Mon to Fri · News · FM 89.3 MHz                          │
+ │    ( ●) 07:30     Once · USB: a.mp3                                        │
+ │                                                                            │
+ │   [ New alarm  n ]                                                         │
+ │   [ All alarms off  o ]                                                    │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓  choose   ⏎  what to do   space  on/off   :  command   ?  help   q  quit

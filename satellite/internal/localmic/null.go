@@ -34,6 +34,9 @@ const (
 	// learning: exponential average over ~8 s of playing frames
 	nullAlpha = 1.0 / (8 * 16000 / nullHop)
 	nullFade  = 0.5 // crossfade step per frame
+	// periodic save while learning, seconds (a power cut loses at most this
+	// much learning, which ~8 s of playing makes up again)
+	nullSaveEvery = 30 * 60
 )
 
 type nullProc struct {

@@ -1,0 +1,40 @@
+ Kitchen clock · clockd 1.7.5                                                                      ● HA  ● Wi-Fi  11:06
+ 1 Home [2 Controls] 3 Alarms  4 Player  5 Settings  6 System
+ ╭─ Sound ────────────────────────────────────────────────╮ ╭─ Night ─────────────────────────────────────────────────╮
+ │ > Volume             ██████░░░░░░░░░ 43%               │ │   Night light        █░░░░░░░░░░░░░░░ 4%                │
+ │   Mute microphone    (○ ) off                          │ │   Do not disturb     (○ ) off (by hand until the sched~ │
+ │   Test sound         the hourly chime, at i~[ Enter ]  │ │   Night mode now     ( ●) on (by hand until the schedu~ │
+ │   Play timer sound   a few seconds of it    [ Enter ]  │ ╰─────────────────────────────────────────────────────────╯
+ ╰────────────────────────────────────────────────────────╯ ╭─ Time ──────────────────────────────────────────────────╮
+ ╭─ Face ─────────────────────────────────────────────────╮ │   Sync time now      from homeassistant, 58m~[ Enter ]  │
+ │   Message…           scrolls across the face[ Enter ]  │ │   Set from this PC   11:06:30 (+02:00)       [ Enter ]  │
+ │   Clear message                             [ Enter ]  │ │   Set by hand…       a date and time you type[ Enter ]  │
+ │   Luna teaser        the startup animation  [ Enter ]  │ ╰─────────────────────────────────────────────────────────╯
+ ╰────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓  choose   ⏎  change/toggle   Tab  next tab   :  command   ?  help   q  quit

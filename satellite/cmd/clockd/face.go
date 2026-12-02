@@ -377,6 +377,14 @@ func (f *face) run(ctx context.Context) {
 				fr.Set("pm", now.Hour() >= 12)
 			}
 			fr.Set("colon", !c.ColonBlink || blinkOn)
+			if f.tk != nil && !f.tk.ok(now) && !blinkOn {
+				// the classic "time not set" blink (after a power cut, until
+				// a sync or a time set by hand; the time shown is approximate)
+				fr.Big("    ")
+				fr.Set("colon", false)
+				fr.Set("am", false)
+				fr.Set("pm", false)
+			}
 		}
 		fr.Weekday(now.Weekday())
 		fr.Set("mute", muted)

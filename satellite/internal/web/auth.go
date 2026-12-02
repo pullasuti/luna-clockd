@@ -120,10 +120,31 @@ func (a *Auth) noSessions() bool {
 	return len(a.sessions) == 0
 }
 
+// Flush saves last-seen times not written yet (clockd shutting down).
+func (a *Auth) Flush() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.loaded && !a.dirty.IsZero() {
+		a.saveLocked()
+	}
+}
+
 func (a *Auth) saveLocked() error {
 	b, _ := json.MarshalIndent(a.sessions, "", "  ")
 	tmp := a.Path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(b, '\n'))
+	if err == nil {
+		err = f.Sync() // on flash before the rename, or a power cut can leave it empty
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	a.dirty = time.Time{}
@@ -286,6 +307,9 @@ func (a *Auth) newSessionLocked(ua, ip, method string, now time.Time) (string, S
 
 // sessionFor returns the session matching the request cookie.
 func (a *Auth) sessionFor(r *http.Request) (*Session, bool) {
+	if isLocal(r) { // root on the clock itself (local.go)
+		return localSession(), true
+	}
 	c, err := r.Cookie(cookieName)
 	if err != nil || len(c.Value) != 64 {
 		return nil, false
@@ -305,8 +329,11 @@ func (a *Auth) sessionFor(r *http.Request) (*Session, bool) {
 					a.dirty = now
 				}
 			}
-			// persist last-seen at most every 10 minutes
-			if !a.dirty.IsZero() && now.Sub(a.dirty) > 10*time.Minute {
+			// persist last-seen at most hourly (and at shutdown: Flush); it only
+			// feeds the session list and the 180-day idle expiry, so an hour
+			// lost to a power cut doesn't matter, while an open tab polling
+			// every second must not keep writing to the flash
+			if !a.dirty.IsZero() && now.Sub(a.dirty) > time.Hour {
 				a.saveLocked()
 			}
 			cp := *s

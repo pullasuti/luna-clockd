@@ -299,6 +299,26 @@ func (o *Output) Busy(group string) bool {
 	return false
 }
 
+// Voices is how many voices play in the group.
+func (o *Output) Voices(group string) int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	n := 0
+	for _, v := range o.voices {
+		if v.group == group {
+			n++
+		}
+	}
+	return n
+}
+
+// Mix mixes one period into dst as the playback loop does, without the
+// device: voices end here as they would at the speaker (tests, offline
+// rendering). dst holds period*Channels samples.
+func (o *Output) Mix(dst []float32) {
+	o.mixPeriod(dst, make([]float32, len(dst)), time.Now())
+}
+
 func (o *Output) remove(v *Voice) {
 	for i, x := range o.voices {
 		if x == v {
@@ -462,6 +482,16 @@ func openPlayback() (*alsa.Device, []*alsa.Card, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// a step that fails hands the cards and the device back: Run opens the
+	// device again every time a session ends, and a failure here that left
+	// them open would run the clock out of file descriptors in minutes
+	fail := func(d *alsa.Device, err error) (*alsa.Device, []*alsa.Card, error) {
+		if d != nil {
+			d.Close()
+		}
+		alsa.CloseCards(cards)
+		return nil, nil, err
+	}
 	for _, c := range cards {
 		if c.Number != 0 {
 			continue
@@ -476,22 +506,22 @@ func openPlayback() (*alsa.Device, []*alsa.Card, error) {
 				return nil, nil, err
 			}
 			if _, err := d.NegotiateChannels(Channels); err != nil {
-				return nil, nil, err
+				return fail(d, err)
 			}
 			if _, err := d.NegotiateRate(Rate); err != nil {
-				return nil, nil, err
+				return fail(d, err)
 			}
 			if _, err := d.NegotiateFormat(alsa.S32_LE); err != nil {
-				return nil, nil, err
+				return fail(d, err)
 			}
 			if _, err := d.NegotiatePeriodSize(period); err != nil {
-				return nil, nil, err
+				return fail(d, err)
 			}
 			if _, err := d.NegotiateBufferSize(bufferFrames); err != nil {
-				return nil, nil, err
+				return fail(d, err)
 			}
 			if err := d.Prepare(); err != nil {
-				return nil, nil, err
+				return fail(d, err)
 			}
 			return d, cards, nil
 		}

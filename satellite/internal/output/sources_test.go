@@ -49,6 +49,23 @@ func decodeAll(t *testing.T, wav []byte) []float32 {
 	}
 }
 
+// A malformed WAV (a fmt chunk too short for its fields) is an error, not a
+// crash: such a file reaches the player from a URL, a drive or an upload.
+func TestDecodeWAVShortFmt(t *testing.T) {
+	for _, size := range []uint32{0, 4, 14} {
+		wav := binary.LittleEndian.AppendUint32([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), size)
+		wav = append(wav, make([]byte, size)...)
+		wav = append(wav, []byte("data\x00\x00\x00\x00")...)
+		b := NewBuffer(1)
+		if err := DecodeWAV(bytes.NewReader(wav), b); err == nil {
+			t.Errorf("fmt chunk of %d bytes: no error", size)
+		}
+		if _, err := TrackMeta(bytes.NewReader(wav)); err == nil {
+			t.Errorf("TrackMeta on a fmt chunk of %d bytes: no error", size)
+		}
+	}
+}
+
 func TestDecodeRates(t *testing.T) {
 	for _, tc := range []struct{ rate, ch int }{{48000, 2}, {16000, 1}, {22050, 1}, {44100, 2}} {
 		out := decodeAll(t, makeWAV(tc.rate, tc.ch, tc.rate, 440)) // 1 s
@@ -119,6 +136,27 @@ func TestLevel(t *testing.T) {
 	}
 	if l := o.Level("alert", t0, t0.Add(time.Second)); l != 0 {
 		t.Errorf("level of a group that never played: %v", l)
+	}
+}
+
+// A group gain (ducking) scales only that group's voices, also ones started
+// after it was set.
+func TestGroupGain(t *testing.T) {
+	o := New(slog.New(slog.DiscardHandler))
+	o.SetVolume(1)
+	o.SetGroupGain("alarm", 0.25)
+	o.Play(&constSource{amp: 0.4, left: 1}, 1, "alarm")
+	o.Play(&constSource{amp: 0.2, left: 1}, 1, "voice")
+	mix, tmp := make([]float32, period*Channels), make([]float32, period*Channels)
+	o.mixPeriod(mix, tmp, time.Now())
+	if want := float32(0.4*0.25 + 0.2); math.Abs(float64(mix[0]-want)) > 1e-6 {
+		t.Errorf("mix %v, want %v", mix[0], want)
+	}
+	o.SetGroupGain("alarm", 1)
+	o.Play(&constSource{amp: 0.4, left: 1}, 1, "alarm")
+	o.mixPeriod(mix, tmp, time.Now())
+	if math.Abs(float64(mix[0]-0.4)) > 1e-6 {
+		t.Errorf("mix after the duck %v, want 0.4", mix[0])
 	}
 }
 

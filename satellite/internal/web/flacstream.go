@@ -5,21 +5,22 @@ import (
 	"math/bits"
 )
 
-// A lean FLAC encoder for the radio's stream link: 16-bit stereo, fixed
-// blocks, fixed prediction (orders 0-4), the cheapest of left/right, left/
-// side, side/right and mid/side per frame, constant subframes (a mono
+// A lean FLAC encoder for the radio's stream link: 16-bit stereo or mono,
+// fixed blocks, fixed prediction (orders 0-4), the cheapest of left/right,
+// left/side, side/right and mid/side per frame, constant subframes (a mono
 // station's side channel costs nothing), Rice coding with the parameter
 // estimated from the mean residual instead of searched. The library encoder
 // (mewkiz/flac) spent half its time searching Rice parameters: ~15 % of a core
 // per listener on the clock. Written from the FLAC format specification
 // (RFC 9639). The length is unknown, so STREAMINFO says 0 samples and no MD5,
-// as live FLAC streams do.
+// as live FLAC streams do (FLACFile, flacfile.go, completes both for a file).
 
 const flacBlock = 4096 // samples per channel per frame (128 ms at 32 kHz)
 
 type flacStream struct {
 	w    io.Writer
 	rate int
+	nch  int    // 1 or 2
 	num  uint64 // frame number
 	l, r []int32
 	mid  []int32
@@ -29,30 +30,49 @@ type flacStream struct {
 }
 
 func newFLACStream(w io.Writer, rate int) (*flacStream, error) {
-	f := &flacStream{w: w, rate: rate}
-	b := &f.bw
+	return newFLACStreamCh(w, rate, 2)
+}
+
+func newFLACStreamCh(w io.Writer, rate, nch int) (*flacStream, error) {
+	f := &flacStream{w: w, rate: rate, nch: nch}
+	var b bitWriter
 	b.bytes([]byte("fLaC"))
 	b.put(1, 1) // the last metadata block
 	b.put(0, 7) // STREAMINFO
 	b.put(34, 24)
+	b.bytes(streamInfo(rate, nch, 0, nil))
+	_, err := w.Write(b.flush())
+	return f, err
+}
+
+// streamInfo is the 34-byte STREAMINFO: fixed flacBlock blocks, frame sizes
+// unknown, 16-bit, total samples per channel and the MD5 of the unencoded
+// audio (both zero for a stream of unknown length).
+func streamInfo(rate, nch int, total uint64, md5 []byte) []byte {
+	var b bitWriter
 	b.put(flacBlock, 16)
 	b.put(flacBlock, 16)
 	b.put(0, 24) // min/max frame size unknown
 	b.put(0, 24)
 	b.put(uint64(rate), 20)
-	b.put(2-1, 3)  // channels - 1
+	b.put(uint64(nch-1), 3)
 	b.put(16-1, 5) // bits per sample - 1
-	b.put(0, 36)   // total samples unknown
+	b.put(total, 36)
 	b.bytes(make([]byte, 16))
-	_, err := w.Write(b.flush())
-	return f, err
+	if md5 != nil {
+		copy(b.buf[len(b.buf)-16:], md5)
+	}
+	return b.flush()
 }
 
-// write takes 16-bit stereo samples and writes every complete frame.
+// write takes the next 16-bit samples: l (and r for stereo). It writes every
+// complete frame.
 func (f *flacStream) write(l, r []int16) error {
 	for i := range l {
 		f.l = append(f.l, int32(l[i]))
-		f.r = append(f.r, int32(r[i]))
+		if f.nch == 2 {
+			f.r = append(f.r, int32(r[i]))
+		}
 		if len(f.l) == flacBlock {
 			if err := f.frame(); err != nil {
 				return err
@@ -77,31 +97,38 @@ func flacRateCode(rate int) uint64 {
 
 func (f *flacStream) frame() error {
 	n := len(f.l)
-	f.mid, f.side = f.mid[:0], f.side[:0]
-	for i := range f.l {
-		f.mid = append(f.mid, (f.l[i]+f.r[i])>>1)
-		f.side = append(f.side, f.l[i]-f.r[i])
-	}
-	ol, cl := bestOrder(f.l)
-	or, cr := bestOrder(f.r)
-	om, cm := bestOrder(f.mid)
-	os, cs := bestOrder(f.side)
-	// channel assignment: 1 = left/right, 8 = left/side, 9 = side/right, 10 = mid/side
+	// channel assignment: 1 = left/right, 8 = left/side, 9 = side/right, 10 = mid/side,
+	// 0-7 = n+1 independent channels
 	type ch struct {
 		x          []int32
 		bps, order int
 	}
-	L, R, M, Sd := ch{f.l, 16, ol}, ch{f.r, 16, or}, ch{f.mid, 16, om}, ch{f.side, 17, os}
-	assign, a, b := uint64(1), L, R
-	best := cl + cr
-	if c := cl + cs; c < best {
-		best, assign, a, b = c, 8, L, Sd
-	}
-	if c := cs + cr; c < best {
-		best, assign, a, b = c, 9, Sd, R
-	}
-	if c := cm + cs; c < best {
-		assign, a, b = 10, M, Sd
+	assign, a, b := uint64(0), ch{x: f.l, bps: 16}, ch{}
+	if f.nch == 1 {
+		a.order, _ = bestOrder(f.l)
+	} else {
+		f.mid, f.side = f.mid[:0], f.side[:0]
+		for i := range f.l {
+			f.mid = append(f.mid, (f.l[i]+f.r[i])>>1)
+			f.side = append(f.side, f.l[i]-f.r[i])
+		}
+		ol, cl := bestOrder(f.l)
+		or, cr := bestOrder(f.r)
+		om, cm := bestOrder(f.mid)
+		os, cs := bestOrder(f.side)
+		L, R := ch{f.l, 16, ol}, ch{f.r, 16, or}
+		M, Sd := ch{f.mid, 16, om}, ch{f.side, 17, os}
+		assign, a, b = 1, L, R
+		best := cl + cr
+		if c := cl + cs; c < best {
+			best, assign, a, b = c, 8, L, Sd
+		}
+		if c := cs + cr; c < best {
+			best, assign, a, b = c, 9, Sd, R
+		}
+		if c := cm + cs; c < best {
+			assign, a, b = 10, M, Sd
+		}
 	}
 
 	w := &f.bw
@@ -121,7 +148,9 @@ func (f *flacStream) frame() error {
 	}
 	w.bytes([]byte{crc8(w.buf)}) // w.buf holds just this header
 	f.subframe(a.x, a.bps, a.order)
-	f.subframe(b.x, b.bps, b.order)
+	if f.nch == 2 {
+		f.subframe(b.x, b.bps, b.order)
+	}
 	w.align()
 	crc := crc16(w.buf)
 	w.bytes([]byte{byte(crc >> 8), byte(crc)})

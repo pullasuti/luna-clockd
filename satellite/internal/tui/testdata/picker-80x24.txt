@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+[1 Home] 2 Controls  3 Alarms  4 Player  5 Settings  6 System
+ ╭─ Clock ──────────────────────────────╮ ╭─ Assistant ───────────────────────╮
+ │      ░░░░█ ░░░░█   █▀▀▀█ █▀▀▀▀       │ │● Ready         okay nabu          │
+ │      ░   █ ░   █ ▀ █   █ █   ░       │ │● Mic on                           │
+ │      ░░░░█ ░░░░█   █░░░█ █▀▀▀█       │ │Volume ███████░░░░░░░░░ 43%        │
+ │      ░   █ ░   █ ▀ █   █ █   █       │ │● Night mode                       │
+ │      ░░░░▀ ░░░░▀   ▀▀▀▀▀ ▀▀▀▀▀       │ ╰───────────────────────────────────╯
+ │   Monday 30 November · 1 °C Cloudy   │ ╭─ Device ──────────────────────────╮
+                         ╭─ Clocks ──────────────────╮
+                         │  This clock · 1.7.5       │
+                         │> Bedroom clock · 1.7.5    │
+                         ╰───────────────────────────╯
+
+                         Enter switch   Esc close
+ │● Home Assistant   2026·11·3          │ │                            ▅█▆▃▂▇█│
+ │● Voice            ready              │ │                           ████████│
+ │○ Music Assistant  Off                │ │Memory 401 of 480 MB free          │
+ │● Time             58m ago            │ │Wi-Fi  ▂▄▆█ -43 dBm                │
+ │● Weather          Updated 58m ago    │ │Up     1h 8m · clockd 1h 2m        │
+ │● Wi-Fi            -43 dBm            │ │                                   │
+ ╰──────────────────────────────────────╯ ╰───────────────────────────────────╯
+
+ ↑↓  choose   ⏎  choose   Esc  close

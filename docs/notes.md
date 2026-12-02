@@ -926,3 +926,20 @@ each part came from, and a comparison with librtlsdr and the Linux drivers. Its 
 setup follows librtlsdr (GPL-2.0-or-later), which is why clockd moved to GPLv3 in 1.7.0.
 The record and the rules for new radio code are in [radio-provenance.md](radio-provenance.md).
 
+
+## A stick stuck on one tone: the reset in the station search (2026-11-30)
+
+An RTL-SDR stick that came up half set after its USB port powered up showed one tone on
+every frequency: every station 10 kHz off with no RDS while playing, and a station search
+found no pilot anywhere, so it saved an empty list. While playing, clockd 1.7.8 resets such
+a stick (more than 5 kHz off and no RDS 2 s into a station). The search now looks at its
+first three steps (0.4 s): every one more than 5 kHz off and no stereo pilot on any, and it
+logs the stick's registers, resets it as a replug would and searches again from the start,
+once per search.
+
+Why the pilot is part of it: a search step reads its offset after 100 ms, all within the
+demodulator's fast DC tracker (4 ms), which follows a loud programme's bass: -7..+10 kHz on
+a real station, while an empty channel averages within 3 kHz of 0 and a tone reads back
+exactly. So a step is "a station" by its pilot (25 dB, as for listing), whatever its offset
+says. `MEASURE=1 go test -run MeasureScanStep -v ./internal/fmradio` reproduces the
+synthetic numbers.

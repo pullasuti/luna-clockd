@@ -22,7 +22,7 @@ const (
 	lvlDip      = "dip"
 )
 
-const duckGain = 0.15 // music under a turn or an announcement
+const duckGain = 0.15 // music under a turn or an announcement; a ringing alarm under an announcement
 
 // set asks for level g (0-1) on behalf of who.
 func (m *mediaLevel) set(who string, g float32) {

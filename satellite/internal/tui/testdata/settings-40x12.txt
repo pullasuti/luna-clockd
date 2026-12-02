@@ -1,0 +1,12 @@
+ Kitchen clock · clockd 1.7.5
+ 1 Home  2 Controls  3 Alarms  4 Player
+ ╭─ Cards ────────────────────────────╮
+ │ > Clock face                       │
+ │   Weather                          │
+ │   Text messages                    │
+ │   Status LEDs                      │
+ │   Night schedule                   │
+ ╰────────────────────────────────────╯
+ ▸ Clock face · Enter shows them ──────
+
+ ↑↓  card   ⏎  fields   /  filter

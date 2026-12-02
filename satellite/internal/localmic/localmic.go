@@ -278,7 +278,10 @@ func (c *chain) step(b block) (filtering bool, err error) {
 		copy(c.ref, c.refDelay[:hop])
 		c.refDelay = c.refDelay[hop:]
 		c.sinceSave += hop
-		if m.NullPath != "" && c.null.frames != c.saved && c.sinceSave > 60*Rate {
+		// saved on close (stop, update, restart) and otherwise only every
+		// nullSaveEvery for power cuts: it learns whenever the speaker plays,
+		// and a save per minute was ~3 MB of flash writes per hour of music
+		if m.NullPath != "" && c.null.frames != c.saved && c.sinceSave > nullSaveEvery*Rate {
 			if err := c.null.save(m.NullPath); err != nil {
 				c.log.Warn("two-mic null: save", "err", err)
 			}

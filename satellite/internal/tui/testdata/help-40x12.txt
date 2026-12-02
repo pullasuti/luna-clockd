@@ -1,0 +1,12 @@
+Tab           next tab
+1-6           tabs
+c             clocks
+f             face
+r             refresh
+:             command
+?             help
+q             quit
+:             command palette (views, s~
+/  c          search in lists, the cloc~
+
+ ↑↓  choose   ⏎  choose   Esc  close

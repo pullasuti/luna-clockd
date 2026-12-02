@@ -18,6 +18,7 @@ import (
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
+	"lenovo-satellite/internal/alarms"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/haapi"
 	"lenovo-satellite/internal/output"
@@ -34,7 +35,8 @@ type webBackend struct {
 	tk      *timeKeeper
 	started time.Time
 	restart func()
-	dir     string // clockd's directory (state, updates)
+	dir     string         // clockd's directory (state, updates)
+	ha      *haapi.Manager // Home Assistant's REST API: speech renders, TTS entities (nil in tests)
 
 	updMu  sync.Mutex
 	sshMu  sync.Mutex    // ssh keys file (ssh.go)
@@ -517,6 +519,8 @@ func (b *webBackend) Status() map[string]any {
 		"last_sync":        !last.IsZero(),
 		"last_sync_source": lastSrc,
 		"last_sync_age":    time.Since(last).Seconds(),
+		"time_set":         tk.ok(now),
+		"time_approx":      tk.approximate(),
 		"ha_connected":     d.sat.Subscribed(),
 		"state":            st.String(),
 		"mic_muted":        muted,
@@ -615,6 +619,12 @@ func (b *webBackend) Status() map[string]any {
 	if v, ok := procStatus("VmRSS"); ok {
 		s["clockd_rss_mb"] = v / 1024
 	}
+	// the Go heap and the goroutines (the soak monitor's leak check, tools/soak): a
+	// leak grows heap_live and goroutines; RSS alone also grows with the GC's
+	// headroom (GOGC=100: the heap collects at twice its live size)
+	live, goal, total, cycles := heapStats()
+	s["heap_live_mb"], s["heap_goal_mb"], s["go_mem_mb"], s["gc_cycles"] = live, goal, total, cycles
+	s["goroutines"] = runtime.NumGoroutine()
 	if t, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp"); err == nil {
 		if v, err := strconv.ParseFloat(strings.TrimSpace(string(t)), 64); err == nil {
 			s["soc_temp"] = v / 1000
@@ -623,6 +633,7 @@ func (b *webBackend) Status() map[string]any {
 	if dbm, ok := wifiSignal(); ok {
 		s["wifi_dbm"] = dbm
 	}
+	s["wifi_chip"] = wifiChipPresent()
 	// CPU governor and speed (start.sh sets "interactive"; stock is "performance")
 	cf := func(f string) string {
 		b, _ := os.ReadFile("/sys/devices/system/cpu/cpu0/cpufreq/" + f)
@@ -673,7 +684,7 @@ func (b *webBackend) WakeModels() map[string]any {
 			size = fi.Size()
 		}
 		out = append(out, map[string]any{"id": m.ID, "phrase": m.Phrase, "cutoff": m.Cutoff, "languages": m.Languages,
-			"author": m.Author, "source": m.Source, "size": size, "active": slices.Contains(active, m.ID)})
+			"author": m.Author, "source": m.Source, "ha": m.HA, "size": size, "active": slices.Contains(active, m.ID)})
 	}
 	return map[string]any{"models": out, "active": active, "max_active": 2}
 }
@@ -824,6 +835,19 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 	if c.Voice.SnoozeMinutes < 0 || c.Voice.SnoozeMinutes > 30 {
 		return errors.New("snooze must be 1-30 minutes")
 	}
+	if c.Voice.AlarmRepeats < 0 || c.Voice.AlarmRepeats > config.MaxAlarmRepeats {
+		return fmt.Errorf("alarm repeats must be 0-%d", config.MaxAlarmRepeats)
+	}
+	if err := alarmSpeechSetting(&c.Voice, b.d.uploadExists); err != nil {
+		return err
+	}
+	var alarmList alarms.List
+	if b.d.alarms != nil {
+		alarmList = b.d.alarms.List()
+	}
+	if err := alarmProfileSettings(&c.Voice, alarmSoundNames(), b.d.uploadExists, alarmList); err != nil {
+		return err
+	}
 	if c.Voice.MicGainDB < -12 || c.Voice.MicGainDB > 24 {
 		return errors.New("microphone gain must be -12..+24 dB")
 	}
@@ -853,6 +877,7 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 	b.tk.checkZone()                                                  // a changed zone setting restarts clockd
 	b.d.wx.sel.Set(b.d.wx.option(strings.TrimSpace(c.WeatherEntity))) // the HA dropdown
 	b.d.syncSettings()
+	b.d.alarmProfilesChanged() // the "Alarm profile" dropdown and the music copies follow the saved profiles
 	b.d.updateLEDs()
 	b.d.wx.subscribe() // no-op unless the entity changed
 	return nil
@@ -872,6 +897,12 @@ func (b *webBackend) PlayURL(u string) error {
 
 func (b *webBackend) Action(name string, v float64) error {
 	d := b.d
+	if path, ok := strings.CutPrefix(name, "sound_usb:"); ok { // the start of a USB drive song (name: the encoded path)
+		return d.previewUSB(path)
+	}
+	if id, ok := strings.CutPrefix(name, "sound_upload:"); ok { // an alarm editor's preview of an uploaded sound
+		return d.previewUpload(id)
+	}
 	if id, ok := strings.CutPrefix(name, "sound_"); ok { // an alarm editor's preview
 		if _, known := alarmSounds[id]; !known {
 			return fmt.Errorf("unknown sound %q", id)
@@ -886,6 +917,8 @@ func (b *webBackend) Action(name string, v float64) error {
 		d.out.Play(output.NewSamples(d.chimeWake, 0), 1, "alert")
 	case "snooze_cancel":
 		d.cancelSnooze()
+	case "alarms_off": // all alarms off (vacation): 1 = off, 0 = back on
+		return d.setAlarmsOff(v != 0)
 	case "stop_playing": // the Player's Stop for whatever plays (now_playing)
 		d.stopPlaying()
 	case "alarm_preview": // the selected timer sound
@@ -894,6 +927,10 @@ func (b *webBackend) Action(name string, v float64) error {
 		d.setNightLightByHand(int(v))
 	case "sync_time":
 		b.tk.syncNow()
+	case "set_time": // by hand: Unix seconds (the browser's clock or a typed time)
+		if err := b.tk.setByHand(time.UnixMilli(int64(v * 1000))); err != nil {
+			return err
+		}
 	case "night_mode":
 		d.night.setOverride(v != 0)
 	case "dnd": // do not disturb by hand (until the schedule next changes)

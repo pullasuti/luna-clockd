@@ -81,6 +81,46 @@ func TestLoopSource(t *testing.T) {
 	l.stop()
 }
 
+// TestLoopSourceDropsPasses: a buffer that ended is let go. Every pass used
+// to stay in l.bufs until the alarm ended (1.9 MB each: a short sound looping
+// for the five minutes of an alarm held hundreds of them).
+func TestLoopSourceDropsPasses(t *testing.T) {
+	dir := t.TempDir()
+	wav := filepath.Join(dir, "a.wav")
+	if err := os.WriteFile(wav, testWAV(0.2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	open := func() (*os.File, error) { return os.Open(wav) }
+	f, _ := open()
+	l := newLoopSource(f, open)
+	defer l.stop()
+	if !l.started(time.Second) {
+		t.Fatal("no audio")
+	}
+	buf := make([]float32, 960)
+	pass := int(0.2 * output.Rate * output.Channels)
+	got, most := 0, 0
+	for deadline := time.Now().Add(5 * time.Second); got < 8*pass && time.Now().Before(deadline); {
+		n, ok := l.Read(buf)
+		if !ok {
+			t.Fatal("ended")
+		}
+		got += n
+		l.mu.Lock()
+		most = max(most, len(l.bufs))
+		l.mu.Unlock()
+		if n == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if got < 8*pass {
+		t.Fatalf("only %d samples: it didn't repeat", got)
+	}
+	if most > 3 {
+		t.Fatalf("%d pass buffers held at once over 8 passes, want at most 3 (playing, queued, being made)", most)
+	}
+}
+
 // testWAV: secs of a 440 Hz tone, 16-bit stereo at the output rate
 func testWAV(secs float64) []byte {
 	frames := int(secs * output.Rate)

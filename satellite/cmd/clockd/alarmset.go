@@ -273,6 +273,27 @@ func (u *alarmUI) next() {
 	u.d.log.Info("alarm set on the clock", "time", a.Time, "days", a.Days)
 	u.d.out.Play(output.NewSamples(u.d.chimeWake, 0), 1, "alert")
 	u.d.face.flash("set", 1500*time.Millisecond)
+	// then how long until it rings, which catches an AM/PM slip ("in 19h 30m")
+	now := time.Now()
+	text := "in " + alarmIn(a.Next(now).Sub(now))
+	if u.d.alarms.allOffOn() {
+		text = "all alarms off"
+	}
+	time.AfterFunc(1500*time.Millisecond, func() { u.d.face.showText(text, 1) })
+}
+
+// alarmIn words the time to an alarm for the face: "7h 30m", "25m", "2d 3h".
+func alarmIn(d time.Duration) string {
+	m := int((d + 59*time.Second) / time.Minute) // a ring 7:29:30 away reads 7h 30m
+	switch {
+	case m >= 24*60:
+		return fmt.Sprintf("%dd %dh", m/(24*60), m%(24*60)/60)
+	case m >= 60 && m%60 == 0:
+		return fmt.Sprintf("%dh", m/60)
+	case m >= 60:
+		return fmt.Sprintf("%dh %dm", m/60, m%60)
+	}
+	return fmt.Sprintf("%dm", max(m, 1))
 }
 
 // change steps the view or the value being set.
@@ -410,7 +431,7 @@ func (u *alarmUI) toggleSkip() {
 	word := ""
 	if a.Repeats() {
 		skip := !a.Skipping(now)
-		err = u.d.alarms.skip(a.ID, skip)
+		err = u.d.alarms.skip(now, a.ID, skip)
 		word = map[bool]string{true: "skip", false: "on"}[skip]
 	} else {
 		l := u.d.alarms.List()

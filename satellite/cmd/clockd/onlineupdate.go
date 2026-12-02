@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"lenovo-satellite/internal/config"
+	"lenovo-satellite/internal/haapi"
 	"lenovo-satellite/internal/release"
 	"lenovo-satellite/internal/web"
 )
@@ -64,7 +66,10 @@ type latestRelease struct {
 }
 
 func newOnlineCheck(log *slog.Logger, cfg *config.Store) *onlineCheck {
-	return &onlineCheck{log: log, cfg: cfg, client: &http.Client{},
+	// GitHub's certificate under the same CA list as everything else
+	// (Mozilla's plus the firmware's: the firmware's alone is from 2021)
+	tr := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: haapi.Roots()}}
+	return &onlineCheck{log: log, cfg: cfg, client: &http.Client{Transport: tr},
 		api: "https://api.github.com/repos/" + strings.TrimPrefix(projectURL, "https://github.com/") + "/releases/latest"}
 }
 

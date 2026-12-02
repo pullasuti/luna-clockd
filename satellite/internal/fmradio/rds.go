@@ -123,16 +123,23 @@ func (r *rdsDecoder) bit(b uint32) {
 	r.ps[2*seg], r.ps[2*seg+1] = byte(D>>8), byte(D)
 	r.got[seg] = true
 	if r.got[0] && r.got[1] && r.got[2] && r.got[3] {
-		// the name is the most frequent complete one seen at least twice
-		n := rdsText(r.ps[:])
-		_, known := r.seen[n]
-		if n != "" && (known || len(r.seen) < 64) { // bounded: scrolling text never ends
-			r.seen[n]++
-			if r.seen[n] >= 2 && r.seen[n] >= r.seen[r.name] {
-				r.name = n
-			}
-		}
+		r.addName(rdsText(r.ps[:]))
 		r.got = [4]bool{}
+	}
+}
+
+// addName counts one complete name. The name is the most frequent one seen at
+// least twice; a tie keeps the current name, so text scrolled through the
+// name field (fragments that come round equally often) doesn't switch the
+// name on every fragment.
+func (r *rdsDecoder) addName(n string) {
+	_, known := r.seen[n]
+	if n == "" || (!known && len(r.seen) >= 64) { // bounded: scrolling text never ends
+		return
+	}
+	r.seen[n]++
+	if r.seen[n] >= 2 && r.seen[n] > r.seen[r.name] {
+		r.name = n
 	}
 }
 

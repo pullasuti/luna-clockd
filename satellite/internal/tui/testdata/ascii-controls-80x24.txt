@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              [*] HA  [*] Wi-Fi  11
+ 1 Home [2 Controls] 3 Alarms  4 Player  5 Settings  6 System
+ +- Sound --------------------------------------------------------------------+
+ | > Volume                 [#########-----------] 43%                        |
+ |   Mute microphone        [OFF] off                                         |
+ |   Test sound             the hourly chime, at its volume        [ Enter ]  |
+ |   Play timer sound       a few seconds of it                    [ Enter ]  |
+ +----------------------------------------------------------------------------+
+ +- Face ---------------------------------------------------------------------+
+ |   Message…               scrolls across the face                [ Enter ]  |
+ |   Clear message                                                 [ Enter ]  |
+ |   Luna teaser            the startup animation                  [ Enter ]  |
+ +----------------------------------------------------------------------------+
+ +- Night --------------------------------------------------------------------+
+ |   Night light            [#-------------------] 4%                         |
+ |   Do not disturb         [OFF] off (by hand until the schedule changes)    |
+ |   Night mode now         [ON ] on (by hand until the schedule changes)     |
+ +----------------------------------------------------------------------------+
+ > Time -----------------------------------------------------------------------
+
+
+
+
+ Up/Down  choose   Enter  change/toggle   Tab  next tab   :  command   ?  help

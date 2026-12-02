@@ -81,13 +81,24 @@ decast() {
     done
     # in the background: without a lease udhcpc tries ~12 s before it forks, and
     # clockd (setup hotspot, face) shouldn't wait for that
-    [ -n "$OWN_DHCP" ] && /sbin/busybox sh $F/bin/dhcp.sh start >>$LOG 2>&1 &
+    # no wlan0 (yet, or a dead Wi-Fi chip): udhcpc would only log "No such device"
+    [ -n "$OWN_DHCP" ] && [ -e /sys/class/net/wlan0 ] && /sbin/busybox sh $F/bin/dhcp.sh start >>$LOG 2>&1 &
     ssh_up
+}
+
+# A clock whose Wi-Fi chip didn't come up (no wlan0 after the boot settled: the
+# driver found no card, see dmesg dhd/sdio) gets one plain log line instead of
+# init restarting wpa_supplicant every 5 s for as long as it runs. Only stopped,
+# and only then: a reboot starts it again. clockd says the same on its status page.
+no_wifi_chip() {
+    [ -e /sys/class/net/wlan0 ] && return 0
+    echo "$(date) start.sh: Wi-Fi chip not detected: no wlan0 after 2 minutes; wpa_supplicant stopped (a reboot tries again)" >>$LOG
+    stop wpa_supplicant
 }
 
 decast
 # init may still be bringing services up; repeat while the boot settles
-( for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 10; decast; done ) &
+( for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 10; decast; done; no_wifi_chip ) &
 
 # The microphones are clockd's (its own capture + apmd); the vendor capture
 # service is the fallback only and clockd starts it when it needs it (the

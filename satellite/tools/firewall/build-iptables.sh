@@ -10,11 +10,14 @@
 set -e
 W=${1:?usage: $0 <workdir>}
 V=1.8.10
+SHA=5cc255c189356e317d070755ce9371eb63a1b783c34498fb8c30264f3cc59c9c # recorded 2026-12-02
 ZIG=${ZIG:-zig}
 OUT=$(cd "$(dirname "$0")/../.." && pwd)/build/bin
 mkdir -p "$W" "$OUT"
 cd "$W"
-[ -d iptables-$V ] || { curl -sSfLO https://www.netfilter.org/projects/iptables/files/iptables-$V.tar.xz && tar xf iptables-$V.tar.xz; }
+[ -f iptables-$V.tar.xz ] || curl -sSfLO https://www.netfilter.org/projects/iptables/files/iptables-$V.tar.xz
+echo "$SHA  iptables-$V.tar.xz" | sha256sum -c --quiet || { echo "checksum mismatch: iptables-$V.tar.xz"; exit 1; }
+[ -d iptables-$V ] || tar xf iptables-$V.tar.xz
 for t in cc ar ranlib; do
 	case $t in cc) a='cc -target aarch64-linux-musl -mcpu=cortex_a53' ;; *) a=$t ;; esac
 	printf '#!/bin/sh\nexec %s %s "$@"\n' "$ZIG" "$a" > z$t

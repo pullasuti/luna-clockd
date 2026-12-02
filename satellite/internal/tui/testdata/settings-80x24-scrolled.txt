@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls  3 Alarms  4 Player [5 Settings] 6 System
+ ╭─ Cards ──────────╮ ╭─ Clock face ──────────────────────────────────────────╮
+ │> Clock face      │ │   ( ●) Clock face                  on                 │
+ │  Weather         │ │   ( ●) 24-hour                     on                 │
+ │  Text messages   │ │   ( ●) Blinking colon              on                 │
+ │  Status LEDs     │ │   ( ●) Eyes                        on                 │
+ │  Night schedule  │ │   ( ●) Startup animation           on                 │
+ │  Alarms          │ │   ( ●) Follow the light sensor     on                 │
+ │  Timers          │ │   Dimmest, in a dark room          1/16               │
+ │  Volume          │ │   Brightness                       16/16              │
+ │  Do not disturb  │ │   No Home Assistant warning        "--" instead of t~ │
+ │  Hourly chime    │ │                                                       │
+ │  Startup sound   │ │                                                       │
+ │  DLNA            │ │                                                       │
+ │  Music Assistant │ │                                                       │
+ │  FM radio        │ │                                                       │
+ │  Wake word       │ │                                                       │
+ │  Stop word       │ │                                                       │
+ │  Microphone      │ │                                                       │
+ │  Home Assistant ~│ │                                                       │
+ ╰──────────────────╯ ╰───────────────────────────────────────────────────────╯
+
+ ↑↓  card   ⏎  fields   /  filter   :  command   ?  help   q  quit

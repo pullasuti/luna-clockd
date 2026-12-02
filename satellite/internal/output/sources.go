@@ -160,6 +160,9 @@ func wavData(r io.Reader) (br *bufio.Reader, format, ch, rate, bits int, dataSiz
 			if _, err := io.ReadFull(br, f); err != nil {
 				return br, 0, 0, 0, 0, 0, err
 			}
+			if len(f) < 16 { // a malformed header must not take the player down
+				return br, 0, 0, 0, 0, 0, errors.New("not a WAV file: short fmt chunk")
+			}
 			format = int(binary.LittleEndian.Uint16(f[0:]))
 			ch = int(binary.LittleEndian.Uint16(f[2:]))
 			rate = int(binary.LittleEndian.Uint32(f[4:]))

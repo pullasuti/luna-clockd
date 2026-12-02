@@ -91,13 +91,20 @@ Sixteen colour themes, light and dark; a few of them:
   </tr>
   <tr>
     <td width="33%"><img src="docs/screens/theme-rose-pine.webp" alt="Rosé Pine theme"></td>
-    <td width="33%"><img src="docs/screens/status.webp" alt="Dark theme (the default)"></td>
+    <td width="33%"><img src="docs/screens/status.webp" alt="Dark theme (the default on a dark-themed browser)"></td>
   </tr>
   <tr>
     <td align="center"><sub>Rosé Pine</sub></td>
-    <td align="center"><sub>Dark (default)</sub></td>
+    <td align="center"><sub>Dark (default on a dark browser)</sub></td>
   </tr>
 </table>
+
+## Terminal UI
+
+The same controls in a terminal: `clockd-tui` in an ssh shell on the clock, or `clocktui`
+from a PC ([Terminal UI](DETAILS.md#terminal-ui)).
+
+<img src="docs/screens/tui.webp" alt="Terminal UI: the Home tab with the clock face, services and device graphs">
 
 ## Quick start
 
@@ -119,7 +126,7 @@ going on. Add `--wifi "Home network"` to save your Wi-Fi at the same time.
 [More options](DETAILS.md#setup-details-and-tips).
 
 **3. Connect it.** Without Wi-Fi the clock opens a hotspot, `LenovoClock-XXXX`, and
-scrolls "setup". Join it with a phone, press the button on top of the clock when asked,
+scrolls "setup". Join it with a phone, hold the button on top of the clock for a second when asked,
 and pick your network.
 
 **4. Add it to Home Assistant.** It shows up under Settings › Devices & services as an

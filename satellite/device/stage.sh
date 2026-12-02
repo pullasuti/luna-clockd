@@ -24,6 +24,16 @@ mkdir -p "$O"
 cp -r "$S/device/." "$O/"
 rm -f "$O/stage.sh"
 cp "$B/clockd-arm64" "$O/clockd"
+# the license texts beside the files (a --build install); the signed update
+# package can't carry them (older clocks refuse unknown paths), so clockd
+# has them built in (satellite/notices.go; MIT/BSD/Apache-2.0 require them
+# with every copy; tools/licenses/gen.sh writes THIRD_PARTY_LICENSES,
+# release-check keeps it current)
+[ -f "$S/THIRD_PARTY_LICENSES" ] || { echo "missing $S/THIRD_PARTY_LICENSES (run tools/licenses/gen.sh)"; exit 1; }
+cp "$S/../LICENSE" "$O/LICENSE"
+cp "$S/THIRD_PARTY_LICENSES" "$O/THIRD_PARTY_LICENSES"
+# helpers and models: their license texts and where their sources are (licenses/README.txt)
+cp -r "$S/licenses" "$O/licenses"
 ls "$S"/models/*.json >/dev/null 2>&1 || { echo "missing $S/models/*.json (wake word models)"; exit 1; }
 mkdir -p "$O/models"
 cp "$S"/models/*.json "$S"/models/*.tflite "$O/models/"

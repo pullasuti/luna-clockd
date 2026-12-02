@@ -1,0 +1,24 @@
+ Kitchen clock · clockd 1.7.5                              ● HA  ● Wi-Fi  11:06
+[1 Home] 2 Controls  3 Alarms  4 Player  5 Settings  6 System
+ ╭─ Clock ──────────────────────────────╮ ╭─ Assistant ───────────────────────╮
+ │      ░░░░█ ░░░░█   █▀▀▀█ █▀▀▀▀       │ │● Ready         okay nabu          │
+ │      ░   █ ░   █ ▀ █   █ █   ░       │ │● Mic on                           │
+        ╭─ Keys ───────────────────────────────────────────────────────╮
+        │  Tab           next tab                                      │
+        │  1-6           tabs                                          │
+        │  c             clocks                                        │
+        │  f             face                                          │
+        │  r             refresh                                       │
+        │  :             command                                       │
+        │  ?             help                                          │
+        │  q             quit                                          │
+        │  :             command palette (views, settings, actions)    │
+        │  /  c          search in lists, the clocks on the network    │
+        ╰──────────────────────────────────────────────────────────────╯
+
+        any key closes
+ │● Weather          Updated 58m ago    │ │Up     1h 8m · clockd 1h 2m        │
+ │● Wi-Fi            -43 dBm            │ │                                   │
+ ╰──────────────────────────────────────╯ ╰───────────────────────────────────╯
+
+ ↑↓  choose   ⏎  choose   Esc  close

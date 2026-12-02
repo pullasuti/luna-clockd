@@ -1,0 +1,40 @@
+ Kitchen clock · clockd 1.7.5                                                                      ● HA  ● Wi-Fi  11:06
+ 1 Home  2 Controls  3 Alarms [4 Player] 5 Settings  6 System
+ ╭─ Now playing ──────────────────────────────────────────╮ ╭─ Stations ──────────────────────────────────────────────╮
+ │ Nothing plays                                          │ │ > 91.2 MHz                     Rock                     │
+ │ [ Find stations  F ]                                   │ │                                                         │
+ │ Tune 91·2 MHz   - and + step 0·1 MHz                   │ │                                                         │
+ │ USB: drive on                                          │ │                                                         │
+ ╰────────────────────────────────────────────────────────╯ │                                                         │
+ ╭─ USB songs ────────────────────────────────────────────╮ │                                                         │
+ │ No songs: plug in a drive with music (USB socket in h~ │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ │                                                        │ │                                                         │
+ ╰────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────╯
+
+ ↑↓  choose   ⏎  play   -/+  tune   f  favourite   /  filter songs   :  command   ?  help   q  quit
