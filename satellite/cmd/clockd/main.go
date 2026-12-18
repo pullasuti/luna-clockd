@@ -92,6 +92,7 @@ type daemon struct {
 	ents      *esphome.Entities
 	voting    atomic.Bool  // a vote is running: no new detections meanwhile
 	wakeLvl   wakeLevel    // how clearly the wake word stood out (mic goroutine)
+	rawLvl    rawLevel     // the same on the canceller's input (wakelevels.go)
 	testUntil atomic.Int64 // wake word test run until (unix ns): log hits, start no turns
 	mic       *micSource
 	cfg       *config.Store
@@ -873,7 +874,7 @@ func (d *daemon) onMic(s []int16) {
 			d.reportWake("stop", false)
 			d.wakeHist.add(wakeEvent{At: time.Now(), Kind: "detected", Word: "Stop", Stop: true,
 				Score: round2(sc), Threshold: th, LevelDB: d.stopNM.level(lvl), Playing: sounding, Test: testing,
-				Clip: d.clips.arm(v.AttemptClips)})
+				Clip: d.clips.arm(v.AttemptClips), Levels: d.levelsNow()})
 			d.stopNM.reset()
 			stopDet.Reset()
 			if !testing {
@@ -881,12 +882,13 @@ func (d *daemon) onMic(s []int16) {
 			}
 			return
 		}
+		d.stopNM.note(sc, stopNearMissFloor(th), d.levelsNow)
 		if p, l, ok := d.stopNM.track(sc, stopNearMissFloor(th), lvl); ok {
 			d.reportWake("stop", true)
-			d.log.Info("stop word near miss", "peak", round2(p), "threshold", th)
+			d.log.Info("stop word near miss", "peak", round2(p), "threshold", th, "levels", d.stopNM.levels)
 			d.wakeHist.add(wakeEvent{At: time.Now(), Kind: "near_miss", Word: "Stop", Stop: true,
 				Score: round2(p), Threshold: th, LevelDB: l, Playing: sounding, Test: testing,
-				Clip: d.clips.arm(v.AttemptClips)})
+				Clip: d.clips.arm(v.AttemptClips), Levels: d.stopNM.levels})
 		}
 	}
 
@@ -914,16 +916,17 @@ func (d *daemon) onMic(s []int16) {
 				th = wakeThresholdPlaying(det.Model, v.WakeSensitivity)
 			}
 			if sc >= th {
+				levels := d.levelsNow()
 				d.wakeHist.add(wakeEvent{At: now, Kind: "detected", Word: det.Model.Phrase,
 					Score: round2(sc), Threshold: th, LevelDB: nm.level(lvl), Playing: sounding, Test: testing,
-					Clip: d.clips.arm(v.AttemptClips)})
+					Clip: d.clips.arm(v.AttemptClips), Levels: levels})
 				for _, x := range dets {
 					x.Reset()
 					nms[x].reset()
 				}
 				d.reportWake(det.Model.ID, false)
 				d.log.Info("wake word detected", "phrase", det.Model.Phrase, "score", round2(sc), "threshold", th, "playing", sounding, "test", testing,
-					"music_down", !d.dipUntil.IsZero())
+					"music_down", !d.dipUntil.IsZero(), "levels", levels)
 				if !testing {
 					// the turn takes over the music level (and when no turn
 					// starts, Home Assistant away, the music comes back)
@@ -941,12 +944,13 @@ func (d *daemon) onMic(s []int16) {
 				}
 				d.dipUntil = now.Add(dipHold)
 			}
+			nm.note(sc, wakeNearMissFloor, d.levelsNow)
 			if p, l, ok := nm.track(sc, wakeNearMissFloor, lvl); ok {
 				d.reportWake(det.Model.ID, true)
-				d.log.Info("wake word near miss", "phrase", det.Model.Phrase, "peak", round2(p), "threshold", th)
+				d.log.Info("wake word near miss", "phrase", det.Model.Phrase, "peak", round2(p), "threshold", th, "levels", nm.levels)
 				d.wakeHist.add(wakeEvent{At: now, Kind: "near_miss", Word: det.Model.Phrase,
 					Score: round2(p), Threshold: th, LevelDB: l, Playing: sounding, Test: testing,
-					Clip: d.clips.arm(v.AttemptClips)})
+					Clip: d.clips.arm(v.AttemptClips), Levels: nm.levels})
 			}
 		}
 	case stListening:

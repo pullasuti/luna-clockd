@@ -65,6 +65,10 @@ type Mic struct {
 	// Always runs the helper on every block, also when nothing plays (the
 	// WebRTC helper's noise suppression is wanted in a quiet room too).
 	Always bool
+	// RawFn, when set, gets every block the canceller gets (after PreGainDB
+	// and the two-mic null, before the canceller), to measure the level
+	// there. It runs on the capture loop and must not keep the slice.
+	RawFn func(raw []int16)
 
 	hop int // samples per helper block, from its greeting
 
@@ -289,6 +293,9 @@ func (c *chain) step(b block) (filtering bool, err error) {
 		}
 	}
 	copy(c.raw, blk)
+	if m.RawFn != nil {
+		m.RawFn(c.raw)
+	}
 	filtering = m.Always || playing
 	if filtering {
 		for i := 0; i < hop; i++ {

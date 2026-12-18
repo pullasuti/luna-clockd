@@ -201,6 +201,9 @@ func (ms *micSource) runLocal(ctx context.Context, src string) error {
 		time.Sleep(time.Second) // let it release the microphones
 	}
 	ms.vendorOn = false
+	// the level into the canceller, known only while this source runs
+	l.RawFn = ms.d.rawLvl.feed
+	defer ms.d.rawLvl.reset()
 	ms.set(src, "", l)
 	err := l.Run(ctx, ms.d.onMic)
 	if ctx.Err() != nil {

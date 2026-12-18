@@ -18,6 +18,8 @@ type wakeEvent struct {
 	Playing   bool      `json:"playing,omitempty"` // the clock was playing sound (wake word only)
 	Test      bool      `json:"test,omitempty"`    // during a wake word test run: no turn was started
 	Clip      string    `json:"clip,omitempty"`    // attempt clip file name (clips.go), playable in the UI
+	// Levels is how loud the microphone was at the highest score (wakelevels.go)
+	Levels *wakeLevels `json:"levels,omitempty"`
 }
 
 const wakeHistoryMax = 50

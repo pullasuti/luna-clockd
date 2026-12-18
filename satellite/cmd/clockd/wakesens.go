@@ -42,6 +42,7 @@ type nearMiss struct {
 	peak    float64
 	levelDB float64
 	active  bool
+	levels  *wakeLevels // at the highest score of the attempt (note, wakelevels.go)
 }
 
 // wakeNearMissFloor: wake word scores above this count as an attempt.
