@@ -7,10 +7,9 @@ import (
 	"sync"
 )
 
-// Measuring build: each wake word attempt also records how loud the
-// microphone was. The numbers must show whether a minimum sound level can
-// tell a spoken wake word from a quiet room that scores high. Nothing here
-// changes what the clock does.
+// Each wake word attempt also records how loud the microphone was. The level
+// floor (wakefloor.go) uses the level before the canceller, because that
+// level tells a spoken wake word from a quiet room that scores high.
 
 // levelStat is the microphone level around an attempt, RMS in dBFS.
 type levelStat struct {

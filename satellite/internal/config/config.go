@@ -156,6 +156,11 @@ type Voice struct {
 	// With music playing it also turns the music down for a few seconds when a
 	// wake word score starts to rise (clockd: dipFloor), for the second try.
 	WakeEasierPlaying bool `json:"wake_easier_playing"`
+	// WakeMinLevelDB: a wake word score that reaches its threshold is ignored
+	// when the microphone heard less than this level, a negative number in
+	// dBFS before the automatic gain (cmd/clockd/wakefloor.go). 0 = no floor
+	// (default). It does not apply while the clock plays sound.
+	WakeMinLevelDB float64 `json:"wake_min_level_db"`
 	// StartupSound is the tune played once after power-up ("" = none; ids in
 	// cmd/clockd/startup.go). Default: our own rising chord.
 	StartupSound string `json:"startup_sound"`

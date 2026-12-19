@@ -9,7 +9,7 @@ import (
 // web UI so it's easy to see whether the sensitivity fits.
 type wakeEvent struct {
 	At        time.Time `json:"at"`
-	Kind      string    `json:"kind"` // "detected" or "near_miss"
+	Kind      string    `json:"kind"` // "detected", "near_miss" or "too_quiet" (wakefloor.go)
 	Word      string    `json:"word"` // phrase, e.g. "Okay Nabu" or "Stop"
 	Stop      bool      `json:"stop"` // the stop word (only listened for while something plays)
 	Score     float64   `json:"score"`

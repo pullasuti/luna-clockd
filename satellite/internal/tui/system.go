@@ -877,7 +877,11 @@ func (m *Model) drawSysPage(full *Screen) {
 				mark, a = "> ", p.sel
 			}
 			kind, la := "heard", p.lit
-			if ev.Kind != "detected" {
+			switch ev.Kind {
+			case "detected":
+			case "too_quiet": // at the threshold, but below voice.wake_min_level_db
+				kind, la = "quiet", p.dim
+			default:
 				kind, la = "near ", p.dim
 			}
 			when := ev.At

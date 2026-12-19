@@ -8,7 +8,7 @@ import "strconv"
 // WakeHistory is GET /api/wake/history.
 type WakeEvent struct {
 	At        string  `json:"at"`
-	Kind      string  `json:"kind"` // detected, near_miss
+	Kind      string  `json:"kind"` // detected, near_miss, too_quiet
 	Word      string  `json:"word"`
 	Stop      bool    `json:"stop"`
 	Score     float64 `json:"score"`

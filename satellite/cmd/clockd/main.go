@@ -917,14 +917,26 @@ func (d *daemon) onMic(s []int16) {
 			}
 			if sc >= th {
 				levels := d.levelsNow()
-				d.wakeHist.add(wakeEvent{At: now, Kind: "detected", Word: det.Model.Phrase,
+				// too quiet for a spoken word (wakefloor.go): no turn, and
+				// Home Assistant gets it as a near miss
+				quiet := tooQuiet(v.WakeMinLevelDB, sounding, levels)
+				kind := "detected"
+				if quiet {
+					kind = "too_quiet"
+				}
+				d.wakeHist.add(wakeEvent{At: now, Kind: kind, Word: det.Model.Phrase,
 					Score: round2(sc), Threshold: th, LevelDB: nm.level(lvl), Playing: sounding, Test: testing,
 					Clip: d.clips.arm(v.AttemptClips), Levels: levels})
 				for _, x := range dets {
 					x.Reset()
 					nms[x].reset()
 				}
-				d.reportWake(det.Model.ID, false)
+				d.reportWake(det.Model.ID, quiet)
+				if quiet {
+					d.log.Info("wake word ignored: too quiet", "phrase", det.Model.Phrase, "score", round2(sc), "threshold", th,
+						"min_level_db", v.WakeMinLevelDB, "test", testing, "levels", levels)
+					return
+				}
 				d.log.Info("wake word detected", "phrase", det.Model.Phrase, "score", round2(sc), "threshold", th, "playing", sounding, "test", testing,
 					"music_down", !d.dipUntil.IsZero(), "levels", levels)
 				if !testing {

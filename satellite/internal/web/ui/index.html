@@ -2184,7 +2184,7 @@ function wakeHist() {
       : d.toLocaleString(undefined, {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'}); };
     const row = e => `<div class="whrow">
       <span class="whhead"><span class="whword">${esc(e.word)}</span>
-        <span class="pill ${e.kind === 'detected' ? 'ok' : ''}">${e.kind === 'detected' ? 'heard' : 'near miss'}</span>${e.playing ? ' <span class="pill" title="The clock was playing sound">♪ playing</span>' : ''}${e.clip ? ` <button class="whplay" data-clip="${esc(e.clip)}" title="Play what the microphone heard">▶</button>` : ''}</span>
+        <span class="pill ${e.kind === 'detected' ? 'ok' : ''}">${e.kind === 'detected' ? 'heard' : e.kind === 'too_quiet' ? 'too quiet' : 'near miss'}</span>${e.playing ? ' <span class="pill" title="The clock was playing sound">♪ playing</span>' : ''}${e.clip ? ` <button class="whplay" data-clip="${esc(e.clip)}" title="Play what the microphone heard">▶</button>` : ''}</span>
       <span class="whtime">${esc(fmt(e.at))}</span>
       <span class="whnum">score ${e.score.toFixed(2)} (threshold ${e.threshold.toFixed(2)})${e.level_db > -99 ? ' · mic ' + e.level_db.toFixed(0) + ' dBFS' : ''}</span></div>`;
     put($('#wakehist'), h.events.filter(e => !e.stop).slice(0, 12).map(row).join('')
