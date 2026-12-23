@@ -11,6 +11,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"lenovo-satellite/internal/config"
+	"lenovo-satellite/internal/output"
 )
 
 // testPeripherals builds the Home Assistant entities on a bare daemon with
@@ -167,6 +168,74 @@ func TestNightLightSaveFlushedBySchedule(t *testing.T) {
 	}
 }
 
+// Home Assistant toggling the switches (mute, wake sound, stop word, all
+// alarms off) as a stream, every second: each toggle takes effect at once
+// and the files are written once after the stream settles (2 s, like the
+// volume), not once per toggle.
+func TestSwitchStreamWritesOnce(t *testing.T) {
+	d := testPeripherals(t)
+	d.out, d.face = output.New(d.log), &face{}
+	d.alarms = &alarmCtl{d: d, path: filepath.Join(filepath.Dir(d.statePath), "alarms.json")}
+	stPath, cfgPath := d.statePath, d.cfg.Path
+	// the mute: state.json
+	before := mtime(stPath)
+	for i := 0; i < 5; i++ {
+		d.hw.muteSwitch.OnCommand(i%2 == 0)
+	}
+	if !d.isMuted() {
+		t.Fatal("the mic is not muted after the last toggle")
+	}
+	if !mtime(stPath).Equal(before) {
+		t.Error("state.json written during the mute stream")
+	}
+	if !waitWritten(stPath, before) {
+		t.Fatal("state.json not written after the mute stream settled")
+	}
+	if st := config.LoadState(stPath); !st.MicMuted {
+		t.Errorf("mute on disk: %v, want muted (the last toggle)", st.MicMuted)
+	}
+	// the wake sound and the stop word: config.json
+	before = mtime(cfgPath)
+	d.hw.wakeSound.OnCommand(false)
+	d.hw.wakeSound.OnCommand(true)
+	d.hw.wakeSound.OnCommand(false)
+	d.hw.stopWord.OnCommand(false)
+	d.hw.stopWord.OnCommand(true)
+	if c := d.cfg.Get().Voice; c.WakeSound || !c.StopWord {
+		t.Fatalf("in memory: wake sound %v, stop word %v; want off and on at once", c.WakeSound, c.StopWord)
+	}
+	if !mtime(cfgPath).Equal(before) {
+		t.Error("config.json written during the switch stream")
+	}
+	if !waitWritten(cfgPath, before) {
+		t.Fatal("config.json not written after the switch stream settled")
+	}
+	s2, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := s2.Get().Voice; c.WakeSound || !c.StopWord {
+		t.Errorf("on disk: wake sound %v, stop word %v; want off and on", c.WakeSound, c.StopWord)
+	}
+	// all alarms off: state.json
+	before = mtime(stPath)
+	d.hw.alarmsOff.OnCommand(true)
+	d.hw.alarmsOff.OnCommand(false)
+	d.hw.alarmsOff.OnCommand(true)
+	if !d.alarms.allOffOn() {
+		t.Fatal("all alarms off did not take effect at once")
+	}
+	if !mtime(stPath).Equal(before) {
+		t.Error("state.json written during the alarms-off stream")
+	}
+	if !waitWritten(stPath, before) {
+		t.Fatal("state.json not written after the alarms-off stream settled")
+	}
+	if st := config.LoadState(stPath); !st.AlarmsOff {
+		t.Errorf("all alarms off on disk: %v, want off", st.AlarmsOff)
+	}
+}
+
 // A clean shutdown (flushSavers, from main's deferred stop) writes what the
 // three savers still hold; a second flush finds nothing.
 func TestFlushSaversOnShutdown(t *testing.T) {
@@ -197,5 +266,32 @@ func TestFlushSaversOnShutdown(t *testing.T) {
 	d.flushSavers()
 	if !mtime(stPath).Equal(settled) {
 		t.Error("a flush with nothing pending wrote state.json")
+	}
+}
+
+// The no-speech beep's switch (GitHub #8): off silences only the "no text
+// recognised" end of a turn, at once, and is saved; real failures still beep.
+func TestNoSpeechBeep(t *testing.T) {
+	d := testPeripherals(t)
+	check := func(when, code string, want bool) {
+		t.Helper()
+		if got := d.errorBeeps(code); got != want {
+			t.Errorf("%s: %q beeps %v, want %v", when, code, got, want)
+		}
+	}
+	check("default", "stt-no-text-recognized", true)
+	check("default", "duplicate_wake_up_detected", false)
+	before := mtime(d.cfg.Path)
+	d.hw.noSpeechBeep.OnCommand(false)
+	check("off", "stt-no-text-recognized", false)
+	check("off", "duplicate_wake_up_detected", false)
+	for _, code := range []string{"stt-stream-failed", "intent-failed", "tts-failed", ""} {
+		check("off", code, true)
+	}
+	if !waitWritten(d.cfg.Path, before) {
+		t.Fatal("config.json not written after the switch")
+	}
+	if s, err := config.Load(d.cfg.Path); err != nil || s.Get().Voice.NoSpeechBeep {
+		t.Errorf("on disk: still on (err %v)", err)
 	}
 }

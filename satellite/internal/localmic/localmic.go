@@ -65,6 +65,18 @@ type Mic struct {
 	// Always runs the helper on every block, also when nothing plays (the
 	// WebRTC helper's noise suppression is wanted in a quiet room too).
 	Always bool
+	// HelperGainDB is a gain on the helper's input only: the microphone
+	// array's capture has its fixed pre-gain (arrayPreGainDB), so the level
+	// apmd gets is set here; what the null and the tap see stays as captured.
+	HelperGainDB float64
+
+	// Level, when set, gets every block of Run before fn: the mono signal
+	// as the canceller gets it (after PreGainDB, and the two-mic null when
+	// on), before the helper and before the automatic gain, so a level
+	// taken on it is the microphone's own, the same on every source. It
+	// runs on the capture loop, like fn, with a reused slice: copy and
+	// return quickly. Replay and the tap are as before.
+	Level func(raw []int16)
 
 	hop int // samples per helper block, from its greeting
 
@@ -86,7 +98,25 @@ type Mic struct {
 	// working but must not learn (it would learn to remove the voice).
 	NullHold func() bool
 	nullP    atomic.Pointer[nullProc]
+
+	// Array: the Echo Dot 2's microphone array (array.go) instead of the
+	// clock's PDM pair: hw:0,24c, 9 channels S24_3LE; the seven mics are
+	// averaged and the playback loopback (channels 7/8) is the reference,
+	// in step with them in the same read. The echo canceller is the
+	// two-input null with the loopback as its second input (a helper, if
+	// set, runs after it: apmd's noise suppression), so NullOn is the Dot's
+	// switch between the null and the plain average. cal is the per-mic calibration (ReadMicCal).
+	Array bool
+	cal   MicCal
+
+	// xruns counts the array's overruns (captureArray), recovered on the
+	// open device or not.
+	xruns atomic.Uint64
 }
+
+// Xruns is how many capture overruns (read errors) the microphone array has
+// seen this Run, recovered on the open device or not.
+func (m *Mic) Xruns() uint64 { return m.xruns.Load() }
 
 // TapFunc gets every block while set (16 kHz, hop samples each): the mono mic
 // as the canceller gets it (after PreGainDB), the two mics at the same gain, the reference
@@ -101,8 +131,10 @@ func (m *Mic) SetTap(fn TapFunc) {
 	m.mu.Unlock()
 }
 
-// block is one hop of capture: the mixed mono and the two mics.
-type block struct{ mono, left, right []int16 }
+// block is one hop of capture: the mixed mono and the two mics. ref is set
+// by the microphone array only (array.go): the playback loopback of the same
+// frames, so the reference needs no queue.
+type block struct{ mono, left, right, ref []int16 }
 
 // headroomDB is how far the automatic headroom may lower PreGainDB.
 const headroomDB = 24
@@ -130,6 +162,10 @@ func (m *Mic) NullStats() NullStats {
 	}
 	return NullStats{}
 }
+
+// NullWanted reports whether the null is switched on for this source (the
+// Dot's array always runs it: its reference is the hardware loopback).
+func (m *Mic) NullWanted() bool { return m.NullOn != nil && m.NullOn() }
 
 // Stats reports whether the canceller is running now and block counts.
 func (m *Mic) Stats() (filtering bool, filtered, passed uint64) {
@@ -160,6 +196,20 @@ func (m *Mic) takeRef(dst []int16) {
 	clear(dst[n:])
 }
 
+// helperError marks a failure of the helper process (start, write, read),
+// not of the capture: IsHelperError.
+type helperError struct{ error }
+
+func (e helperError) Unwrap() error { return e.error }
+
+// IsHelperError reports whether Run (or Replay) ended because the helper
+// failed: it would not start, died or stopped answering. The Echo Dot 2
+// then goes on without it.
+func IsHelperError(err error) bool {
+	var h helperError
+	return errors.As(err, &h)
+}
+
 // helper is the running canceller process.
 type helper struct {
 	in     io.WriteCloser
@@ -171,8 +221,16 @@ type helper struct {
 func (h *helper) close() { h.in.Close(); h.cmd.Wait() }
 
 // startHelper starts the canceller and reads its greeting (m.hop). It dies
-// with ctx.
+// with ctx. Its errors are helperErrors.
 func (m *Mic) startHelper(ctx context.Context) (*helper, error) {
+	h, err := m.startHelperProc(ctx)
+	if err != nil {
+		return nil, helperError{err}
+	}
+	return h, nil
+}
+
+func (m *Mic) startHelperProc(ctx context.Context) (*helper, error) {
 	var args []string
 	if m.Model != "" {
 		args = append(args, m.Model)
@@ -221,21 +279,26 @@ type chain struct {
 	h    *helper
 	log  *slog.Logger
 	post float64
+	hin  float64 // HelperGainDB, linear
 	agc  *agc
 	null *nullProc
 
 	ref, clean, raw, nulled []int16
 	refDelay                []int16 // the null delays the mic by nullN: delay the reference too
 	io16, res               []byte
-	quiet                   int // samples since the reference last had sound
-	saved                   int // null.frames at the last save
-	sinceSave               int // samples
+	quiet                   int   // samples since the reference last had sound
+	saved                   int64 // null.frames at the last save
+	sinceSave               int   // samples
 }
 
 func (m *Mic) newChain(h *helper, log *slog.Logger) *chain {
 	hop := m.hop
+	null := newNullProc()
+	if m.Array {
+		null = newRefNull() // its second input is the loopback, not a microphone
+	}
 	c := &chain{m: m, h: h, log: log,
-		post: math.Pow(10, m.PostGainDB/20), agc: newAGC(m.AGCMaxDB), null: newNullProc(),
+		post: math.Pow(10, m.PostGainDB/20), hin: math.Pow(10, m.HelperGainDB/20), agc: newAGC(m.AGCMaxDB), null: null,
 		ref: make([]int16, hop), clean: make([]int16, hop), raw: make([]int16, hop), nulled: make([]int16, hop),
 		refDelay: make([]int16, nullN), io16: make([]byte, 4*hop), res: make([]byte, 2*hop),
 		quiet: tailSamples,
@@ -257,8 +320,11 @@ func (c *chain) close() {
 }
 
 // step runs one hop: b from the microphones, c.ref filled by the caller with
-// the reference for it. After it c.raw is what the canceller got, c.ref the
-// reference it got and c.clean the output.
+// the reference for it (the array's block carries its own: the loopback of
+// the same frames). After it c.raw is what the canceller got, c.ref the
+// reference it got and c.clean the output. filtering reports whether the
+// echo is being cancelled now: the helper is running on this block, or, with
+// no helper, the null is engaged.
 func (c *chain) step(b block) (filtering bool, err error) {
 	m, hop := c.m, c.m.hop
 	blk := b.mono
@@ -269,7 +335,7 @@ func (c *chain) step(b block) (filtering bool, err error) {
 		c.quiet += hop
 	}
 	playing := c.quiet < tailSamples
-	if m.NullOn != nil && m.NullOn() {
+	if m.NullWanted() {
 		// learn while the speaker clearly plays (its echo dominates then)
 		learn := refDB > nullLearnDB && (m.NullHold == nil || !m.NullHold())
 		c.null.process(b.left, b.right, playing, learn, c.nulled)
@@ -290,16 +356,25 @@ func (c *chain) step(b block) (filtering bool, err error) {
 	}
 	copy(c.raw, blk)
 	filtering = m.Always || playing
-	if filtering {
+	if c.h == nil {
+		// no helper (the microphone array): the null is the canceller, and
+		// it counts as filtering while it is engaged
+		filtering = c.null.Stats().Active
+	}
+	if filtering && c.h != nil {
 		for i := 0; i < hop; i++ {
-			binary.LittleEndian.PutUint16(c.io16[2*i:], uint16(blk[i]))
+			v := blk[i]
+			if c.hin != 1 {
+				v = clip16(float64(v) * c.hin)
+			}
+			binary.LittleEndian.PutUint16(c.io16[2*i:], uint16(v))
 			binary.LittleEndian.PutUint16(c.io16[2*(hop+i):], uint16(c.ref[i]))
 		}
 		if _, err := c.h.in.Write(c.io16); err != nil {
-			return false, fmt.Errorf("helper write: %w %s", err, strings.TrimSpace(c.h.stderr.String()))
+			return false, helperError{fmt.Errorf("helper write: %w %s", err, strings.TrimSpace(c.h.stderr.String()))}
 		}
 		if _, err := io.ReadFull(c.h.out, c.res); err != nil {
-			return false, fmt.Errorf("helper read: %w %s", err, strings.TrimSpace(c.h.stderr.String()))
+			return false, helperError{fmt.Errorf("helper read: %w %s", err, strings.TrimSpace(c.h.stderr.String()))}
 		}
 		for i := range c.clean {
 			c.clean[i] = int16(binary.LittleEndian.Uint16(c.res[2*i:]))
@@ -321,21 +396,49 @@ func (m *Mic) Run(ctx context.Context, fn func([]int16)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// helper first: no point taking the microphones if it can't start
-	h, err := m.startHelper(ctx)
-	if err != nil {
-		return err
+	// helper first: no point taking the microphones if it can't start (the
+	// microphone array runs without one: Helper empty)
+	var (
+		h     *helper
+		dev   *alsa.Device
+		cards []*alsa.Card
+		err   error
+	)
+	if m.Helper != "" {
+		if h, err = m.startHelper(ctx); err != nil {
+			return err
+		}
+		defer func() { cancel(); h.close() }()
+	} else if !m.Array {
+		return errors.New("localmic: no canceller helper") // the clock's sources always have one
 	}
-	defer func() { cancel(); h.close() }()
 
-	dev, cards, err := openCapture()
-	if err != nil {
-		return err
+	if m.Array {
+		if h == nil {
+			m.hop = plainHop
+		}
+		cal, err := ReadMicCal(micCalDir)
+		if err != nil {
+			log.Warn("microphone calibration", "err", err)
+		}
+		m.cal = cal
+		RouteArray(log) // the converters' inputs: off until written (arrayroute.go)
+		if dev, cards, err = OpenArray(); err != nil {
+			return err
+		}
+		log.Info("microphone array running", "device", fmt.Sprintf("hw:0,%d", dotDevice), "format", "S24_3LE", "rate", Rate,
+			"channels", dotChannel, "period", dotPeriod, "buffer", dotBuffer, "mics", dotMics,
+			"miccal_db", cal.String(), "pre_gain_db", arrayPreGainDB, "hop", m.hop)
+	} else {
+		dev, cards, err = openCapture()
+		if err != nil {
+			return err
+		}
+
+		m.SetReference(m.onMix)
+		defer m.SetReference(nil)
+		log.Info("local echo canceller running", "helper", m.Helper, "model", m.Model)
 	}
-
-	m.SetReference(m.onMix)
-	defer m.SetReference(nil)
-	log.Info("local echo canceller running", "helper", m.Helper, "model", m.Model)
 
 	// capture on its own goroutine so a slow canceller hop (up to ~70 ms at
 	// times) never overruns the ALSA buffer; blocks queue here instead
@@ -350,29 +453,46 @@ func (m *Mic) Run(ctx context.Context, fn func([]int16)) error {
 	m.nullP.Store(c.null)
 	defer c.close()
 	for b := range blocks {
-		m.takeRef(c.ref)
-		filtering, err := c.step(b)
-		if err != nil {
+		if err := m.runBlock(c, b, fn); err != nil {
 			return err
 		}
-		m.mu.Lock()
-		m.filter = filtering
-		if filtering {
-			m.blocks.filtered++
-		} else {
-			m.blocks.passed++
-		}
-		tap := m.tap
-		m.mu.Unlock()
-		if tap != nil {
-			tap(c.raw, b.left, b.right, c.ref, c.clean)
-		}
-		fn(c.clean)
 	}
 	if err := <-capErr; err != nil && ctx.Err() == nil {
 		return err
 	}
 	return ctx.Err()
+}
+
+// runBlock is one turn of Run's loop: the block through the chain (c.ref
+// filled from the array's loopback or the speaker mix), then on to the
+// tap, Level and fn, in that order.
+func (m *Mic) runBlock(c *chain, b block, fn func([]int16)) error {
+	if b.ref != nil { // the array: the loopback of these very frames
+		copy(c.ref, b.ref)
+	} else {
+		m.takeRef(c.ref)
+	}
+	filtering, err := c.step(b)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.filter = filtering
+	if filtering {
+		m.blocks.filtered++
+	} else {
+		m.blocks.passed++
+	}
+	tap := m.tap
+	m.mu.Unlock()
+	if tap != nil {
+		tap(c.raw, b.left, b.right, c.ref, c.clean)
+	}
+	if m.Level != nil {
+		m.Level(c.raw)
+	}
+	fn(c.clean)
+	return nil
 }
 
 // Replay runs recorded audio through the same chain as Run, without the
@@ -405,7 +525,7 @@ func (m *Mic) Replay(ctx context.Context, left, right, ref []int16, fn func(in, 
 			mono[k] = int16((int(l[k]) + int(r[k])) >> 1)
 		}
 		copy(c.ref, ref[i:i+hop])
-		if _, err := c.step(block{mono, l, r}); err != nil {
+		if _, err := c.step(block{mono: mono, left: l, right: r}); err != nil {
 			return err
 		}
 		fn(c.raw, c.ref, c.clean)
@@ -418,9 +538,11 @@ func (m *Mic) Replay(ctx context.Context, left, right, ref []int16, fn func(in, 
 const NullDelay = nullN
 
 // captureLoop runs capture on a real-time thread and reopens the device after
-// an overrun (EPIPE: yobert/alsa can't re-prepare it), so a stall elsewhere
-// costs a few blocks, not the microphone source. More than 5 in a minute is
-// given up (the caller falls back).
+// an error (the clock's overrun: EPIPE, yobert/alsa can't re-prepare it; the
+// array's overrun comes back here only when its recovery on the open device
+// failed, array.go), so a stall elsewhere costs a few blocks, not the
+// microphone source. More than 5 in a minute is given up (the caller falls
+// back).
 func (m *Mic) captureLoop(ctx context.Context, dev *alsa.Device, cards []*alsa.Card, blocks chan<- block, log *slog.Logger) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -428,8 +550,12 @@ func (m *Mic) captureLoop(ctx context.Context, dev *alsa.Device, cards []*alsa.C
 		log.Debug("real-time capture", "err", err)
 	}
 	var fails []time.Time
+	read, reopen := m.capture, openCapture
+	if m.Array {
+		read, reopen = m.captureArray, OpenArray
+	}
 	for {
-		err := m.capture(ctx, dev, blocks, log)
+		err := read(ctx, dev, blocks, log)
 		dev.Close()
 		alsa.CloseCards(cards)
 		if err == nil || ctx.Err() != nil {
@@ -444,7 +570,7 @@ func (m *Mic) captureLoop(ctx context.Context, dev *alsa.Device, cards []*alsa.C
 			return fmt.Errorf("%w (%d times in a minute)", err, len(fails))
 		}
 		log.Warn("local mic: capture interrupted, reopening", "err", err)
-		if dev, cards, err = openCapture(); err != nil {
+		if dev, cards, err = reopen(); err != nil {
 			return err
 		}
 	}
@@ -452,10 +578,18 @@ func (m *Mic) captureLoop(ctx context.Context, dev *alsa.Device, cards []*alsa.C
 
 // capture reads the PDM pair, mixes to mono, removes DC and sends hop blocks.
 func (m *Mic) capture(ctx context.Context, dev *alsa.Device, blocks chan<- block, log *slog.Logger) error {
+	// every read goes through output's transfer (the library's Read lets a
+	// collection free its request under the blocking ioctl); a frame is the
+	// PDM pair as S32
+	pcm, err := output.PCMFile(dev)
+	if err != nil {
+		return fmt.Errorf("capture: %w", err)
+	}
+	const frameBytes = 2 * 4
 	// yobert/alsa sets start_threshold = buffer size: the first read must ask
 	// for the whole buffer or the stream never starts
-	first := make([]byte, bufFrames*2*4)
-	buf := make([]byte, readChunk*2*4)
+	first := make([]byte, bufFrames*frameBytes)
+	buf := make([]byte, readChunk*frameBytes)
 	var pend, pendL, pendR []int16
 	var dcLX, dcLY, dcRX, dcRY float64 // one-pole DC blockers (~20 Hz), per mic
 	// PreGainDB is applied here, before 16 bits: the raw PDM signal is so quiet
@@ -474,7 +608,7 @@ func (m *Mic) capture(ctx context.Context, dev *alsa.Device, blocks chan<- block
 	skip := Rate / 5 // the PDM start-up click: drop the first 0.2 s
 	b := first
 	for ctx.Err() == nil {
-		if err := dev.Read(b); err != nil {
+		if err := output.ReadFrames(pcm, b, len(b)/frameBytes, frameBytes); err != nil {
 			return fmt.Errorf("capture: %w", err)
 		}
 		var peak float64
@@ -504,7 +638,7 @@ func (m *Mic) capture(ctx context.Context, dev *alsa.Device, blocks chan<- block
 			pendL, pendR = append(pendL, clip16(yl)), append(pendR, clip16(yr))
 		}
 		for len(pend) >= m.hop {
-			blk := block{make([]int16, m.hop), make([]int16, m.hop), make([]int16, m.hop)}
+			blk := block{mono: make([]int16, m.hop), left: make([]int16, m.hop), right: make([]int16, m.hop)}
 			copy(blk.mono, pend)
 			copy(blk.left, pendL)
 			copy(blk.right, pendR)

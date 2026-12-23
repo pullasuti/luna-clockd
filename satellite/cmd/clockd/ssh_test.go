@@ -6,10 +6,13 @@ import (
 	"crypto/rsa"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+
+	"lenovo-satellite/internal/board"
 )
 
 func pubLine(t *testing.T, k any, comment string) string {
@@ -50,15 +53,20 @@ func TestParseNewKey(t *testing.T) {
 }
 
 func TestIsDropbear(t *testing.T) {
-	for exe, want := range map[string]bool{
-		"/data/local/clockd/bin/dropbearmulti":           true,
-		"/data/local/clockd/bin/dropbearmulti (deleted)": true, // binary replaced by an update, still running
-		"/system/bin/sh":                                 false,
-		"/data/local/clockd/bin/busybox (deleted)":       false,
-		"/data/local/clockd/bin/dropbearmulti.tmp":       false,
+	multi, dot := "dropbearmulti", "dropbear"
+	for exe, want := range map[string][2]bool{ // [the clock's, the Dot's]
+		"/data/local/clockd/bin/dropbearmulti":           {true, false},
+		"/data/local/clockd/bin/dropbearmulti (deleted)": {true, false}, // binary replaced by an update, still running
+		"/system/bin/sh": {false, false},
+		"/data/local/clockd/bin/busybox (deleted)": {false, false},
+		"/data/local/clockd/bin/dropbearmulti.tmp": {false, false},
+		"/usr/sbin/dropbear":                       {false, true},
+		"/usr/sbin/dropbear (deleted)":             {false, true},
+		"/usr/bin/dropbearkey":                     {false, false},
+		"/usr/sbin/dropbear.dbclient":              {false, false},
 	} {
-		if got := isDropbear(exe); got != want {
-			t.Errorf("%s: %v, want %v", exe, got, want)
+		if got := [2]bool{isServer(exe, multi), isServer(exe, dot)}; got != want {
+			t.Errorf("%s: clock %v, Dot %v; want clock %v, Dot %v", exe, got[0], got[1], want[0], want[1])
 		}
 	}
 }
@@ -91,5 +99,44 @@ func TestSSHKeysFile(t *testing.T) {
 	}
 	if !s.enabled() || s.available() {
 		t.Error("enabled/available")
+	}
+}
+
+// On the Dot the kept authorized_keys (under /data, group-writable there, which
+// dropbear refuses) is copied to a clean directory the server reads, on every
+// write; the server's -D names that copy.
+func TestSSHServeCopy(t *testing.T) {
+	saved := dotSSH
+	t.Cleanup(func() { dotSSH = saved })
+	keep, serve := t.TempDir(), filepath.Join(t.TempDir(), "serve")
+	dotSSH.keysDir, dotSSH.serveDir = keep, serve
+	s := &sshCtl{dir: t.TempDir(), conn: board.Biscuit}
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	k, err := parseNewKey(pubLine(t, pub, "timo@pc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeKeys([]sshKey{k}); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := os.ReadFile(filepath.Join(keep, "authorized_keys"))
+	got, err := os.ReadFile(filepath.Join(serve, "authorized_keys"))
+	if err != nil || string(got) != string(kept) || len(got) == 0 {
+		t.Fatalf("served copy %q (%v), kept %q", got, err, kept)
+	}
+	if fi, _ := os.Stat(serve); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("serve dir mode %v", fi.Mode().Perm())
+	}
+	if err := s.writeKeys(nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(serve, "authorized_keys")); len(got) != 0 {
+		t.Fatalf("a removed key stays served: %q", got)
+	}
+	if !slices.Contains(saved.server, dotSSHServeDir) || saved.serveDir != dotSSHServeDir {
+		t.Fatalf("the Dot's dropbear does not read the copy: %v", saved.server)
+	}
+	if clockSSH("/x").serveDir != "" {
+		t.Fatal("the clock's dropbear reads its keys in place")
 	}
 }

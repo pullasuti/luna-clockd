@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/ygelfand/go-esphome-device/api"
 
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/hw"
 	"lenovo-satellite/internal/output"
@@ -31,6 +33,7 @@ type peripherals struct {
 	statusLED    *esphome.Light
 	muteSwitch   *esphome.Switch
 	wakeSound    *esphome.Switch
+	noSpeechBeep *esphome.Switch
 	stopWord     *esphome.Switch
 	ledBright    *esphome.Number
 	loginReq     *esphome.TextSensor // the waiting web login, for approving from HA
@@ -47,6 +50,10 @@ type peripherals struct {
 	wifiNet      *esphome.TextSensor
 	proximity    *esphome.Sensor
 	wakeEv       *esphome.Event
+	roomDB       *esphome.Sensor // the room sound level (dBFS) and its switch (roomlevel.go)
+	roomSwitch   *esphome.Switch
+	soundEv      *esphome.Event // the heard sounds and their switch (soundevents.go)
+	soundSwitch  *esphome.Switch
 	idleColour   [4]hw.RGB // what Home Assistant set the status LEDs to
 	speech       speechEnv // follows the spoken answer for the speaking animation
 	errorUntil   time.Time
@@ -54,6 +61,9 @@ type peripherals struct {
 	// web UI preview of a state
 	previewState int
 	previewUntil time.Time
+	// the volume cue on the Echo Dot 2's ring: until (zero: none). Set after
+	// every change of the speaker volume (setVolume); the clock never reads it
+	volumeUntil time.Time
 	// a notification from Home Assistant (led_notify)
 	notifyUntil  time.Time
 	notifyColour [4]hw.RGB
@@ -105,13 +115,21 @@ func (d *daemon) buildPeripherals() []esphome.Entity {
 	p.muteSwitch.OnCommand = func(v bool) { d.setSoftMuted(v) }
 	p.wakeSound = &esphome.Switch{Base: esphome.Base{ObjectID: "wake_sound", Name: "Wake sound", Category: esphome.CategoryConfig, Icon: "mdi:bell-ring"}}
 	p.wakeSound.OnCommand = func(v bool) {
-		d.cfg.Update(func(c *config.Config) { c.Voice.WakeSound = v })
+		d.cfg.Apply(func(c *config.Config) { c.Voice.WakeSound = v }) // its saver writes it, like the volume
 		d.syncSettings()
+		d.sw.wakeSound.Set(v)
+	}
+	p.noSpeechBeep = &esphome.Switch{Base: esphome.Base{ObjectID: "no_speech_beep", Name: "Beep when no speech follows", Category: esphome.CategoryConfig, Icon: "mdi:message-alert"}}
+	p.noSpeechBeep.OnCommand = func(v bool) {
+		d.cfg.Apply(func(c *config.Config) { c.Voice.NoSpeechBeep = v })
+		d.syncSettings()
+		d.sw.noSpeechBeep.Set(v)
 	}
 	p.stopWord = &esphome.Switch{Base: esphome.Base{ObjectID: "stop_word", Name: "Stop word", Category: esphome.CategoryConfig, Icon: "mdi:hand-back-left"}}
 	p.stopWord.OnCommand = func(v bool) {
-		d.cfg.Update(func(c *config.Config) { c.Voice.StopWord = v })
+		d.cfg.Apply(func(c *config.Config) { c.Voice.StopWord = v })
 		d.syncSettings()
+		d.sw.stopWord.Set(v)
 	}
 	p.ledBright = &esphome.Number{Base: esphome.Base{ObjectID: "led_brightness", Name: "LED brightness", Category: esphome.CategoryConfig, Icon: "mdi:brightness-6"},
 		Min: 0, Max: 100, Step: 5, Unit: "%", Mode: api.NumberMode_NUMBER_MODE_SLIDER}
@@ -199,11 +217,37 @@ func (d *daemon) buildPeripherals() []esphome.Entity {
 	if d.alarms != nil {
 		p.alarmsOff.Set(d.alarms.allOffOn())
 	}
-	return []esphome.Entity{p.nextAlarm, p.alarmRinging, p.alarmStop, p.alarmSnooze, p.alarmsOff, p.muteSensor, p.buttons, p.nightLight, p.statusLED, p.muteSwitch, p.wakeSound, p.stopWord, p.ledBright, p.loginReq, p.loginOK, p.restartDev, p.restartD, p.socTemp, p.wifiRSSI, p.wifiNet, p.proximity, p.wakeEv}
+	ents := []esphome.Entity{p.nextAlarm, p.alarmRinging, p.alarmStop, p.alarmSnooze, p.alarmsOff, p.muteSensor, p.buttons, p.nightLight, p.statusLED, p.muteSwitch, p.wakeSound, p.noSpeechBeep, p.stopWord, p.ledBright, p.loginReq, p.loginOK, p.restartDev, p.restartD, p.socTemp, p.wifiRSSI, p.wifiNet, p.proximity, p.wakeEv}
+	roomDB, roomSwitch := d.buildRoomLevel() // the room sound level sensor and its switch (roomlevel.go)
+	ents = append(ents, roomDB, roomSwitch)
+	if !d.board.Headless() {
+		// the sound events and their switch (soundevents.go): the clock's
+		// package has the helper (arm64 only; the Dot's has none)
+		soundEv, soundSwitch := d.buildSoundEvents()
+		ents = append(ents, soundEv, soundSwitch)
+	}
+	if d.board.Headless() {
+		// The Echo Dot 2 has no night light, no proximity channel and no
+		// thermal zone we know (parts.go): no entities for them, and the
+		// fields stay nil, which everything that updates them checks. The
+		// clock's list keeps its order.
+		ents = slices.DeleteFunc(ents, func(e esphome.Entity) bool {
+			return e == esphome.Entity(p.nightLight) || e == esphome.Entity(p.socTemp) || e == esphome.Entity(p.proximity)
+		})
+		p.nightLight, p.socTemp, p.proximity = nil, nil, nil
+	}
+	if sel := d.ledSpeakStyleEntity(); sel != nil { // the Echo Dot 2's ring: the speaking style (nil without a ring)
+		ents = append(ents, sel)
+	}
+	return ents
 }
 
 // runButtons reads the keypad until ctx ends (retrying if the device goes away).
 func (d *daemon) runButtons(ctx context.Context) {
+	if d.board == board.Biscuit { // other keys on other devices (dotbuttons.go)
+		d.runDotButtons(ctx)
+		return
+	}
 	if down, err := hw.KeyDown(keypad, hw.KeyMute); err != nil {
 		d.log.Warn("read mute switch", "err", err)
 	} else {
@@ -236,6 +280,12 @@ func (d *daemon) onKey(e hw.KeyEvent) {
 	}
 	if e.Value == 1 && e.Code != hw.KeyMute {
 		d.face.wake(10 * time.Second) // any button shows a face that is off for the night
+	}
+	// The Echo Dot 2's factory reset: action + volume down held (dotreset.go),
+	// before anything else the action button does (it approves a waiting web
+	// login at 0.7 s, which the hold must not run into)
+	if d.board.Headless() && (e.Code == hw.KeyPlay || e.Code == hw.KeyVolumeDown) && d.resetCombo(e) {
+		return
 	}
 	if e.Code == hw.KeyMute {
 		if e.Value != 2 {
@@ -433,9 +483,13 @@ func (d *daemon) haDown() bool {
 func (d *daemon) syncSettings() {
 	c := d.cfg.Get()
 	d.hw.wakeSound.Set(c.Voice.WakeSound)
+	d.hw.noSpeechBeep.Set(c.Voice.NoSpeechBeep)
 	d.hw.stopWord.Set(c.Voice.StopWord)
 	d.hw.ledBright.Set(float32(c.LEDs.Brightness))
 	d.syncChime()
+	d.syncSpeakStyle()
+	d.syncRoomLevel()   // the room sound level's switch follows voice.room_level
+	d.syncSoundEvents() // and the sound events' voice.sound_events
 }
 
 // setMuted follows the hardware mute switch.
@@ -451,7 +505,9 @@ func (d *daemon) setMuted(m bool) {
 }
 
 // setSoftMuted is the web UI / Home Assistant mute. The hardware switch always
-// wins: while it is on, the mic stays muted whatever this says.
+// wins: while it is on, the mic stays muted whatever this says. The mute
+// counts at once; its saver writes it 2 s after the last change (an automation
+// toggling it every second is one write per window).
 func (d *daemon) setSoftMuted(m bool) {
 	d.mu.Lock()
 	was := d.softMuted
@@ -459,9 +515,7 @@ func (d *daemon) setSoftMuted(m bool) {
 	d.mu.Unlock()
 	if m != was {
 		d.log.Info("software mic mute", "muted", m)
-		if err := config.UpdateState(d.statePath, func(s *config.State) { s.MicMuted = m }); err != nil {
-			d.log.Warn("save state", "err", err)
-		}
+		d.sw.mute.Set(m)
 	}
 	d.applyMute()
 }
@@ -509,19 +563,100 @@ func (d *daemon) initSavers() {
 		}
 	})
 	d.nlSaver = newSaver(saveDebounce, saveInterval, d.saveNightLight)
+	// the schedule's own level (a dark room, the night over) has its own
+	// saver: the tick flushes nlSaver before the schedule takes the light
+	// over, and that must not flush the schedule's last change too
+	d.nlSchedSaver = newSaver(saveDebounce, saveInterval, d.saveNightLight)
+	d.sw = newSwitchSavers(d)
+}
+
+// switchSavers paces the saves of the Home Assistant switches (mute, wake
+// sound, no-speech beep, stop word, all alarms off): each takes effect at once and is
+// written by its own saver, 2 s after the last change and at most once per
+// window, like the volume. An automation toggling one every second is one
+// write per window, not one per toggle, and another switch's change is not
+// held by it.
+type switchSavers struct {
+	mute, alarmsOff, wakeSound, noSpeechBeep, stopWord, roomLevel, soundEvents *saver[bool]
+}
+
+func newSwitchSavers(d *daemon) switchSavers {
+	saveState := func(set func(*config.State)) {
+		if err := config.UpdateState(d.statePath, set); err != nil {
+			d.log.Warn("save state", "err", err)
+		}
+	}
+	saveCfg := func(_ bool) { // the value is in the config already (Apply)
+		if err := d.cfg.Save(); err != nil {
+			d.log.Warn("save settings", "err", err)
+		}
+	}
+	return switchSavers{
+		mute: newSaver(saveDebounce, saveInterval, func(_ bool) {
+			d.mu.Lock()
+			m := d.softMuted
+			d.mu.Unlock()
+			saveState(func(s *config.State) { s.MicMuted = m })
+		}),
+		alarmsOff: newSaver(saveDebounce, saveInterval, func(_ bool) {
+			if d.alarms == nil {
+				return
+			}
+			off := d.alarms.allOffOn()
+			saveState(func(s *config.State) { s.AlarmsOff = off })
+		}),
+		wakeSound:    newSaver(saveDebounce, saveInterval, saveCfg),
+		noSpeechBeep: newSaver(saveDebounce, saveInterval, saveCfg),
+		stopWord:     newSaver(saveDebounce, saveInterval, saveCfg),
+		roomLevel:    newSaver(saveDebounce, saveInterval, saveCfg),
+		soundEvents:  newSaver(saveDebounce, saveInterval, saveCfg),
+	}
+}
+
+// flush writes every switch's waiting change (a shutdown); drop forgets them
+// (a factory reset: the old settings must not come back).
+func (s switchSavers) flush() {
+	s.mute.Flush()
+	s.alarmsOff.Flush()
+	s.wakeSound.Flush()
+	s.noSpeechBeep.Flush()
+	s.stopWord.Flush()
+	s.roomLevel.Flush()
+	s.soundEvents.Flush()
+}
+
+func (s switchSavers) drop() {
+	s.mute.Drop()
+	s.alarmsOff.Drop()
+	s.wakeSound.Drop()
+	s.noSpeechBeep.Drop()
+	s.stopWord.Drop()
+	s.roomLevel.Drop()
+	s.soundEvents.Drop()
 }
 
 // flushSavers writes every setting still waiting (a change in its 2 s, or
 // one held for its window): clockd does before it exits on a restart, so
 // nothing of the last seconds is lost. Nothing is written when nothing waits.
 func (d *daemon) flushSavers() {
+	d.mu.Lock()
+	reset := d.settingsReset
+	d.mu.Unlock()
+	if reset { // a factory reset: the old settings must not come back
+		return
+	}
 	d.volSaver.Flush()
 	d.ledSaver.Flush()
+	d.sw.flush()
+	d.nlSchedSaver.Flush() // the schedule's level first: a change by hand is the last word
 	d.nlSaver.Flush()
 }
 
 // setVolume changes the speaker volume; volSaver saves it 2 s after the last
-// change, so holding a volume button doesn't write on every step.
+// change, so holding a volume button doesn't write on every step. Every
+// change goes through here (the Dot's buttons and the page's keys with their
+// tick, the page's slider, Home Assistant's media player, DLNA), so the Dot's
+// ring shows the new level (showVolume).
 func (d *daemon) setVolume(v float32) {
 	v = max(0, min(v, 1))
 	d.player.SetVolume(v)
@@ -531,6 +666,21 @@ func (d *daemon) setVolume(v float32) {
 	d.out.SetVolume(v)
 	d.mu.Unlock()
 	d.volSaver.Set(v)
+	d.showVolume(time.Now())
+}
+
+// showVolume shows the speaker's volume on the Echo Dot 2's ring (ring.go)
+// from at until ringVolumeFor after the last change: a second change moves
+// the end, so holding a button keeps the gauge on and it follows. The clock
+// has no ring display: nothing is kept there.
+func (d *daemon) showVolume(at time.Time) {
+	if d.ledRing == nil {
+		return
+	}
+	d.mu.Lock()
+	d.hw.volumeUntil = at.Add(ringVolumeFor)
+	d.mu.Unlock()
+	d.ledRing.wake()
 }
 
 // saveVolume keeps the volume across restarts.
@@ -624,20 +774,22 @@ func (d *daemon) cancelSnooze() bool {
 
 // setAlarmsOff switches every alarm off (vacation) or back on: the list and
 // each alarm's own switch stay as they are. On, a ringing alarm stops too (a
-// waiting snooze or re-ring goes with the flag). The error is the state
-// file's: the flag counts anyway until a restart.
+// waiting snooze or re-ring goes with the flag). The flag counts at once;
+// its saver writes it (the state file's error is logged there): it counts
+// anyway until a restart.
 func (d *daemon) setAlarmsOff(on bool) error {
 	if d.alarms == nil {
 		return nil
 	}
-	err := d.alarms.setAllOff(on)
+	d.alarms.setAllOffMem(on)
 	if on {
 		d.stopAlarm()
 	}
 	if d.hw.alarmsOff != nil {
 		d.hw.alarmsOff.Set(on)
 	}
-	return err
+	d.sw.alarmsOff.Set(on)
+	return nil
 }
 
 // stopRinging silences the ringing sound and, at once, the spoken clip
@@ -775,6 +927,15 @@ func speak(t time.Duration) [4]float64 {
 	return [4]float64{0.06 + 0.6*out, 0.06 + 0.94*mid, 0.06 + 0.94*mid, 0.06 + 0.6*out}
 }
 
+// speakLevels is the speaking frame's four levels: the real answer when it
+// is playing (the level taken where the sound reaches the speaker), the
+// imitation while waiting for it. The clock's four LEDs and the Echo Dot 2's
+// ring take the same frame.
+func (d *daemon) speakLevels(now time.Duration) [4]float64 {
+	t := time.Now()
+	return d.hw.speech.frame(d.out.Busy("voice"), d.out.Level("voice", t.Add(-40*time.Millisecond), t), speak(now))
+}
+
 // speechEnv turns the loudness of the spoken answer into LED levels. The
 // level is taken where the sound reaches the speaker, so the LEDs move with
 // what is heard. A slowly falling peak works as automatic gain: syllables
@@ -826,7 +987,12 @@ func (e *speechEnv) step(rms float32) [4]float64 {
 }
 
 // runLEDs animates the status LEDs (writes only happen when a frame changes).
+// The Echo Dot 2 has no status LEDs: its ring has a loop of its own (ring.go).
 func (d *daemon) runLEDs(ctx context.Context) {
+	if d.board.Headless() {
+		d.runRing(ctx)
+		return
+	}
 	t := time.NewTicker(40 * time.Millisecond)
 	defer t.Stop()
 	for {
@@ -840,42 +1006,106 @@ func (d *daemon) runLEDs(ctx context.Context) {
 }
 
 func (d *daemon) ledState() int {
+	s, _ := d.ledStateAt(time.Now())
+	return s
+}
+
+// ledStateAt is ledState at now, with the time the state ends by itself
+// (zero: until something else changes it): a preview, an error flash and a
+// notification expire. The Echo Dot 2's ring reads the same states (ring.go).
+func (d *daemon) ledStateAt(now time.Time) (int, time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if time.Now().Before(d.hw.previewUntil) {
-		return d.hw.previewState
+	if s, until, ok := d.ledStateOver(now); ok {
+		return s, until
 	}
-	switch {
-	case !d.stockAt.IsZero():
-		return ledStock
-	case time.Now().Before(d.hw.errorUntil):
-		return ledError
-	case d.alarm != nil:
-		return ledRinging
-	case d.st == stListening:
-		return ledListening
-	case d.st == stResponding && !d.speaking:
-		return ledThinking
-	case d.st == stResponding:
-		return ledSpeaking
-	case time.Now().Before(d.hw.notifyUntil): // under alarms and voice turns, over the idle colours
-		return ledNotify
-	case d.muted:
-		return ledMuted
-	}
-	return ledIdle
+	return d.ledStateUnder(now)
 }
 
-// previewLEDs shows one state's LEDs (with animation) for 3 s.
-func (d *daemon) previewLEDs(state int) {
+// ledStateOver is the part of ledState over the mute, with d.mu held: the
+// preview, the stock hold, an error flash, a ringing alarm, a voice turn and
+// a notification. shown is false when none of them is on.
+func (d *daemon) ledStateOver(now time.Time) (state int, until time.Time, shown bool) {
+	return d.ledStateChain(now, nil)
+}
+
+// ledStateChain is ledStateOver leaving out the states skip names (nil:
+// none): the Echo Dot 2's ring passes the states its setting switches off, so
+// the ring shows what it would if that state were not on. A preview comes
+// first and is never skipped: it was asked for.
+func (d *daemon) ledStateChain(now time.Time, skip func(int) bool) (state int, until time.Time, shown bool) {
+	if now.Before(d.hw.previewUntil) {
+		return d.hw.previewState, d.hw.previewUntil, true
+	}
+	for _, c := range []struct {
+		state int
+		on    bool
+		until time.Time
+	}{
+		{ledStock, !d.stockAt.IsZero(), time.Time{}},
+		{ledError, now.Before(d.hw.errorUntil), d.hw.errorUntil},
+		{ledRinging, d.alarm != nil, time.Time{}},
+		{ledListening, d.st == stListening, time.Time{}},
+		{ledThinking, d.st == stResponding && !d.speaking, time.Time{}},
+		{ledSpeaking, d.st == stResponding && d.speaking, time.Time{}},
+		{ledNotify, now.Before(d.hw.notifyUntil), d.hw.notifyUntil}, // under alarms and voice turns, over the idle colours
+	} {
+		if c.on && (skip == nil || !skip(c.state)) {
+			return c.state, c.until, true
+		}
+	}
+	return 0, time.Time{}, false
+}
+
+// ledStateUnder is the rest of ledState with d.mu held: muted, else idle.
+func (d *daemon) ledStateUnder(now time.Time) (int, time.Time) {
+	if d.muted {
+		return ledMuted, time.Time{}
+	}
+	return ledIdle, time.Time{}
+}
+
+// previewLEDs shows one state's LEDs (with animation) for ledPreviewFor. The
+// clock's LEDs know the first five states; the Echo Dot 2's ring its own too
+// (previewableLEDs).
+func (d *daemon) previewLEDs(state int) { d.previewLEDsFor(state, ledPreviewFor) }
+
+// previewLEDsFor is previewLEDs for a time of its own (identify: seconds,
+// not the web UI's 3 s). Only states that do not time their animation from
+// the preview's length (ring.go ringPreview: error, lost, volume) belong
+// here; the rest draw from the clock.
+func (d *daemon) previewLEDsFor(state int, dur time.Duration) {
 	d.mu.Lock()
-	d.hw.previewState = max(ledListening, min(state, ledRinging))
-	d.hw.previewUntil = time.Now().Add(3 * time.Second)
+	if !d.board.Headless() {
+		state = max(ledListening, min(state, ledRinging))
+	}
+	d.hw.previewState = state
+	d.hw.previewUntil = time.Now().Add(dur)
 	d.mu.Unlock()
+	d.ledRing.wake() // the Dot's ring has no ticker; nothing on the clock
 }
 
-// updateLEDs shows the assistant state on the four status LEDs.
+// ledPreviewFor is how long a preview of an LED state lasts.
+const ledPreviewFor = 3 * time.Second
+
+// previewableLEDs reports whether led_preview may show state i: the five the
+// clock's LEDs and the ring share, and on the Echo Dot 2 the ring's own that
+// the "Light ring" card has a row for (ring.go).
+func (d *daemon) previewableLEDs(i int) bool {
+	if i >= ledListening && i <= ledRinging {
+		return true
+	}
+	return d.board.Headless() && (i == ledError || i == ledSetup || i == ledLost || i == ledVolume)
+}
+
+// updateLEDs shows the assistant state on the four status LEDs. Called
+// straight after state changes too: on the Echo Dot 2 it only wakes the
+// ring's loop, which draws in its own time.
 func (d *daemon) updateLEDs() {
+	if d.board.Headless() {
+		d.ledRing.wake()
+		return
+	}
 	state := d.ledState()
 	d.mu.Lock()
 	idle := d.hw.idleColour
@@ -921,9 +1151,7 @@ func (d *daemon) updateLEDs() {
 	case ledSpeaking:
 		c = ledColours(lc.Responding)
 		if lc.Animate {
-			// the real answer when it is playing, the imitation while waiting for it
-			t := time.Now()
-			l := d.hw.speech.frame(d.out.Busy("voice"), d.out.Level("voice", t.Add(-40*time.Millisecond), t), speak(now))
+			l := d.speakLevels(now)
 			for i := range c {
 				c[i] = c[i].Scale(l[i])
 			}
@@ -964,6 +1192,9 @@ const (
 )
 
 func (d *daemon) pulseNightLight(v float64) {
+	if !d.hasNightLight() {
+		return
+	}
 	base := d.nightLevel()
 	depth := nlPulseDepth
 	if d.night != nil {
@@ -1045,6 +1276,7 @@ func (d *daemon) notifyLEDs(colour string, secs int, style string) error {
 	d.hw.notifyColour, d.hw.notifyStyle = [4]hw.RGB{x, x, x, x}, style
 	d.hw.notifyUntil = time.Now().Add(time.Duration(secs) * time.Second)
 	d.mu.Unlock()
+	d.ledRing.wake() // the Dot's ring has no ticker; nothing on the clock
 	d.log.Info("LED notification", "color", colour, "seconds", secs, "style", style)
 	return nil
 }
@@ -1055,6 +1287,7 @@ func (d *daemon) clearLEDNotify() bool {
 	on := time.Now().Before(d.hw.notifyUntil)
 	d.hw.notifyUntil = time.Time{}
 	d.mu.Unlock()
+	d.ledRing.wake() // the Dot's ring has no ticker; nothing on the clock
 	return on
 }
 

@@ -33,12 +33,39 @@ func TestOldConfigGetsNewDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := s.Get()
-	if !c.Voice.WakeSound || !c.Voice.StopWord {
+	if !c.Voice.WakeSound || !c.Voice.NoSpeechBeep || !c.Voice.StopWord {
 		t.Errorf("voice defaults lost: %+v", c.Voice)
 	}
 	if c.LEDs.Brightness != 40 || c.LEDs.Listening != "" || c.LEDs.Ringing != "#ffffff" ||
 		c.LEDs.Responding != "classic_dim" || c.LEDs.Thinking != "#ffffff" || !c.LEDs.Animate || !c.LEDs.SpeakNightLight {
 		t.Errorf("leds %+v", c.LEDs)
+	}
+}
+
+// display.timer_on_face is on by default, so a config.json from before the
+// setting loads with it; a saved off stays off through Load.
+func TestTimerOnFaceRoundTrip(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	os.WriteFile(p, []byte(`{"display":{"eyes":true}}`), 0o600)
+	s, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Get().Display.TimerOnFace || !s.Get().Display.Eyes {
+		t.Errorf("defaults: timer_on_face %+v", s.Get().Display)
+	}
+	if err := s.Update(func(c *Config) { c.Display.TimerOnFace = false }); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); !strings.Contains(string(b), `"timer_on_face": false`) {
+		t.Errorf("the file does not tell the setting off: %s", b)
+	}
+	s2, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s2.Get().Display.TimerOnFace {
+		t.Error("the saved off came back on")
 	}
 }
 
@@ -74,6 +101,24 @@ func TestAlarmRepeatsNormalised(t *testing.T) {
 		}
 		if got := s.Get().Voice.AlarmRepeats; got != want {
 			t.Errorf("alarm_repeats %d loaded as %d, want %d", in, got, want)
+		}
+	}
+}
+
+// wake_min_level_db: an old file has no floor (0); a value in range stays,
+// one out of range (hand-edited) loads as no floor, as a save would refuse it.
+func TestWakeMinLevelNormalised(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	for in, want := range map[string]float64{`{"voice":{"wake_sensitivity":"moderate"}}`: 0,
+		`{"voice":{"wake_min_level_db":-45}}`: -45, `{"voice":{"wake_min_level_db":-80}}`: -80,
+		`{"voice":{"wake_min_level_db":-81}}`: 0, `{"voice":{"wake_min_level_db":3}}`: 0} {
+		os.WriteFile(p, []byte(in), 0o600)
+		s, err := Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Get().Voice.WakeMinLevelDB; got != want {
+			t.Errorf("%s loaded as %v, want %v", in, got, want)
 		}
 	}
 }

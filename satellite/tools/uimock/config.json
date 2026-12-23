@@ -1,0 +1,121 @@
+{
+  "time_source": "homeassistant",
+  "ntp_server": "",
+  "ntp_interval_minutes": 60,
+  "timezone": "",
+  "wake_words": [
+    "okay_nabu"
+  ],
+  "weather_entity": "",
+  "display": {
+    "enabled": true,
+    "brightness": 10,
+    "clock_24h": true,
+    "colon_blink": true,
+    "scroll_ms": 250,
+    "auto_brightness": true,
+    "brightness_min": 1,
+    "eyes": false,
+    "startup_animation": true,
+    "ha_lost_hint": "icon"
+  },
+  "voice": {
+    "wake_sound": true,
+    "no_speech_beep": true,
+    "wake_vote": true,
+    "stop_word": true,
+    "mic_gain_db": 0,
+    "stop_cutoff": 0.3,
+    "alarm_sound": "gentle",
+    "snooze_minutes": 10,
+    "alarm_repeats": 2,
+    "alarm_speech": "",
+    "alarm_speech_every": 60,
+    "alarm_profiles": [],
+    "alarm_profile": "",
+    "wake_sensitivity": "slight",
+    "wake_easier_playing": true,
+    "startup_sound": "arpeggio",
+    "mic_source": "webrtc",
+    "mic_null": false,
+    "shush": false,
+    "attempt_clips": true,
+    "show_exchange": true,
+    "log_texts": false
+  },
+  "leds": {
+    "brightness": 100,
+    "animate": true,
+    "listening": "#ffffff",
+    "thinking": "#ffffff",
+    "responding": "#333333",
+    "muted": "",
+    "ringing": "#ffffff",
+    "speak_night_light": true,
+    "speak_style": "steps",
+    "speak_peak": 60,
+    "think_style": "comet",
+    "error": "#ff0000",
+    "lost": "#ffffff",
+    "setup": "#0000ff",
+    "volume": "#ffffff",
+    "hidden_states": []
+  },
+  "night": {
+    "enabled": false,
+    "start": "22:00",
+    "end": "07:00",
+    "schedule": "times",
+    "sunset_offset": 0,
+    "sunrise_offset": 0,
+    "display": "dim",
+    "display_brightness": 1,
+    "dim_follow": false,
+    "night_light": "dark",
+    "night_light_level": 40,
+    "fade_minutes": 2,
+    "dark_level": 5,
+    "proximity_wake": false
+  },
+  "chime": {
+    "sound": "",
+    "half": false,
+    "volume": 40,
+    "quiet": "night",
+    "quiet_start": "22:00",
+    "quiet_end": "08:00",
+    "not_while_playing": true
+  },
+  "sendspin": {
+    "enabled": true,
+    "name": "",
+    "delay_ms": 0,
+    "show_now_playing": true
+  },
+  "ha_api": {
+    "url": "",
+    "allow_http": false,
+    "tls_fingerprint": ""
+  },
+  "bluetooth": {
+    "proxy": false
+  },
+  "dlna": {
+    "server": false,
+    "renderer": false
+  },
+  "radio": {
+    "region": "europe",
+    "reception": "normal"
+  },
+  "dnd": {
+    "schedule": "none",
+    "start": "22:00",
+    "end": "07:00"
+  },
+  "line_out": {
+    "channels": "stereo"
+  },
+  "update_check": false,
+  "update_ha": false
+}

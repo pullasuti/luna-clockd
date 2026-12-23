@@ -45,6 +45,8 @@ MIN_COVERAGE = 0.9         # share of the run's wall time with a reachable sampl
 MAX_OFFLINE_MIN = 30       # clockd comes back within seconds of an exit and the web UI within a minute: unreachable for 30 minutes is a Wi-Fi drop, a hang or a reboot loop, not a restart
 GAP_FACTOR = 1.5           # an interval longer than 1.5x the median is a gap
 MIN_HOURS = 1.0            # less: INCONCLUSIVE, the fits need an hour
+MIC_DEAF_PEAK_DB = -50.0   # /api/mic's peak, the loudest over the whole run: a live microphone in a home passes this at some point of a day (a voice, a door, a TV); the Echo Dot 2 with its converters' inputs disconnected sat near -70 dBFS for a day and a half and two soaks passed it (2026-12-07). Quiet moments of a live mic read -60 to -70, so only the run's loudest counts
+MIC_MIN_HOURS = 6.0        # a shorter run (a quiet night) may never hear anything: the deafness check needs this much
 UPTIME_TOLERANCE_S = 5.0   # uptime going backwards by less than this is not a restart
 
 HTTP_TIMEOUT = 10          # seconds per request to the clock
@@ -151,6 +153,26 @@ def fmt_every(seconds):
 
 def median_or(xs, default=0.0):
     return statistics.median(xs) if xs else default
+
+
+def hourly_lows(points, window=3600):
+    """Each hour's lowest value, at the hour's middle: the baseline under a run's events. A sound's
+    buffers (a voice turn, an announcement: +2 to +5 MB for minutes) lift single samples, and one late
+    in a run tilted the second half's fit (c2, 2026-12-08: +3.0 MB/day from an announcement 15 min
+    before the end); a leak lifts every hour's low."""
+    pts = [(t, y) for t, y in points if y is not None]
+    if not pts:
+        return []
+    t0, out, cur = pts[0][0], [], {}
+    for t, y in pts:
+        k = int((t - t0) // window)
+        cur[k] = min(cur.get(k, y), y)
+    last_k = int((pts[-1][0] - t0) // window)
+    for k in sorted(cur):
+        if k == last_k and pts[-1][0] - (t0 + k * window) < window / 2 and len(cur) > 2:
+            continue  # a stub of an hour at the end: too few samples for a low
+        out.append((t0 + (k + 0.5) * window, cur[k]))
+    return out
 
 
 def fit_growth(points):
@@ -305,6 +327,14 @@ class Clock:
                 raise LoginRequired(f'the login was {state or "not accepted"}')
             time.sleep(1)
         raise LoginRequired('the code expired before the button was pressed')
+
+    def mic(self):
+        """/api/mic (the microphone meter) as a dict; None where the clockd has none (older than 1.6)."""
+        try:
+            m, _ = self._request('GET', '/api/mic')
+        except ClockError:
+            return None
+        return m if isinstance(m, dict) else None
 
     def status(self, log=print):
         """/api/status as (dict, rtt_ms); logs in when there is no session or it was dropped."""
@@ -465,6 +495,11 @@ def take_sample(clk, state, adb, log=print):
         for k in STATUS_FIELDS:
             if k in st:
                 rec[k] = st[k]
+        m = clk.mic()  # what the microphones hear: a deaf array passes every other check
+        if m is not None:
+            for k in ('rms_db', 'peak_db', 'fresh', 'muted'):
+                if k in m:
+                    rec['mic_' + k] = m[k]
     except LoginRequired as e:
         rec['http'], rec['error'] = 'auth', str(e)
     except ClockError as e:
@@ -488,6 +523,8 @@ def describe_sample(rec):
         s = (f'{fmt_t(rec["t"])} {rec["clock"]}: v{rec.get("version")} up {fmt_hm(up / 3600) if up is not None else "?"}'
              f' rss {rec.get("clockd_rss_mb", "?")} MB ha={"yes" if rec.get("ha_connected") else "NO"}'
              f' wifi {rec.get("wifi_dbm", "?")} dBm')
+        if 'mic_peak_db' in rec:
+            s += f' mic {rec.get("mic_rms_db")}/{rec["mic_peak_db"]} dBFS' + (' muted' if rec.get('mic_muted') else '')
     d = rec.get('adb')
     if isinstance(d, dict):
         if d.get('ok'):
@@ -666,15 +703,20 @@ def analyze(recs, flash_budget=FLASH_BUDGET_MB_DAY):
     a['rss_start'] = pts[0][1] if pts else None
     a['rss_end'] = pts[-1][1] if pts else None
     a['rss_max'] = max((y for _, y in pts), default=None)
-    a['rss_growth_mb_day'], _ = fit_growth(pts)
+    # the fits run over each hour's low (hourly_lows): a sound's buffers late in a run are no trend
+    lows = hourly_lows(pts)
+    a['rss_growth_mb_day'], _ = fit_growth(lows if len(lows) >= 2 else pts)
     half = seg[0] + (seg[1] - seg[0]) / 2
-    a['rss_growth_half_mb_day'], a['rss_half_points'] = fit_growth([p for p in pts if p[0] >= half])
+    hl = [p for p in lows if p[0] >= half]
+    a['rss_growth_half_mb_day'], a['rss_half_points'] = fit_growth(hl if len(hl) >= 2 else [p for p in pts if p[0] >= half])
     # the Go heap's live size and the goroutines (heapstats.go): what a leak grows. RSS grows with
     # the GC's headroom too (GOGC=100: the heap may double between collections), so RSS alone is no proof
     live = [(r['t'], r['heap_live_mb']) for r in reach if seg[0] <= r['t'] <= seg[1] and r.get('heap_live_mb') is not None]
     a['heap_live_start'], a['heap_live_end'] = (live[0][1], live[-1][1]) if live else (None, None)
-    a['heap_live_growth_mb_day'], _ = fit_growth(live)
-    a['heap_live_growth_half_mb_day'], _ = fit_growth([p for p in live if p[0] >= half])
+    llows = hourly_lows(live)
+    a['heap_live_growth_mb_day'], _ = fit_growth(llows if len(llows) >= 2 else live)
+    lh = [p for p in llows if p[0] >= half]
+    a['heap_live_growth_half_mb_day'], _ = fit_growth(lh if len(lh) >= 2 else [p for p in live if p[0] >= half])
     gor = [r['goroutines'] for r in reach if seg[0] <= r['t'] <= seg[1] and r.get('goroutines') is not None]
     a['goroutines_start'], a['goroutines_end'], a['goroutines_max'] = (gor[0], gor[-1], max(gor)) if gor else (None, None, None)
     gc = [r.get('gc_cycles') for r in reach if seg[0] <= r['t'] <= seg[1] and r.get('gc_cycles') is not None]
@@ -740,6 +782,13 @@ def analyze(recs, flash_budget=FLASH_BUDGET_MB_DAY):
     # Wi-Fi
     dbm = [r['wifi_dbm'] for r in reach if isinstance(r.get('wifi_dbm'), (int, float))]
     a['wifi_dbm_min'], a['wifi_dbm_max'] = (min(dbm), max(dbm)) if dbm else (None, None)
+    # the microphones: the loudest peak over the run (muted samples left out)
+    mic = [r for r in reach if isinstance(r.get('mic_peak_db'), (int, float)) and not r.get('mic_muted')]
+    a['mic_samples'] = len(mic)
+    a['mic_muted'] = sum(1 for r in reach if r.get('mic_muted'))
+    a['mic_peak_max'] = max((r['mic_peak_db'] for r in mic), default=None)
+    a['mic_rms_median'] = median_or([r['mic_rms_db'] for r in mic if isinstance(r.get('mic_rms_db'), (int, float))], None)
+    a['mic_stale'] = sum(1 for r in mic if r.get('mic_fresh') is False)
     return a
 
 
@@ -788,6 +837,11 @@ def verdict(a, flash_budget=FLASH_BUDGET_MB_DAY):
         reasons.append(f'{a["error_lines"]} ERROR lines = {a["error_lines"] / a["hours"] * 24:.0f} a day (limit {MAX_ERRORS_PER_DAY}): an error loop')
     if a['coverage'] < MIN_COVERAGE:
         reasons.append(f'only {a["coverage"] * 100:.0f} % of the time has a sample (gaps / unreachable)')
+    if a.get('mic_samples') and a['hours'] >= MIC_MIN_HOURS and a['mic_peak_max'] < MIC_DEAF_PEAK_DB:
+        reasons.append(f'the microphones heard nothing all run: loudest peak {a["mic_peak_max"]:.1f} dBFS in {a["mic_samples"]} samples '
+                       f'(limit {MIC_DEAF_PEAK_DB:g}): disconnected, or the capture is silence')
+    if a.get('mic_samples') and a['mic_stale'] > a['mic_samples'] // 2:
+        reasons.append(f'the microphone meter was not updating in {a["mic_stale"]} of {a["mic_samples"]} samples: the capture stalled')
     if a['offline_stretch_min'] > MAX_OFFLINE_MIN:
         reasons.append(f'unreachable for at least {a["offline_stretch_min"]:.0f} min (limit {MAX_OFFLINE_MIN})')
     return ('FAIL' if reasons else 'PASS'), reasons
@@ -856,6 +910,11 @@ def format_report(name, a, flash_budget=FLASH_BUDGET_MB_DAY):
         L.append('             unreachable because: ' + '; '.join(f'{v}x {k}' for k, v in a['offline_errors']))
     if a['wifi_dbm_min'] is not None:
         L.append(f'Wi-Fi        {a["wifi_dbm_min"]} to {a["wifi_dbm_max"]} dBm')
+    if a.get('mic_samples'):
+        L.append(f'microphones  loudest peak {a["mic_peak_max"]:.1f} dBFS, median level {a["mic_rms_median"]:.1f} dBFS over {a["mic_samples"]} samples'
+                 + (f'; {a["mic_muted"]} muted' if a['mic_muted'] else '') + (f'; meter stale in {a["mic_stale"]}' if a['mic_stale'] else ''))
+    elif a.get('reach'):
+        L.append('microphones  no /api/mic readings (an older clockd, or not sampled)')
     state, reasons = verdict(a, flash_budget)
     L.append(f'VERDICT       {name}: {state}' + ('' if state == 'PASS' else '\n  - ' + '\n  - '.join(reasons)))
     return '\n'.join(L)

@@ -36,16 +36,19 @@ T0 = dt.datetime(2026, 12, 1, 12, 0, 20)  # the fake clock's time at start
 
 def initial_config():
     return {
-        "time_source": "homeassistant", "ntp_server": "", "ntp_interval_minutes": 60, "timezone": "Europe/Helsinki",
+        "label": "", "time_source": "homeassistant", "ntp_server": "", "ntp_interval_minutes": 60, "timezone": "Europe/Helsinki",
         "wake_words": ["okay_nabu"], "weather_entity": "weather.home",
         "display": {"enabled": True, "brightness": 10, "clock_24h": True, "colon_blink": True, "scroll_ms": 250,
                     "auto_brightness": True, "brightness_min": 1, "eyes": False, "startup_animation": True,
+                    "digit_anim": "off", "digit_anim_speed": 120,
                     "ha_lost_hint": "icon"},
         "voice": {"wake_sound": True, "snooze_minutes": 10, "alarm_repeats": 2, "alarm_sound": "gentle",
                   "alarm_speech": "", "alarm_speech_every": 60, "alarm_profiles": [], "alarm_profile": "",
-                  "wake_sensitivity": "slight", "stop_cutoff": 0.3, "mic_gain_db": 0, "startup_sound": "arpeggio"},
+                  "wake_sensitivity": "slight", "stop_cutoff": 0.3, "mic_gain_db": 0, "startup_sound": "arpeggio",
+                  "log_texts": False, "wake_custom": False, "wake_thresholds": None},
         "leds": {"brightness": 100, "animate": True, "listening": "#ffffff", "thinking": "classic",
-                 "responding": "", "muted": "classic_dim", "ringing": "#ffffff"},
+                 "responding": "", "muted": "classic_dim", "ringing": "#ffffff", "speak_peak": 60, "think_style": "comet"},
+        "line_out": {"channels": "stereo"},
         "night": {"enabled": False, "start": "22:00", "end": "07:00", "schedule": "times", "display": "dim",
                   "display_brightness": 1, "night_light": "dark", "night_light_level": 40, "fade_minutes": 2, "dark_level": 5},
         "chime": {"sound": "", "volume": 40, "quiet": "night", "quiet_start": "22:00", "quiet_end": "08:00"},
@@ -561,6 +564,8 @@ class RunTests(SmokeCase):
             self.assertIn(p, rep["config"]["skipped"], p)
         self.assertNotIn("ha_api.allow_http", rep["config"]["changed"])
         self.assertIn("wake_words", rep["config"]["changed"])  # the fake has a second model
+        for p in ("voice.wake_custom", "voice.wake_thresholds", "label", "voice.log_texts", "leds.speak_peak", "leds.think_style", "line_out.channels"):
+            self.assertIn(p, rep["config"]["changed"], p)
         self.assertEqual(rep["left_behind"], [])
         self.assertEqual(f.config, cfg0)
         self.assertEqual(f.alarms, alarms0)
@@ -778,6 +783,35 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(smoke.lines_after(None, ["time=2026-12-01T12:00:05+02:00 level=INFO msg=x"],
                                           dt.datetime(2026, 12, 1, 12, 0, 0)), ["time=2026-12-01T12:00:05+02:00 level=INFO msg=x"])
 
+    def test_the_wake_thresholds_are_one_map_value_on_the_grid(self):
+        class Models:  # a run that answers the wake model list
+            def get(self, path):
+                return {"models": [{"id": "okay_nabu"}, {"id": "hey_jarvis"}]}
+
+        class NoModels:
+            def get(self, path):
+                return {}
+
+        flat = smoke.flatten({"voice": {"wake_thresholds": {"okay_nabu": 0.9}, "wake_custom": False}})
+        self.assertEqual(flat, {"voice.wake_thresholds": {"okay_nabu": 0.9}, "voice.wake_custom": False})
+        self.assertEqual(smoke.flatten({"voice": {"wake_thresholds": None}}), {"voice.wake_thresholds": None})
+        self.assertEqual(smoke.flatten({"voice": {"other": {"a": 1}}}), {"voice.other.a": 1})  # only the map setting stays whole
+        alt = lambda cur, run=Models(): smoke.alt_value("voice.wake_thresholds", "thresholds", cur, {}, run)
+        self.assertEqual(alt(None), ({"okay_nabu": 0.905}, None))  # nothing yet: the first word, a step over 0.90
+        self.assertEqual(alt({}), ({"okay_nabu": 0.905}, None))
+        self.assertEqual(alt({"okay_nabu": 0.9}), ({"hey_jarvis": 0.905}, None))  # a word without one comes
+        self.assertEqual(alt({"okay_nabu": 0.9, "hey_jarvis": 0.7}), ({"okay_nabu": 0.905}, None))
+        self.assertEqual(alt({"okay_nabu": 0.995, "hey_jarvis": 0.5}), ({"okay_nabu": 0.99}, None))  # the top of the grid steps down
+        self.assertEqual(alt({"okay_nabu": 0.5, "hey_jarvis": 0.5}), ({"okay_nabu": 0.505}, None))
+        self.assertEqual(alt({}, NoModels()), (None, "no wake word models installed"))
+        for cur in (None, {}, {"okay_nabu": 0.9}, {"okay_nabu": 0.995}):
+            v, why = alt(cur)
+            for word, t in v.items():
+                self.assertIn(word, ("okay_nabu", "hey_jarvis"))
+                self.assertGreaterEqual(t, smoke.THRESHOLD_LO)
+                self.assertLessEqual(t, smoke.THRESHOLD_HI)
+                self.assertAlmostEqual(round(t / smoke.THRESHOLD_STEP), t / smoke.THRESHOLD_STEP, places=9)  # on the grid
+
     def test_the_page_field_table_covers_the_page(self):
         paths = [p for p, _ in smoke.PAGE_FIELDS]
         self.assertEqual(len(paths), len(set(paths)), "a field is listed twice")
@@ -792,6 +826,10 @@ class HelperTests(unittest.TestCase):
         for k in ("listening", "thinking", "responding", "muted", "ringing"):
             self.assertIn("leds." + k, paths)
         self.assertIn("wake_words", paths)
+        self.assertIn("voice.wake_thresholds", paths)  # a map (the page's inputs are named per word): one value
+        self.assertIn("label", paths)  # a top-level name the pattern above does not match
+        for p in smoke.MAP_FIELDS:
+            self.assertIn(p, paths, "a map setting the table does not change")
 
 
 if __name__ == "__main__":

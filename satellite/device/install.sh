@@ -46,12 +46,12 @@ if [ -d $D/models ]; then
 fi
 ls $F/models/*.json >/dev/null 2>&1 || { echo "no wake word models in $F/models (run stage.sh)"; exit 1; }
 # helpers: setup hotspot firewall, busybox, ssh, microphone processing (optional)
-for f in bin/iptables bin/busybox bin/dropbearmulti bin/dhcp.sh aec/apmd; do
+for f in bin/iptables bin/busybox bin/dropbearmulti bin/dhcp.sh aec/apmd bin/soundd aec/yamnet.tflite; do
 	if [ -f $D/$f ]; then
 		mkdir -p $F/$(dirname $f)
 		# copy, then rename: a running helper can't be overwritten ("text file busy")
 		$B cp $D/$f $F/$f.tmp
-		case $f in *.gguf) chmod 644 $F/$f.tmp ;; *) chmod 755 $F/$f.tmp ;; esac
+		case $f in *.gguf|*.tflite) chmod 644 $F/$f.tmp ;; *) chmod 755 $F/$f.tmp ;; esac
 		$B mv -f $F/$f.tmp $F/$f
 		echo "installed $f"
 	fi

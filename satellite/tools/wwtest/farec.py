@@ -3,7 +3,8 @@
 
 Logs in to the clock's web UI (approve with the action button, or pass --approve <adb
 serial> to press it over adb), then loops GET /api/capture (max 30 min per request) and
-keeps channel 4 ("out": exactly what the wake word models get) as 16 kHz mono WAV chunks:
+keeps channel 4 ("out": exactly what the wake word models get; --channel 0: the raw mic)
+as 16 kHz mono WAV chunks:
 
     farec.py --clock http://<ip> --out <dir> [--hours 8] [--chunk 1800] [--approve <serial>]
 
@@ -12,6 +13,7 @@ Score the chunks offline with cmd/wwfile (tools/wwtest/fascore.py). Logs out at 
 import argparse, http.cookiejar, json, os, struct, subprocess, sys, time, urllib.request
 
 CH, OUT_CH, RATE = 5, 4, 16000
+KEEP = OUT_CH  # the channel record_chunk keeps (--channel)
 
 
 def opener(clock):
@@ -63,7 +65,7 @@ def record_chunk(op, clock, seconds, path):
             rest += b
             k = len(rest) // frame * frame
             blk, rest = rest[:k], rest[k:]
-            mono = b"".join(blk[i + 2 * OUT_CH:i + 2 * OUT_CH + 2] for i in range(0, k, frame))
+            mono = b"".join(blk[i + 2 * KEEP:i + 2 * KEEP + 2] for i in range(0, k, frame))
             f.write(mono)
             n += len(mono)
         f.seek(0)
@@ -79,7 +81,11 @@ def main():
     ap.add_argument("--hours", type=float, default=8)
     ap.add_argument("--chunk", type=int, default=1800)
     ap.add_argument("--approve", help="adb serial: press the action button to approve the login")
+    ap.add_argument("--channel", type=int, default=OUT_CH,
+                    help="capture channel to keep: 4 out (what the wake words get, default), 0 the raw mic")
     a = ap.parse_args()
+    global KEEP
+    KEEP = a.channel
     os.makedirs(a.out, exist_ok=True)
     op = opener(a.clock)
     login(op, a.clock, a.approve)

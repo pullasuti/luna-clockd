@@ -24,6 +24,7 @@ type wifiWatch struct {
 	wm   *wifi.Manager
 	dhcp *dhcpClient
 	mdns chan<- bool // true: advertise again even if the addresses are the same
+	tdls *tdlsGuard  // nil: not on this device or use-tdls set (tdls.go)
 
 	lastNet  string // bssid + ssid of the association the last renew was for
 	lastSSID string
@@ -99,6 +100,7 @@ func (w *wifiWatch) associated(event bool) {
 	if !event && key == w.lastNet {
 		return
 	}
+	w.tdls.associated() // the driver may switch TDLS on again with a new association
 	if event {
 		w.log.Info("Wi-Fi connected", "ssid", st.SSID, "bssid", st.BSSID, "freq", st.Freq, "id", st.ID)
 	}

@@ -77,6 +77,12 @@ class FakeClock(http.server.BaseHTTPRequestHandler):
                 return self._send(401, {'error': 'login required'})
             s.status_hits += 1
             return self._send(200, s.status)
+        if u.path == '/api/mic':
+            if self._token() not in s.sessions:
+                return self._send(401, {'error': 'login required'})
+            if getattr(s, 'mic', None) is None:
+                return self._send(404, {'error': 'not found'})
+            return self._send(200, s.mic)
         if u.path == '/api/auth/poll':
             if urllib.parse.parse_qs(u.query).get('id', [''])[0] != s.pending:
                 return self._send(404, {'error': 'no such login'})
@@ -238,6 +244,11 @@ class HTTPClock(unittest.TestCase):
             self.assertEqual(r[k], self.srv.status[k], k)
         self.assertNotIn('ip', r)  # not in STATUS_FIELDS
         self.assertNotIn('mic_null', r)
+        self.assertNotIn('mic_peak_db', r)  # no /api/mic on this clockd: nothing, no error
+        self.srv.mic = {'rms_db': -52.5, 'peak_db': -41.0, 'fresh': True, 'muted': False, 'clipped': 0}
+        r = soak.take_sample(c, {}, None, self.quiet)
+        self.assertEqual((r['mic_rms_db'], r['mic_peak_db'], r['mic_fresh'], r['mic_muted']), (-52.5, -41.0, True, False))
+        self.assertIn('mic -52.5/-41.0 dBFS', soak.describe_sample(r))
 
     def test_run_once_end_to_end_and_resume(self):
         dev = FakeDevice(log='time=2026-12-01T10:00:00.000+02:00 level=INFO msg="up"\n')
@@ -666,6 +677,44 @@ class Report(unittest.TestCase):
         self.assertTrue(any('rescue mode' in r for r in soak.verdict(soak.analyze(recs))[1]))
         recs[10]['adb']['rollback'] = True
         self.assertTrue(any('rolled an update back' in r for r in soak.verdict(soak.analyze(recs))[1]))
+
+    def test_late_sound_is_no_trend(self):
+        # flat at 32 MB all day, then an announcement's buffers +4 MB for the last 15 min (c2, 2026-12-08)
+        recs = [rec(i, clockd_rss_mb=(36.0 if i >= 143 else 32.0), heap_live_mb=(6.7 if i >= 143 else 4.8)) for i in range(145)]
+        a = soak.analyze(recs)
+        self.assertLess(abs(a['rss_growth_half_mb_day']), 0.5, a['rss_growth_half_mb_day'])
+        self.assertEqual(soak.verdict(a), ('PASS', []))
+        # a leak lifts every hour's low: still caught
+        recs = [rec(i, clockd_rss_mb=30.0 + i * 0.03, heap_live_mb=5.0 + i * 0.03) for i in range(145)]  # +4.3 MB/day
+        state, reasons = soak.verdict(soak.analyze(recs))
+        self.assertEqual(state, 'FAIL')
+        self.assertTrue(any('RSS grows' in r for r in reasons), reasons)
+
+    def test_microphones(self):
+        # a live room: the loudest peak passes the limit at some point of the day
+        recs = [rec(i, mic_rms_db=-60.0, mic_peak_db=(-35.0 if i == 70 else -58.0), mic_fresh=True, mic_muted=False) for i in range(145)]
+        a = soak.analyze(recs)
+        self.assertEqual((a['mic_samples'], a['mic_peak_max'], a['mic_rms_median']), (145, -35.0, -60.0))
+        self.assertEqual(soak.verdict(a), ('PASS', []))
+        self.assertIn('loudest peak -35.0 dBFS', soak.format_report('c2', a))
+        # deaf all day (the Dot with its inputs disconnected): FAIL
+        recs = [rec(i, mic_rms_db=-70.0, mic_peak_db=-64.0, mic_fresh=True, mic_muted=False) for i in range(145)]
+        state, reasons = soak.verdict(soak.analyze(recs))
+        self.assertEqual(state, 'FAIL')
+        self.assertTrue(any('heard nothing' in r for r in reasons), reasons)
+        # muted samples don't count; a short quiet run is not judged deaf
+        recs = [rec(i, mic_rms_db=-90.0, mic_peak_db=-90.0, mic_fresh=True, mic_muted=True) for i in range(145)]
+        self.assertEqual(soak.verdict(soak.analyze(recs)), ('PASS', []))
+        recs = [rec(i, mic_rms_db=-70.0, mic_peak_db=-64.0, mic_fresh=True, mic_muted=False) for i in range(25)]  # 4 h
+        self.assertEqual(soak.verdict(soak.analyze(recs)), ('PASS', []))
+        # the meter stale in most samples: the capture stalled
+        recs = [rec(i, mic_rms_db=-60.0, mic_peak_db=-30.0, mic_fresh=(i % 4 == 0), mic_muted=False) for i in range(145)]
+        state, reasons = soak.verdict(soak.analyze(recs))
+        self.assertTrue(state == 'FAIL' and any('not updating' in r for r in reasons), reasons)
+        # no readings (an older clockd): said so, not judged
+        a = soak.analyze(day())
+        self.assertEqual(soak.verdict(a), ('PASS', []))
+        self.assertIn('no /api/mic readings', soak.format_report('c2', a))
 
     def test_memory_floor(self):
         recs = day()

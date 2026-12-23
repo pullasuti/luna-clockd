@@ -47,7 +47,8 @@ satellite/tools/dump-partitions.sh <adb-serial> backup-<clock-name>
 ## Setup details and tips
 
 - **Name:** a new install names itself after its MAC address (`lenovo-clock-1a2b`,
-  "Lenovo Smart Clock 1A2B"), so several clocks don't collide.
+  "Lenovo Smart Clock 1A2B"), so several clocks don't collide. System › Device › Name gives
+  it your own name in the web UI's device list; Home Assistant keeps the name it has.
 - **Wi-Fi:** a clock that already has a network keeps it. The setup page is also at
   `http://192.168.255.249/` on the hotspot; it closes once the clock is connected. Holding
   Vol+ and Vol- for 5 s starts it again.
@@ -69,12 +70,25 @@ satellite/tools/dump-partitions.sh <adb-serial> backup-<clock-name>
     Updating below). Add `--allow-downgrade` to install an older version.
   - `--build`: build from source without asking.
   - `--no-build`, `--no-start`, `--yes`.
+  - Flash check: before installing, the installer reads the clock's flash health (bad
+    blocks, spare blocks left, read errors, read-only storage, flash errors in the kernel
+    log) and stops on a failing chip, without changing anything. `--ignore-flash-check`
+    installs anyway.
+  - Wi-Fi check: a clock whose Wi-Fi chip doesn't start (no Wi-Fi interface; the driver
+    gives up about a minute after boot) gets a warning before installing. clockd still
+    runs on it as a clock, but it can't join Wi-Fi, open the setup hotspot or reach Home
+    Assistant; its web page works over the USB cable (`adb forward tcp:8080 tcp:80`, then
+    http://127.0.0.1:8080/). `--wifi` is refused on such a clock.
+  - `--check`: only look. Finds the clock, checks its flash and Wi-Fi and shows whether an install
+    would be a first install or an update, then stops without changing anything.
   - `--hotspot-password`: give the setup hotspot a WPA2 password (asked for, or
     `$HOTSPOT_PASSWORD`). Only the derived key goes to the clock, so keep the password.
     `--no-hotspot-password` makes the hotspot open again.
   - `$WIFI_PASSWORD`: the Wi-Fi password without asking (empty = open network). Only the
     derived WPA key is sent to the clock.
-- **Updating:** with a signed release package.
+- **Updating:** with a signed release package. With several clocks, update them all: clocks
+  on different versions may not take part in the same vote for the nearest one (see
+  [Features](#features)).
   - Web UI: System › Update. Choose the file, check what changes, Install and restart.
   - Online check: "Check for updates online" on the same page (off by default). The clock
     asks GitHub once a day for the latest release and offers to download it; installing
@@ -140,17 +154,74 @@ On a locked clock (tested):
 **Voice satellite** over the ESPHome native API (encrypted, Noise PSK); HA discovers it
 over mDNS like any ESPHome device.
 - On-device wake words (microWakeWord), up to two active; a "Stop" word while it plays.
-- Several clocks in one room: the one that heard the wake word best answers (Voice ›
-  Nearest clock answers, on by default); the others stay quiet.
+- Several clocks in one room: the one that heard the wake word best answers (Audio › Wake
+  word › Nearest clock answers, on by default); the others stay quiet. Between clocks whose
+  versions vote differently, Home Assistant picks the one that answers.
+- Fewer false wakes, or fewer missed words (Audio › Wake word and More wake words):
+  - Sensitivity: three steps. Hey Jarvis and Hey Mycroft use the values of Home Assistant's
+    Voice PE; other words start from their own model's value.
+  - Recent attempts: the latest wake words and near misses with their score and level, and a
+    short clip of each to play or download.
+  - Custom thresholds: the score each word needs, set by you (0.5 to 0.995).
+  - Ignore quiet sounds (off by default): a wake word whose loudest moment at the
+    microphones stays below the level you set is not answered. It is meant for a quiet room
+    at night, where a rustle can score like the wake word; it ignores very quiet speech too.
+  - Beep when no speech follows (on by default): the error beep after a wake word that
+    nobody follows up.
 - Microphone: the clock's raw microphones through WebRTC audio processing (echo cancelling
   only while the clock plays, noise suppression, gain) and a learned two-mic echo null. There
   is no choice to make: if it fails or isn't installed, the clock goes back to the vendor's
   processing by itself and says so on the Microphone page. Why this one, and what was
   measured: [docs/microphone.md](docs/microphone.md).
-- Wake sound, software mute (the hardware mute switch always wins), microphone gain with
-  a live meter, a wake word history with near misses.
-- HA entities: mute, night light, LEDs, wake sound, Restart / Restart clockd buttons, a
-  firmware entity showing the version.
+- Wake sound, software mute (the hardware mute switch always wins), microphone gain with a
+  live meter.
+- HA entities: mute, night light, LEDs, wake sound, no-speech beep, room sound level and
+  sound events (both below), Restart / Restart clockd buttons, a firmware entity showing the
+  version.
+
+**Sound events** (off by default): the clock recognises household sounds and tells Home
+Assistant, for automations. Switch it on under Audio › Microphone, or with the Sound events
+switch in Home Assistant.
+- The clock's Sound entity gets an event, and its `event_type` attribute says what was heard:
+  `snoring`, `water` (a tap, the shower, the toilet), `beeping_appliance` (a microwave, an
+  oven), `dog_bark`, `baby_cry`, `glass_break`, `smoke_or_co_alarm`, `knock` or `doorbell`.
+- A knock, the doorbell or breaking glass is reported within a second or two, the others
+  once they have gone on for a few seconds; at most one event a minute per kind.
+- The recognition runs on the clock (YAMNet, an open sound model; about 10 % of one core).
+  Only the kind of sound leaves the clock, never audio, and no sound is stored.
+- It hears the whole home, not only the room it is in. It pauses while the clock plays sound
+  or the microphone is muted.
+- It is wrong both ways. In our tests it caught about half of the knocks, breaking glasses
+  and crying babies in short recordings, and six hours of evening TV raised 13 false events,
+  8 of them snoring.
+
+> [!WARNING]
+> Sound events are not a safety device. Don't rely on them for smoke, carbon monoxide, a
+> break-in or a baby. The smoke alarm and doorbell events have not been tried with a real
+> alarm or doorbell yet.
+
+A message when the clock hears running water, as an automation (your entity's name is on the
+clock's device page):
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: event.lenovo_clock_xxxx_sound
+    not_from: unavailable
+conditions:
+  - condition: state
+    entity_id: event.lenovo_clock_xxxx_sound
+    attribute: event_type
+    state: water
+actions:
+  - action: persistent_notification.create
+    data:
+      message: Water is running
+```
+
+**Room sound level** (off by default; the same card, or its switch in Home Assistant): a
+sensor for how loud the room is, in dBFS (a quiet room reads around -55), sent at most once a
+minute and only on a change of 2 dB or more. Only the number leaves the clock.
 
 **FM radio** (experimental) from an RTL-SDR USB stick, tuned by the clock itself; no
 internet or Home Assistant needed:
@@ -205,6 +276,13 @@ volume and mute from Music Assistant, "artist - title" on the face.
 **Clock face** (the TM1652 segment display, driven directly): time and weekday, outdoor
 temperature and condition icons, animated eyes while listening, thinking and speaking,
 scrolled text from the web UI or HA, login codes, auto brightness from the light sensor.
+- A timer set by voice counts down on the small digits in place of the temperature: in
+  minutes, the last one in seconds. Display › Clock face switches it off, or picks how it
+  shows that it is running: a ticking minus sign, blinking minutes, the weekday marks going
+  out one by one, or nothing.
+- Digit change (Display › Clock face, off by default): when the time changes, the digits
+  slide, glitch, morph, are drawn, roll, fall, wipe or blink to the new ones. "Try it on the
+  clock" plays the chosen style once.
 
 **Lights and buttons:** status LEDs with per-state colours and animations, the night
 light, volume buttons (hold to repeat), action button (talk / stop), mute switch.
@@ -258,9 +336,13 @@ alarms, timers or answers. A switch in HA.
 fades the night light; a switch in HA.
 
 **Web UI** on port 80 (Status, Display, Alarms, Audio, Home Assistant, System): every setting
-applies instantly; Wi-Fi scan and switching with fallback; a clock picker for your other
-clocks; a readable live log; login by button (a 4-digit code on the face, approve by holding
-the action button for a second); colour themes.
+applies instantly; Wi-Fi scan and switching with fallback; a readable live log; login by
+button (a 4-digit code on the face, approve by holding the action button for a second);
+colour themes.
+- A device list at the top switches between your clocks, by the names you gave them. System ›
+  Device › Identify makes a clock show itself: "HI" on the face, the status LEDs and the
+  night light blinking for 5 seconds.
+- On a phone, the browser's "Add to home screen" gives an icon with the clock's name.
 
 **Terminal UI:** the web UI's tabs in a terminal (Home, Controls, Alarms, Player, Settings,
 System), with keyboard and mouse. Home's clock card mirrors the clock's own display; in
@@ -278,7 +360,9 @@ has its own PATH: use the full path `/data/local/clockd/clockd -tui` there).
 
 A root shell on the clock needs no login: whoever is root there controls the clock anyway.
 clockd serves its API to the TUI on a local socket only root can open
-(`/tmp/clockd-tui.sock`); nothing changes on the network side.
+(`/tmp/clockd-tui.sock`); nothing changes on the network side. For scripts, `clockd -status`
+in the same shell prints the clock's status as JSON, and `clockd -status -config` its
+settings.
 
 Over adb, put your PC's terminal in raw mode around it. The clocks' adbd is too old to
 set up a terminal for a command, so without this your keys are echoed and only sent on
@@ -414,9 +498,9 @@ the stock software returns completely with the button hold (see Back to stock).
 | `sshd` (engineering build) | root login with **any** password, a host key shared by all units | stopped; ssh is our dropbear with keys only |
 | `bluetoothtbd`, `iot_audio_capture`, `mountd`, `external_control`, `fdr_notify`, ... | Cast's Bluetooth, the vendor microphone processing, USB auto-mount and more | stopped; clockd runs Bluetooth and the microphone itself |
 
-What is left running: clockd and its helpers (`apmd` for the microphone, `udhcpc`,
-`dropbear`), and the system basics `wpa_supplicant`, `adbd`, `logd`, `servicemanager`,
-`watchdog`, `ueventd`.
+What is left running: clockd and its helpers (`apmd` for the microphone, `soundd` while
+sound events are on, `udhcpc`, `dropbear`), and the system basics `wpa_supplicant`,
+`adbd`, `logd`, `servicemanager`, `watchdog`, `ueventd`.
 
 **Network**
 
@@ -430,6 +514,9 @@ What is left running: clockd and its helpers (`apmd` for the microphone, `udhcpc
   (DHCP, DNS). Time, weather and voice go through Home Assistant; whether Home Assistant
   itself uses cloud services for speech is its own setting. The one optional exception is
   the update check (System › Update, off by default), which asks GitHub for new versions.
+- **Direct Wi-Fi links from a phone (TDLS) are off:** the phone and the clock talk through the
+  router. The Wi-Fi chip's own firmware can crash while such a link is set up, and the clock
+  then has no Wi-Fi until it restarts. The flag file `use-tdls` keeps the driver's setting.
 - **Web UI:** everything is in the clock (icons, fonts, scripts). The one fetch from the
   internet is the community wake word list, which your browser loads from GitHub when you
   open that list; the clock itself stays offline. New browsers are approved with the button on the clock.
@@ -454,8 +541,8 @@ Most installs don't need this: a release package (see the README's Quick start) 
 clockd and every helper, built and signed. To build from source, run
 `satellite/install-clock.sh --build`: it builds clockd and installs it with
 whatever helpers are in `satellite/build/` (table below). A plain build has none of them:
-the clock then has no setup hotspot, no ssh and the vendor's microphone processing, so
-save a Wi-Fi network with `--wifi`, or build the helpers first.
+the clock then has no setup hotspot, no ssh, no sound events and the vendor's microphone
+processing, so save a Wi-Fi network with `--wifi`, or build the helpers first.
 
 Your own builds run on your clock: `install-clock.sh --build` installs them over adb, and
 on a clock with ssh you can copy a build to `/data/local/clockd/clockd.new` and run
@@ -482,7 +569,7 @@ The microWakeWord models are in `satellite/models/` (`.tflite` and `.json`):
 - `stop` (ends a timer or an answer) from the kahrendt/microWakeWord "stop" release (Apache-2.0)
 
 More models go into the same folder before a source build (`install-clock.sh --build`), or
-are added later from the web UI (Voice › More wake words), which browses the ESPHome
+are added later from the web UI (Audio › More wake words), which browses the ESPHome
 collection and [Tater Totterson's Tater-Wake-Words](https://github.com/TaterTotterson/Tater-Wake-Words)
 (about 900 community phrases, MIT).
 
@@ -509,6 +596,7 @@ Optional helpers, built into `satellite/build/`:
 | `bin/iptables` | `tools/firewall/build-iptables.sh` | no setup hotspot (it never runs without its firewall) |
 | `aec/apmd` | `tools/aec/build-apmd.sh` | the WebRTC microphone falls back to the original one |
 | `bin/busybox`, `bin/dropbearmulti` | `tools/toolbox/build.sh` | no current shell tools; no ssh (adb only) |
+| `bin/soundd`, `aec/yamnet.tflite` | `tools/soundd/build-soundd.sh`, `tools/soundd/fetch-model.sh` | no sound events |
 | `tools/bin/strace`, `tools/bin/tcpdump` (not in the package; `install-clock.sh --tools`) | `tools/toolbox/build.sh` | debugging over adb/ssh only with the vendor tools |
 
 ssh (dropbear, root, keys only, port 22) starts at boot when
@@ -614,6 +702,13 @@ clockd is licensed under the GNU GPL version 3 or later (releases up to 1.0.0: A
   (osmocom rtl-sdr, GPL-2.0-or-later) by Steve Markgraf, Dimitri Stolnikov and
   contributors. The R820T tuner driver is written from Rafael Micro's R820T2 register
   description. Where the code came from: `docs/radio-provenance.md`.
+- Sound events: [TensorFlow Lite](https://www.tensorflow.org/lite) 2.20.0 (Apache-2.0) runs
+  the [YAMNet](https://www.kaggle.com/models/google/yamnet) sound model by Google
+  (Apache-2.0, unmodified). Its class names come from the
+  [AudioSet ontology](https://research.google.com/audioset/) (Google, CC BY-SA 4.0). The
+  libraries built in with TensorFlow Lite (Eigen, ruy, gemmlowp, FlatBuffers, cpuinfo,
+  Abseil, ml_dtypes and Takuya Ooura's FFT) are listed with their licences and sources in
+  `satellite/licenses/README.txt`.
 - HTTPS: Mozilla's CA certificate list, as published by [curl](https://curl.se/docs/caextract.html)
   (MPL-2.0, `satellite/internal/certs/cacert.pem`, unmodified), embedded next to the
   firmware's own list for checking Home Assistant's and GitHub's certificates.
@@ -632,3 +727,10 @@ clockd is licensed under the GNU GPL version 3 or later (releases up to 1.0.0: A
   options in `tools/toolbox/patches/dropbear-localoptions.h`), and the optional tools
   [strace](https://strace.io) 6.19 (LGPL-2.1+), [tcpdump](https://www.tcpdump.org) 4.99.7 and
   libpcap 1.10.7 (BSD).
+- The Echo Dot 2 ("halo") port: the speaker mixer sequence and volume curve are adapted
+  from [EchoLocal](https://github.com/ygelfand/echolocal) by Yuri Gelfand (MIT; its license
+  text is in `satellite/licenses/echolocal-LICENSE.txt`), and the device's other facts
+  (the nine-channel capture and its loopback, the button codes, the mute line, the
+  LED ring's frame format and segment layout, the microphone measurements) are from EchoLocal and from
+  [techo5-dot](https://github.com/HuskerMinion/techo5-dot) (MIT); the code says so where it
+  uses them.

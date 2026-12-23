@@ -87,4 +87,13 @@ func TestNullRemovesSpeaker(t *testing.T) {
 	if err := q.load(path); err != nil || q.frames != p.frames || q.sab != p.sab || q.sbb != p.sbb {
 		t.Fatalf("load: %v", err)
 	}
+	// the periodic save while learning is every 2 h (a power cut loses at
+	// most that much learning, which seconds of playing make up): at most
+	// 12 saves of 8+nullBin*24 bytes a day of continuous learning
+	if nullSaveEvery != 2*60*60 {
+		t.Fatalf("nullSaveEvery = %d s, want 2 h", nullSaveEvery)
+	}
+	if perDay := 24 * float64(8+nullBin*24) / (float64(nullSaveEvery) / 3600); perDay > 600*1024 {
+		t.Fatalf("up to %.0f KB of null.bin writes a day, want under 600 KB", perDay/1024)
+	}
 }

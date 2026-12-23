@@ -36,9 +36,16 @@ func ago(sec float64) string {
 	return dur(sec) + " ago"
 }
 
-// clock parses the clock's local_time ("2006-01-02 15:04:05 MST"); the zone
-// name is only a label, the wall time is what we show.
-func clock(localTime string) (time.Time, bool) {
+// clock parses the clock's local_time ("2006-01-02 15:04:05 MST"). With the
+// clock's UTC offset (off, from clockd 1.8.16) the result is the right
+// instant on any PC; without it a zone name this PC's zone doesn't know
+// parses as UTC (Go invents a zero offset), so only the wall time holds and
+// countdowns are off by the clock's offset.
+func clock(localTime string, off *int) (time.Time, bool) {
+	if off != nil && len(localTime) > 20 {
+		t, err := time.ParseInLocation(time.DateTime, localTime[:19], time.FixedZone(localTime[20:], *off))
+		return t, err == nil
+	}
 	t, err := time.Parse("2006-01-02 15:04:05 MST", localTime)
 	if err != nil {
 		// without the zone name (a clock in UTC says "UTC"; others "+0200")

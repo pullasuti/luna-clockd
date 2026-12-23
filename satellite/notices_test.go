@@ -12,7 +12,7 @@ import (
 func TestText(t *testing.T) {
 	s := Text()
 	for _, want := range []string{"GNU GENERAL PUBLIC LICENSE", "Version 3, 29 June 2007",
-		"github.com/ygelfand/go-esphome-device", "BusyBox", "Mozilla Public License"} {
+		"github.com/ygelfand/go-esphome-device", "BusyBox", "Mozilla Public License", "Copyright (c) 2026 Yuri Gelfand"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("notices lack %q", want)
 		}

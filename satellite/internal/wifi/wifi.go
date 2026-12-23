@@ -130,6 +130,14 @@ func (m *Manager) cmd(args ...string) (string, error) {
 	return out, nil
 }
 
+// IgnoreTDLS has wpa_supplicant leave a phone's requests for a direct link
+// (TDLS) unanswered. It holds until wpa_supplicant is restarted; nothing is
+// saved. Why: cmd/clockd/tdls.go.
+func (m *Manager) IgnoreTDLS() error {
+	_, err := m.cmd("set", "tdls_disabled", "1")
+	return err
+}
+
 func kv(out string) map[string]string {
 	m := map[string]string{}
 	for _, l := range strings.Split(out, "\n") {

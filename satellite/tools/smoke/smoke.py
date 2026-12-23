@@ -253,11 +253,11 @@ def set_path(cfg, path, value):
 
 def flatten(cfg, prefix=""):
     """The settings' leaves by dotted path (a list counts as one value, as the
-    page's mergeChanged treats it)."""
+    page's mergeChanged treats it; so does a map setting in MAP_FIELDS)."""
     out = {}
     for k, v in cfg.items():
         key = prefix + k
-        if isinstance(v, dict):
+        if isinstance(v, dict) and key not in MAP_FIELDS:
             out.update(flatten(v, key + "."))
         else:
             out[key] = v
@@ -315,15 +315,23 @@ BOOL = "bool"
 PAGE_FIELDS = [
     # Clock face, weather, text messages
     ("display.enabled", BOOL), ("display.clock_24h", BOOL), ("display.colon_blink", BOOL), ("display.eyes", BOOL),
-    ("display.startup_animation", BOOL), ("display.auto_brightness", BOOL),
+    ("display.startup_animation", BOOL),
+    ("display.digit_anim", ["off", "slide", "glitch", "morph", "draw", "roll", "fall", "wipe", "blink"]),
+    ("display.digit_anim_speed", (80, 400, 40)),
+    ("display.auto_brightness", BOOL),
     ("display.brightness_min", (1, 16, 1)), ("display.brightness", (1, 16, 1)),
     ("display.ha_lost_hint", ["icon", "icon_blink", "small", "message", "off"]),
     ("display.scroll_ms", (80, 2000, 10)),
     ("weather_entity", "text"),
-    # Status LEDs
+    # Status LEDs (speaking style: the Echo Dot 2's ring, the Light ring card; the clock keeps the default)
     ("leds.brightness", (0, 100, 5)), ("leds.animate", BOOL), ("leds.speak_night_light", BOOL),
+    ("leds.speak_style", ["steps", "dots", "voicebox", "column"]),
+    ("leds.speak_peak", (10, 100, 5)), ("leds.think_style", ["comet", "scanner"]),
     ("leds.listening", "colour"), ("leds.thinking", "colour"), ("leds.responding", "colour"),
     ("leds.muted", "colour"), ("leds.ringing", "colour"),
+    # the ring's own (the Light ring card, part 2): its four colours (volume: the volume cue), and the states switched off
+    ("leds.error", "ring_colour"), ("leds.lost", "ring_colour"), ("leds.setup", "ring_colour"), ("leds.volume", "ring_colour"),
+    ("leds.hidden_states", "hidden_states"),
     # Night schedule
     ("night.enabled", BOOL), ("night.schedule", ["times", "sun"]),
     ("night.sunset_offset", (-180, 180, 10)), ("night.sunrise_offset", (-180, 180, 10)),
@@ -355,16 +363,20 @@ PAGE_FIELDS = [
     ("radio.region", ["europe", "americas", "japan"]), ("radio.reception", ["normal", "weak", "strong"]),
     # Wake word, stop word, microphone
     ("voice.wake_sensitivity", ["slight", "moderate", "very"]), ("voice.wake_easier_playing", BOOL),
-    ("voice.wake_sound", BOOL), ("voice.wake_vote", BOOL),
+    ("voice.wake_sound", BOOL), ("voice.no_speech_beep", BOOL), ("voice.wake_vote", BOOL), ("voice.show_exchange", BOOL),
     ("voice.stop_word", BOOL), ("voice.stop_cutoff", (0.1, 0.9, 0.05)),
     ("voice.mic_gain_db", (-12, 24, 1)), ("voice.mic_null", BOOL),
-    # Bluetooth, time, updates
-    ("bluetooth.proxy", BOOL),
+    ("voice.log_texts", BOOL), ("voice.wake_custom", BOOL), ("voice.wake_min_level_db", (-80, -20, 1)),
+    ("voice.room_level", BOOL), ("voice.sound_events", BOOL), ("display.timer_on_face", BOOL),
+    ("display.timer_tick", ["minus", "blink", "bar", "off"]),
+    # Bluetooth, time, updates, the clock's label
+    ("bluetooth.proxy", BOOL), ("line_out.channels", ["stereo", "mono"]),  # the line out: the Echo Dot 2's; every clock stores it
     ("time_source", "time_source"), ("ntp_server", "skip"), ("ntp_interval_minutes", (1, 1440, 1)),
-    ("timezone", "skip"),
+    ("timezone", "skip"), ("label", "text"),
     ("update_check", BOOL), ("update_ha", BOOL),
     ("ha_api.url", "skip"), ("ha_api.allow_http", "skip"), ("ha_api.tls_fingerprint", "skip"),
-    # the wake words: last, since the clock rebuilds its detectors for them
+    # the wake words: last, since the clock rebuilds its detectors for them; the custom thresholds (a map: one value) just before
+    ("voice.wake_thresholds", "thresholds"),
     ("wake_words", "wake"),
 ]
 
@@ -380,7 +392,13 @@ NOT_PAGE_FIELDS = {
     "voice.mic_source": "no control on the web page",
     "voice.attempt_clips": "no control on the web page",
 }
-TEXT_WHEN_EMPTY = {"weather_entity": "weather.smoke_test", "sendspin.name": "smoke test"}
+TEXT_WHEN_EMPTY = {"weather_entity": "weather.smoke_test", "sendspin.name": "smoke test", "label": "smoke test"}
+# map settings: one value, as the page's mergeChanged sends them (a flattened
+# map would restore only the words the clock already has)
+MAP_FIELDS = {"voice.wake_thresholds"}
+# the custom wake thresholds (voice.wake_thresholds): wake word model id ->
+# score on this grid (config.MinWakeThreshold..MaxWakeThreshold in steps)
+THRESHOLD_LO, THRESHOLD_HI, THRESHOLD_STEP = 0.50, 0.995, 0.005
 
 
 def other_option(opts, cur):
@@ -409,6 +427,10 @@ def alt_value(path, kind, cur, flat, run):
         return ("08:15" if cur == "07:00" else "07:00"), None
     if kind == "colour":
         return ("classic" if isinstance(cur, str) and cur.startswith("#") else "#123456"), None
+    if kind == "ring_colour":  # the Echo Dot 2's ring: "#rrggbb" only ("" is the default, refused as a choice)
+        return ("#123456" if cur != "#123456" else "#654321"), None
+    if kind == "hidden_states":  # the ring states switched off: thinking, or none
+        return ([] if cur == ["thinking"] else ["thinking"]), None
     if kind == "text":
         return ("", None) if cur else (TEXT_WHEN_EMPTY[path], None)
     if kind == "time_source":
@@ -427,6 +449,20 @@ def alt_value(path, kind, cur, flat, run):
         sounds = run.get("/api/sounds").get("sounds") or []
         msgs = [s["sound"] for s in sounds if s.get("role") == "message" or s.get("kind") == "tts"]
         return (msgs[0], None) if msgs else (None, "no message sound to pick: the default speech stays off")
+    if kind == "thresholds":
+        # a threshold for an installed word, one step from its own (0.90, the
+        # usual built-in value, when it has none): the whole map is the value
+        models = run.get("/api/wake/models").get("models") or []
+        words = [m["id"] for m in models if m.get("id")]
+        if not words:
+            return None, "no wake word models installed"
+        cur = cur if isinstance(cur, dict) else {}
+        word = next((w for w in words if w not in cur), words[0])
+        own = cur.get(word)
+        steps = round(own / THRESHOLD_STEP) if isinstance(own, (int, float)) and not isinstance(own, bool) \
+            and THRESHOLD_LO <= own <= THRESHOLD_HI else 180
+        steps = steps + 1 if steps * THRESHOLD_STEP < THRESHOLD_HI else steps - 1
+        return ({word: round(steps * THRESHOLD_STEP, 3)}, None)
     if kind == "wake":
         models = run.get("/api/wake/models").get("models") or []
         others = [m["id"] for m in models if m.get("id") and m["id"] not in (cur or [])]

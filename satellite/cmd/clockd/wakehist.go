@@ -9,7 +9,7 @@ import (
 // web UI so it's easy to see whether the sensitivity fits.
 type wakeEvent struct {
 	At        time.Time `json:"at"`
-	Kind      string    `json:"kind"` // "detected" or "near_miss"
+	Kind      string    `json:"kind"` // "detected", "near_miss" or "too_quiet" (wakefloor.go)
 	Word      string    `json:"word"` // phrase, e.g. "Okay Nabu" or "Stop"
 	Stop      bool      `json:"stop"` // the stop word (only listened for while something plays)
 	Score     float64   `json:"score"`
@@ -18,6 +18,8 @@ type wakeEvent struct {
 	Playing   bool      `json:"playing,omitempty"` // the clock was playing sound (wake word only)
 	Test      bool      `json:"test,omitempty"`    // during a wake word test run: no turn was started
 	Clip      string    `json:"clip,omitempty"`    // attempt clip file name (clips.go), playable in the UI
+	// Levels is how loud the microphone was at the highest score (wakelevels.go)
+	Levels *wakeLevels `json:"levels,omitempty"`
 }
 
 const wakeHistoryMax = 50

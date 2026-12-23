@@ -14,7 +14,8 @@ type Updater interface {
 	// uploaded package waiting for confirmation.
 	UpdateStatus() map[string]any
 	// UpdateUpload stores and checks a package; nothing is installed yet.
-	UpdateUpload(r io.Reader) (map[string]any, error)
+	// size is its length in bytes, -1 when the sender didn't give it.
+	UpdateUpload(r io.Reader, size int64) (map[string]any, error)
 	// UpdateInstall installs the checked package and restarts clockd.
 	UpdateInstall(allowDowngrade bool) (map[string]any, error)
 	UpdateCancel()
@@ -29,7 +30,7 @@ type Updater interface {
 	UpdateDownload() (map[string]any, error)
 }
 
-// maxPackage bounds an upload (a full package is ~9 MB).
+// maxPackage bounds an upload (a full package is ~14 MB).
 const maxPackage = 32 << 20
 
 func (s *Server) updateRoutes(mux *http.ServeMux) {
@@ -52,14 +53,27 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 			writeJSON(w, u.UpdateStatus())
 		}
 	})
-	// the package is the raw request body (no multipart: it's streamed to flash)
+	// the package is the raw request body (no multipart: it's streamed to its file);
+	// over maxPackage it is 413, before anything is read when the length says so
 	mux.HandleFunc("POST /api/update/upload", func(w http.ResponseWriter, r *http.Request) {
 		u := up(w)
 		if u == nil {
 			return
 		}
+		tooBig := errors.New("the package is over 32 MB")
+		if r.ContentLength > maxPackage {
+			httpError(w, http.StatusRequestEntityTooLarge, tooBig)
+			return
+		}
 		s.Log.Info("web: update package upload", "bytes", r.ContentLength, "peer", r.RemoteAddr)
-		m, err := u.UpdateUpload(http.MaxBytesReader(w, r.Body, maxPackage))
+		m, err := u.UpdateUpload(http.MaxBytesReader(w, r.Body, maxPackage), r.ContentLength)
+		if err != nil {
+			var over *http.MaxBytesError
+			if errors.As(err, &over) {
+				httpError(w, http.StatusRequestEntityTooLarge, tooBig)
+				return
+			}
+		}
 		reply(w, m, err)
 	})
 	mux.HandleFunc("POST /api/update/install", func(w http.ResponseWriter, r *http.Request) {

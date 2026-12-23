@@ -37,12 +37,14 @@ var routes = []route{
 	{"POST /api/play", ""},
 	{"POST /api/text", ""},
 	{"GET /licenses.txt", ""},
+	{"GET /manifest.webmanifest", ""},
 	{"GET /api/ha", ""},
 	{"POST /api/ha/token", ""},
 	{"POST /api/ha/test", ""},
 	{"GET /api/alarms", ""},
 	{"POST /api/alarms", ""},
 	{"POST /api/alarms/skip", ""},
+	{"POST /api/reset", ""},
 	{"GET /api/ha/discover", ""},
 	{"GET /api/ha/entities", "/api/ha/entities?domain=weather"},
 	{"GET /api/sleep", ""},
@@ -228,6 +230,11 @@ func TestRoutesNeedLogin(t *testing.T) {
 	// the open ones answer without one (auth_test.go has the flows), and the
 	// stream link outside /api needs its token, not a session
 	a := newAPITest(t, &fakeAPI{})
+	// the Echo Dot 2's remote (the front page's buttons) rides the action route: no press without a session
+	for _, name := range []string{"volume_up", "volume_down", "action_button"} {
+		w := soundDo(a.h, nil, "POST", "/api/action/"+name, nil, nil)
+		wantCode(t, w, http.StatusUnauthorized, "the remote's "+name+" without a session")
+	}
 	if w := soundDo(a.h, nil, "GET", "/api/auth/methods", nil, nil); w.Code != 200 {
 		t.Errorf("methods without a session: %d", w.Code)
 	}
@@ -258,17 +265,42 @@ func TestRoutesMethodNotAllowed(t *testing.T) {
 			t.Errorf("%s %s: %d allow %q, want 405 with %q", tc.method, tc.path, w.Code, w.Header().Get("Allow"), tc.allow)
 		}
 	}
-	// A GET to a POST-only /api route is not 405: the page's catch-all (GET /)
-	// takes it and its file server says 404, with nothing run.
+	// A GET (or HEAD) to a POST-only or DELETE-only /api route is 405 too,
+	// with the method it takes: the page's catch-all takes every GET, and
+	// its file server used to answer 404 for a path the clock knows. Nothing
+	// runs.
 	f := &fakeAPI{}
 	a = newAPITest(t, f)
-	for _, p := range []string{"/api/sounds/tts", "/api/radio/play", "/api/wake/models/x", "/api/sounds/x/role", "/api/update/install"} {
-		if w := soundDo(a.h, a.cookie, "GET", p, nil, nil); w.Code != http.StatusNotFound {
-			t.Errorf("GET %s: %d, want the page's 404", p, w.Code)
+	open := map[string]bool{} // the paths a GET (or HEAD) route takes too
+	for _, r := range routes {
+		if r.method() == http.MethodGet {
+			p, _, _ := strings.Cut(r.requestPath(), "?")
+			open[p] = true
+		}
+	}
+	for _, r := range routes {
+		m, p := r.method(), r.requestPath()
+		bare, _, _ := strings.Cut(p, "?")
+		if (m != "POST" && m != "DELETE") || !strings.HasPrefix(p, "/api/") || open[bare] {
+			continue
+		}
+		for _, ask := range []string{"GET", "HEAD"} {
+			w := soundDo(a.h, a.cookie, ask, p, nil, nil)
+			if w.Code != http.StatusMethodNotAllowed || !strings.Contains(w.Header().Get("Allow"), m) {
+				t.Errorf("%s %s: %d allow %q, want 405 with %s", ask, r.pattern, w.Code, w.Header().Get("Allow"), m)
+			}
 		}
 	}
 	if len(f.installed) != 0 || len(f.upCalls) != 0 {
 		t.Errorf("a GET ran something: %v %v", f.installed, f.upCalls)
+	}
+	// an /api path nothing knows stays the page's 404, and without the login
+	// a wrong method on a known one is 401, not 405
+	if w := soundDo(a.h, a.cookie, "GET", "/api/nothing-here", nil, nil); w.Code != http.StatusNotFound {
+		t.Errorf("GET /api/nothing-here: %d, want the page's 404", w.Code)
+	}
+	if w := soundDo(a.h, nil, "GET", "/api/update/install", nil, nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("GET /api/update/install without a session: %d, want 401", w.Code)
 	}
 	// a POST to a GET-only route is 405 (the catch-all takes GET only)
 	for _, p := range []string{"/api/status", "/api/face", "/api/update", "/api/radio", "/api/mic"} {

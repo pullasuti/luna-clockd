@@ -877,7 +877,11 @@ func (m *Model) drawSysPage(full *Screen) {
 				mark, a = "> ", p.sel
 			}
 			kind, la := "heard", p.lit
-			if ev.Kind != "detected" {
+			switch ev.Kind {
+			case "detected":
+			case "too_quiet": // scored enough, but below voice.wake_min_level_db
+				kind, la = "quiet", p.dim
+			default:
 				kind, la = "near ", p.dim
 			}
 			when := ev.At
@@ -899,7 +903,7 @@ func (m *Model) drawSysPage(full *Screen) {
 			}
 			s.Write(21, y, Pad(Cut(word, 24), 24), a)
 			if W-46 > 0 {
-				s.Write(46, y, Cut("score "+strconv.FormatFloat(ev.Score, 'f', 2, 64)+"  needs "+strconv.FormatFloat(ev.Threshold, 'f', 2, 64)+"  "+strconv.FormatFloat(ev.LevelDB, 'f', 0, 64)+" dB", W-46), p.dim)
+				s.Write(46, y, Cut("score "+strconv.FormatFloat(ev.Score, 'f', 2, 64)+"  needs "+strconv.FormatFloat(ev.Threshold, 'f', 2, 64)+"  "+strconv.FormatFloat(ev.MicDB(), 'f', 0, 64)+" dB", W-46), p.dim)
 			}
 			y++
 		}

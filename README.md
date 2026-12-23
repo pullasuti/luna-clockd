@@ -41,12 +41,15 @@ You can support this nonsense on [Ko-fi](https://ko-fi.com/pullasuti) if you fee
 
 ## At a glance
 
-- **Voice:** wake words detected on the clock, timers and announcements from Assist
+- **Voice:** wake words detected on the clock, timers and announcements from Assist; the
+  nearest of several clocks answers
 - **Alarms:** kept on the clock, set from the buttons, the web UI or Home Assistant
 - **Music:** a Music Assistant speaker with synchronised playback, a music library from a
   USB drive, and FM radio from an RTL-SDR stick (experimental)
-- **Clock face:** time, weekday and weather, with little eyes while it listens
+- **Clock face:** time, weekday, weather and running timers, with little eyes while it listens
 - **Night schedule:** dims the face and fades the night light
+- **Sound events:** can tell Home Assistant it heard running water, snoring or a knock
+  (optional, off by default)
 - **Local:** no internet needed; [what is switched off](DETAILS.md#local-first-what-changes-on-the-clock)
 
 The full list: [Features](DETAILS.md#features). To get going: [Quick start](#quick-start).
@@ -109,8 +112,8 @@ from a PC ([Terminal UI](DETAILS.md#terminal-ui)).
 ## Quick start
 
 **1. Unlock the clock** over a USB-A to USB-A cable with `luna-unlock.py` from **[luna-unlock](https://github.com/pullasuti/luna-unlock)** (its README has the
-prerequisites). Then make a [backup](DETAILS.md#back-up-the-clock-first) before you
-install anything.
+prerequisites). A USB-C to USB-A data cable works too, a user reports. Then make a
+[backup](DETAILS.md#back-up-the-clock-first) before you install anything.
 
 **2. Install** from a Linux or macOS PC with
 [adb](https://developer.android.com/tools/releases/platform-tools) and curl. Get the source

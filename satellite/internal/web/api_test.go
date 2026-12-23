@@ -41,6 +41,9 @@ type fakeAPI struct {
 	words  []WakeWord
 	key    string
 
+	resets   int
+	resetErr error
+
 	applyErr error
 	applied  []config.Config
 	action   func(name string, v float64) error
@@ -51,7 +54,8 @@ type fakeAPI struct {
 
 	// sleep sounds and timer
 	sleep     map[string]any
-	sleepErr  error
+	sleepErr  error // the sound is refused
+	timerErr  error // the timer is refused (CheckSleep refuses the whole request first)
 	gotSound  []string
 	gotTimers []int
 
@@ -102,6 +106,7 @@ type fakeAPI struct {
 	update    map[string]any
 	upErr     error
 	gotPkg    []byte
+	pkgSize   int64
 	downgrade []bool
 	upCalls   []string
 
@@ -143,12 +148,24 @@ func (f *fakeAPI) PlayURL(u string) error {
 // ---- sleep ----
 
 func (f *fakeAPI) Sleep() map[string]any { return f.sleep }
+func (f *fakeAPI) CheckSleep(sound *string, timer *int) error {
+	if timer != nil && f.timerErr != nil {
+		return f.timerErr
+	}
+	if sound != nil && *sound != "" {
+		return f.sleepErr
+	}
+	return nil
+}
 func (f *fakeAPI) SleepSound(id string) error {
 	f.gotSound = append(f.gotSound, id)
 	return f.sleepErr
 }
 func (f *fakeAPI) SleepTimer(minutes int) error {
 	f.gotTimers = append(f.gotTimers, minutes)
+	if f.timerErr != nil {
+		return f.timerErr
+	}
 	return f.sleepErr
 }
 
@@ -323,8 +340,9 @@ func (f *fakeAPI) TTSEngines(ctx context.Context) ([]TTSEngine, error) { return 
 // ---- updates ----
 
 func (f *fakeAPI) UpdateStatus() map[string]any { return f.update }
-func (f *fakeAPI) UpdateUpload(r io.Reader) (map[string]any, error) {
+func (f *fakeAPI) UpdateUpload(r io.Reader, size int64) (map[string]any, error) {
 	var err error
+	f.pkgSize = size
 	if f.gotPkg, err = io.ReadAll(r); err != nil { // as the clock: a read error is the upload's
 		return nil, fmt.Errorf("upload: %w", err)
 	}
@@ -392,6 +410,11 @@ func (f *fakeAPI) SSHEnable(on bool) (map[string]any, error) {
 		return nil, f.sshErr
 	}
 	return f.ssh, nil
+}
+
+func (f *fakeAPI) ResetSettings() error {
+	f.resets++
+	return f.resetErr
 }
 
 // apiTest is the API behind a login with one approved session (its cookie
@@ -501,6 +524,35 @@ func TestStatusConfigRoutes(t *testing.T) {
 	a.req(t, "POST", "/api/action/reboot", "")
 	if gotName != "reboot" || gotVal != 0 { // no value: 0
 		t.Errorf("action without a value: %q %v", gotName, gotVal)
+	}
+	// a value that is not a number is refused (400) before the clock sees
+	// it: it used to become 0 (volume: the speakers muted); no value, or an
+	// empty one, stays 0 where an action documents it (identify, reboot)
+	for _, bad := range []string{"abc", "NaN", "Inf", "1e", "0.5x"} {
+		calls := 0
+		f.action = func(string, float64) error { calls++; return nil }
+		w = a.req(t, "POST", "/api/action/volume?value="+bad, "")
+		wantCode(t, w, http.StatusBadRequest, "value="+bad)
+		if calls != 0 {
+			t.Errorf("value=%s reached the clock", bad)
+		}
+	}
+	f.action = func(name string, v float64) error { gotName, gotVal = name, v; return nil }
+	jsonOf(t, a.req(t, "POST", "/api/action/volume?value=", ""))
+	if gotName != "volume" || gotVal != 0 {
+		t.Errorf("an empty value: the backend got %q %v", gotName, gotVal)
+	}
+	jsonOf(t, a.req(t, "POST", "/api/action/volume?value=-12", ""))
+	if gotVal != -12 {
+		t.Errorf("a negative value: the backend got %v", gotVal)
+	}
+	// the Echo Dot 2's remote (cmd/clockd hero.go): the button's name reaches the backend as it is
+	for _, name := range []string{"volume_up", "volume_down", "action_button"} {
+		f.action = func(n string, _ float64) error { gotName = n; return nil }
+		a.req(t, "POST", "/api/action/"+name, "")
+		if gotName != name {
+			t.Errorf("the remote's %q reached the backend as %q", name, gotName)
+		}
 	}
 	f.action = func(string, float64) error { return errors.New("unknown action \"x\"") }
 	w = a.req(t, "POST", "/api/action/x", "")
@@ -744,9 +796,24 @@ func TestSleepRoutes(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "no such sleep sound") {
 		t.Errorf("sound refused: %s", w.Body)
 	}
-	// the body's limit: 4 KB, read with io.LimitReader (a long body is cut and fails as JSON)
-	w = soundDo(a.h, a.cookie, "POST", "/api/sleep", &endlessReader{}, nil)
-	wantCode(t, w, http.StatusBadRequest, "oversize sleep")
+	// a sound with a refused timer: the whole request is refused before the
+	// sound starts (it used to keep the sound and answer 400)
+	f.sleepErr = nil
+	f.timerErr = errors.New("sleep timer: 0-720 minutes")
+	n = len(f.gotSound)
+	w = a.req(t, "POST", "/api/sleep", `{"sound":"rain","timer":999}`)
+	wantCode(t, w, http.StatusBadRequest, "timer refused")
+	if !strings.Contains(w.Body.String(), "0-720") {
+		t.Errorf("timer refused: %s", w.Body)
+	}
+	if len(f.gotSound) != n {
+		t.Errorf("the sound started although the timer was refused: %q", f.gotSound[n:])
+	}
+	f.timerErr = nil
+	// the body's limit: 4 KB, read with MaxBytesReader (a body over it that
+	// is JSON so far is 413, not cut short and failed as JSON)
+	w = soundDo(a.h, a.cookie, "POST", "/api/sleep", strings.NewReader(`{"sound":"`+strings.Repeat("a", 5000)+`"}`), nil)
+	wantCode(t, w, http.StatusRequestEntityTooLarge, "oversize sleep")
 	// without the backend
 	a2 := newAPITest(t, &fakeRadio{})
 	for _, m := range []string{"GET", "POST"} {
@@ -1046,6 +1113,9 @@ func TestUpdateRoutes(t *testing.T) {
 	if string(f.gotPkg) != "the package bytes" || !strings.Contains(w.Body.String(), `"prev":"1.7.19"`) {
 		t.Errorf("upload: %q %s", f.gotPkg, w.Body)
 	}
+	if f.pkgSize != int64(len("the package bytes")) {
+		t.Errorf("the clock was told %d bytes", f.pkgSize)
+	}
 	// a refused package: 400 with the clock's message
 	f.upErr = errors.New("signature: no trusted key signed this package")
 	w = a.req(t, "POST", "/api/update/upload", "x")
@@ -1053,14 +1123,24 @@ func TestUpdateRoutes(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "no trusted key") {
 		t.Errorf("upload refused: %s", w.Body)
 	}
-	// the limit: the reader the clock gets ends at 32 MB
+	// the limit: the reader the clock gets ends at 32 MB, and the upload is
+	// refused as too large (413, not a bad request), before anything is read
+	// when the length already says so
 	f.upErr = nil
 	w = soundDo(a.h, a.cookie, "POST", "/api/update/upload", &endlessReader{}, func(r *http.Request) {
 		// the fake reads it all: the cut is the reader's MaxBytesError
 	})
-	wantCode(t, w, http.StatusBadRequest, "oversize upload")
+	wantCode(t, w, http.StatusRequestEntityTooLarge, "oversize upload")
 	if int64(len(f.gotPkg)) != 32<<20 {
 		t.Errorf("the clock got %d bytes, want the limit", len(f.gotPkg))
+	}
+	f.gotPkg = nil
+	w = soundDo(a.h, a.cookie, "POST", "/api/update/upload", strings.NewReader("x"), func(r *http.Request) {
+		r.ContentLength = 33 << 20
+	})
+	wantCode(t, w, http.StatusRequestEntityTooLarge, "upload whose length is over the limit")
+	if f.gotPkg != nil {
+		t.Errorf("an upload over the limit reached the clock: %d bytes", len(f.gotPkg))
 	}
 	// install: the downgrade flag; cancel, revert, check, download, dismiss
 	f.upErr = nil
@@ -1093,6 +1173,25 @@ func TestUpdateRoutes(t *testing.T) {
 }
 
 // ---- SSH keys and DLNA ----
+
+// The settings reset is one POST behind the login (TestRoutesNeedLogin
+// covers the refusal): the backend's ResetSettings once, "restarting" back;
+// its error is a 500 with the reason.
+func TestResetRoute(t *testing.T) {
+	f := &fakeAPI{}
+	a := newAPITest(t, f)
+	w := a.req(t, "POST", "/api/reset", "")
+	wantCode(t, w, http.StatusOK, "reset")
+	if m := jsonOf(t, w); m["ok"] != true || m["restarting"] != true {
+		t.Errorf("answer: %v", m)
+	}
+	if f.resets != 1 {
+		t.Errorf("ResetSettings called %d times", f.resets)
+	}
+	f.resetErr = errors.New("config.json: read-only")
+	w = a.req(t, "POST", "/api/reset", "")
+	wantCode(t, w, http.StatusInternalServerError, "reset that fails")
+}
 
 func TestSSHRoutes(t *testing.T) {
 	st := map[string]any{"available": true, "enabled": true, "running": true, "host_key": "SHA256:abc", "keys": []map[string]any{

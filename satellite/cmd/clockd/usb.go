@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"log/slog"
+
+	"lenovo-satellite/internal/board"
 )
 
 // The USB-A socket: device mode (adb over a cable) by default, host mode by
@@ -69,6 +71,11 @@ type usbSock struct {
 	dir string // clockd's directory (busybox at dir/bin/busybox)
 	log *slog.Logger
 
+	// none: this device has no USB socket (the Echo Dot 2: its micro-USB is
+	// the serial console). Nothing is switched, mounted, listed or watched,
+	// and the status poll does not run the clock's register read.
+	none bool
+
 	op sync.Mutex // one switch or watcher pass at a time (held for seconds during a switch)
 
 	mu        sync.Mutex    // the fields below; never held across a slow call
@@ -84,8 +91,18 @@ type usbSock struct {
 	plugged func(mounted bool)
 }
 
+// usbNone reports a device without a USB socket; a variable for the tests.
+var usbNone = func() bool { return board.Current().Headless() }
+
+// errNoUSB is what the USB calls answer on a device without a socket.
+var errNoUSB = errors.New("this device has no USB socket")
+
 func newUSBSock(dir string, log *slog.Logger, plugged func(mounted bool)) *usbSock {
 	u := &usbSock{dir: dir, log: log, plugged: plugged}
+	if usbNone() {
+		u.none = true
+		return u
+	}
 	// After a clockd restart in host mode the watcher takes over mounting.
 	// It runs only while the port is host.
 	if m, _, err := u.mode(); err == nil && m == "host" {
@@ -120,6 +137,9 @@ func (u *usbSock) writeReg(addr, val uint32) error {
 // register. On an error nothing may be written back: the register value is
 // unknown.
 func (u *usbSock) mode() (string, uint32, error) {
+	if u.none {
+		return "", 0, errNoUSB
+	}
 	reg, err := u.devmem(usbRegAddr)
 	if err != nil {
 		return "adb", 0, err
@@ -207,6 +227,9 @@ func cmdlineHas(cmdline, want string) bool {
 }
 
 func (u *usbSock) Status() map[string]any {
+	if u.none { // the page does not ask (data-needs="usb"); a caller gets the plain truth
+		return map[string]any{"none": true, "mode": "", "mounted": false}
+	}
 	mode, _, err := u.mode()
 	u.mu.Lock()
 	mErr, gen, switching := u.mountErr, u.gen, u.switching
@@ -238,6 +261,9 @@ func (u *usbSock) Status() map[string]any {
 // Drive names the mounted drive ("sda1#3", changing with every mount), or ""
 // without one: cheap enough for the status poll.
 func (u *usbSock) Drive() string {
+	if u.none {
+		return ""
+	}
 	dev, _, _, ok := usbMounted()
 	if !ok {
 		return ""
@@ -250,6 +276,9 @@ func (u *usbSock) Drive() string {
 // SetHost switches the socket: host=true powers a USB drive, host=false
 // returns to adb over a cable (also what every boot starts as).
 func (u *usbSock) SetHost(host bool) error {
+	if u.none {
+		return errNoUSB
+	}
 	u.op.Lock()
 	defer u.op.Unlock()
 	u.mu.Lock()
@@ -472,6 +501,9 @@ func (u *usbSock) stopMountd() {
 // mount of a pulled one (3 s polling is fine; no interrupts to hook). It
 // runs only in host mode, so an adb-mode clock pays nothing.
 func (u *usbSock) startWatch() {
+	if u.none {
+		return
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.stop != nil {
@@ -536,6 +568,9 @@ type ent struct {
 // could point out of the mount), symlink entries are listed but never
 // followed. Read-only: this is a browser, not a file manager.
 func (u *usbSock) Files(dir string) (map[string]any, error) {
+	if u.none {
+		return nil, errNoUSB
+	}
 	if _, _, _, ok := usbMounted(); !ok {
 		// without this the clock's own (empty) mount point would be listed
 		return nil, fmt.Errorf("no drive mounted")
@@ -587,6 +622,9 @@ func (u *usbSock) Files(dir string) (map[string]any, error) {
 // same confinement as Files: rooted under the mount, no symlink following,
 // .flac/.wav/.mp3 only. The caller closes the file.
 func (u *usbSock) OpenAudio(dir string) (*os.File, string, error) {
+	if u.none {
+		return nil, "", errNoUSB
+	}
 	if _, _, _, ok := usbMounted(); !ok {
 		return nil, "", fmt.Errorf("no drive mounted")
 	}

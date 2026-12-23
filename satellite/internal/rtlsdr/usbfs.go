@@ -18,15 +18,18 @@ import (
 	"unsafe"
 )
 
-// usbfs ioctls (linux/usbdevice_fs.h, 64-bit layouts)
+// usbfs ioctls (linux/usbdevice_fs.h). _IOWR encodes the struct size, which
+// depends on the pointer width: 24 bytes on a 64-bit kernel, 16 on a 32-bit one.
 const (
-	ioctlControl        = 0xC0185500 // USBDEVFS_CONTROL
-	ioctlBulk           = 0xC0185502 // USBDEVFS_BULK
-	ioctlClaimInterface = 0x8004550F // USBDEVFS_CLAIMINTERFACE
-	ioctlRelease        = 0x80045510 // USBDEVFS_RELEASEINTERFACE
-	ioctlReset          = 0x00005514 // USBDEVFS_RESET
+	ioctlControl        = 0xC0005500 | unsafe.Sizeof(ctrlTransfer{})<<16 // USBDEVFS_CONTROL
+	ioctlBulk           = 0xC0005500 | unsafe.Sizeof(bulkTransfer{})<<16 // USBDEVFS_BULK
+	ioctlClaimInterface = 0x8004550F                                     // USBDEVFS_CLAIMINTERFACE
+	ioctlRelease        = 0x80045510                                     // USBDEVFS_RELEASEINTERFACE
+	ioctlReset          = 0x00005514                                     // USBDEVFS_RESET
 )
 
+// The C structs pad Data to the pointer alignment: on 64-bit that is 4 bytes
+// after Timeout, on 32-bit none. uintptr gets the same alignment by itself.
 type ctrlTransfer struct {
 	ReqType uint8
 	Req     uint8
@@ -34,7 +37,6 @@ type ctrlTransfer struct {
 	Index   uint16
 	Length  uint16
 	Timeout uint32 // ms
-	_       uint32
 	Data    uintptr
 }
 
@@ -42,7 +44,6 @@ type bulkTransfer struct {
 	Ep      uint32
 	Len     uint32
 	Timeout uint32 // ms
-	_       uint32
 	Data    uintptr
 }
 

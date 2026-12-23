@@ -42,6 +42,12 @@
 #	              install scripts. Update: the installed clockd (0.78.0+) checks
 #	              and installs it, and rolls back if the new one doesn't start
 #	--allow-downgrade  with --release: accept an older version
+#	--check       only look: find the clock, check its flash memory, show what
+#	              an install would do, and stop. Changes nothing, needs no
+#	              package or Go
+#	--ignore-flash-check   install even when the clock's flash memory looks
+#	              failing (bad blocks with no spares left, read errors, read-only
+#	              storage); the check runs first and stops the install otherwise
 #	--tools       also install the optional tools (strace, tcpdump from
 #	              tools/toolbox/build.sh) into /data/local/clockd/tools/bin;
 #	              ssh logins have them first on PATH
@@ -56,7 +62,7 @@
 set -e
 S=$(cd "$(dirname "$0")" && pwd)
 SERIAL=${ADB_SERIAL:-}
-SSID= WIFI= BUILD=1 START=1 YES= RELEASE= DOWN= TOOLS= HOTPW= FRESH= LATEST= CHOSE=
+SSID= WIFI= BUILD=1 START=1 YES= RELEASE= DOWN= TOOLS= HOTPW= FRESH= LATEST= CHOSE= NOFLASHCHECK= CHECK=
 # where releases come from (the public repository)
 PROJECT=${CLOCKD_PROJECT:-https://github.com/pullasuti/luna-clockd}
 while [ $# -gt 0 ]; do
@@ -73,10 +79,14 @@ while [ $# -gt 0 ]; do
 	--release) RELEASE=$2; BUILD=; CHOSE=1; shift 2 ;;
 	--allow-downgrade) DOWN=" -allow-downgrade"; shift ;;
 	--tools) TOOLS=1; shift ;;
+	--ignore-flash-check) NOFLASHCHECK=1; shift ;;
+	--check) CHECK=1; shift ;;
 	-h|--help) sed -n "2,$(($(grep -n "^set -e" "$0" | cut -d: -f1) - 1))p" "$0"; exit 0 ;;
 	*) echo "unknown option $1 (see --help)"; exit 2 ;;
 	esac
 done
+# --check: nothing to build, download or install
+[ -z "$CHECK" ] || { CHOSE=1 BUILD= LATEST= RELEASE= TOOLS=; }
 # no choice made: offer the latest release unless this PC has the helpers to build with
 if [ -z "$CHOSE" ] && { [ ! -f "$S/build/bin/iptables" ] || [ ! -f "$S/build/aec/apmd" ]; }; then
 	echo "Recommended: the latest release from $PROJECT/releases"
@@ -237,6 +247,88 @@ if [ "$MODEL" != "Lenovo CD-4N341Y" ] || ! has /system/bin/cast_installer || ! h
 	which_clock
 	exit 1
 fi
+# the flash's health, read-only: a failing NAND turns /data read-only halfway through an
+# install. UBI's bad block counts and spares, read errors, and the kernel's UBI/UBIFS/NAND
+# error lines (messages from the vendor kernel: drivers/mtd/ubi, fs/ubifs, amlogic aml_nand.c)
+FLASHPROBE='B=/sbin/busybox
+for d in /sys/class/ubi/ubi*; do
+	$B test -f $d/bad_peb_count || continue
+	m=$($B cat $d/mtd_num)
+	echo "ubi $($B cat /sys/class/mtd/mtd$m/name) $($B cat $d/bad_peb_count) $($B cat $d/reserved_for_bad) $($B cat $d/max_ec) $($B cat $d/ro_mode 2>/dev/null)"
+done
+for d in /sys/class/mtd/mtd*; do
+	$B test -f $d/ecc_failures || continue
+	echo "mtd $($B cat $d/name) $($B cat $d/bad_blocks) $($B cat $d/ecc_failures)"
+done
+$B grep " /data " /proc/mounts | $B sed "s/^/mount /"
+dmesg | $B grep -E "corrupted PEBs: [1-9]|ubi[0-9]+ (error|warning):|UBIFS (error|warning)|read-only mode|in the reserve|reserve was used|no reserved/available|read ecc.*fail|uncorrect" | $B sed "s/^/log /"
+echo end'
+# prints "stop <text>", "warn <text>" and one "ok <summary>"
+flash_verdict() {
+	awk '
+	$1 == "ubi" { n = $2; sub(/_[ab]$/, "", n)
+		if ($6 == 1) print "stop " n ": the flash has switched to read-only (a write failed)"
+		if ($3 > 0 && $4 == 0) print "stop " n ": " $3 " bad blocks and no spare blocks left"
+		else if ($3 > 0 && $4 < 10) print "warn " n ": " $3 " bad blocks, only " $4 " spare blocks left"
+		bad += $3; if ($5 > wear) wear = $5; next }
+	$1 == "mtd" && $4 > 0 { print "stop " $2 ": " $4 " reads failed (the flash lost data)"; next }
+	$1 == "mount" { if ($5 ~ /(^|,)ro(,|$)/) print "stop data: mounted read-only"; next }
+	$1 == "log" { sub(/^log (\[[^]]*\] *)?/, "")
+		if ($0 ~ /warning|in the reserve|uncorrect/ && $0 !~ /read-only mode|reserve was used/) w[++nw] = $0; else e[++ne] = $0; next }
+	$1 == "end" { done = 1 }
+	END {
+		if (!done) { print "ok not checked (the clock did not answer)"; exit }
+		if (ne) { print "stop the kernel log has flash errors:"; for (i = 1; i <= ne && i <= 5; i++) print "stop   " e[i] }
+		if (nw) { print "warn the kernel log has flash warnings:"; for (i = 1; i <= nw && i <= 5; i++) print "warn   " w[i] }
+		if (wear >= 10000) print "warn heavily worn: some blocks were erased " wear " times"
+		printf "ok %s bad blocks, blocks erased up to %d times\n", bad ? bad : "no", wear
+	}'
+}
+FLASH=$(adb shell "/sbin/busybox sh -c '$FLASHPROBE'" 2>/dev/null | tr -d '\r' | flash_verdict)
+if echo "$FLASH" | grep -q '^stop'; then
+	echo "This clock's flash memory is failing:"
+	echo "$FLASH" | sed -n -E 's/^(stop|warn) /  /p'
+	echo "Installing would most likely stop halfway: the clock can't save files any more, and"
+	echo "its storage turns read-only."
+	if [ -n "$CHECK" ]; then
+		echo "Checked only (--check); nothing was changed on the clock."
+		exit 1
+	fi
+	if [ -z "$NOFLASHCHECK" ]; then
+		echo "Nothing was installed; the clock keeps working as before."
+		echo "(--ignore-flash-check installs anyway.)"
+		exit 1
+	fi
+	echo "Going on anyway (--ignore-flash-check)."
+	echo
+fi
+# the Wi-Fi chip: without wlan0 the clock can't join Wi-Fi or open its setup hotspot. A
+# dead chip: the driver (dhd) gives up about 57 s after boot (Engineering Notes 2026-11-25)
+WIFIPROBE='B=/sbin/busybox
+echo "net $($B ls /sys/class/net | $B tr "\n" " ")"
+echo "up $($B cut -d. -f1 /proc/uptime)"
+dmesg | $B grep -E "dhd_module_init: Exit err=-|Failed to load driver|whilst initialising SDIO" | $B head -n 3 | $B sed "s/^/log /"
+echo end'
+WIFI_STATE=$(adb shell "/sbin/busybox sh -c '$WIFIPROBE'" 2>/dev/null | tr -d '\r' | awk '
+	$1 == "net" { for (i = 2; i <= NF; i++) if ($i == "wlan0") wl = 1; next }
+	$1 == "up" { up = $2; next }
+	$1 == "log" { sub(/^log (\[[^]]*\] *)?/, ""); if (!l) l = $0; next }
+	$1 == "end" { done = 1 }
+	END {
+		if (!done || wl) print "ok"
+		else if (l) print "dead " l
+		else if (up < 90) print "starting"
+		else print "dead no Wi-Fi interface " up " s after boot"
+	}')
+NOWIFI=
+case "$WIFI_STATE" in
+dead*) NOWIFI=1 ;;
+starting) echo "The clock is still starting up (its Wi-Fi isn't up yet). Wait a minute and run this again. Nothing was changed."; exit 1 ;;
+esac
+if [ -n "$NOWIFI" ] && [ -n "$WIFI" ] && [ -z "$CHECK" ]; then
+	echo "This clock's Wi-Fi chip doesn't work, so --wifi can't be saved. Run this again without --wifi. Nothing was changed."
+	exit 1
+fi
 MAC=$(adb shell cat /sys/class/net/wlan0/address 2>/dev/null | tr -d '\r\n ')
 NAME=$(adb shell cat /data/local/clockd/state.json 2>/dev/null | tr -d '\r' | sed -n 's/.*"device_name": *"\([^"]*\)".*/\1/p')
 VER=$(adb shell "grep 'clockd running' /tmp/clockd.log 2>/dev/null" | tr -d '\r' | tail -n 1 | sed -n 's/.*version=\([^ ]*\).*/\1/p') # the clock's tail ignores -1
@@ -245,16 +337,28 @@ HOTNAME=LenovoClock-$(printf '%s' "$MAC" | tr -d ':' | tail -c 4 | tr a-f A-F) #
 echo "Found a Lenovo Smart Clock Essential:"
 echo "  Model:     $MODEL, firmware $(prop ro.build.display.id)"
 echo "  adb:       ${SERIAL:-$(command adb devices | awk 'NR == 2 {print $1}')}"
-echo "  Wi-Fi MAC: $MAC"
-echo "  Address:   ${IP:-not on Wi-Fi}"
+if [ -n "$NOWIFI" ]; then
+	echo "  Wi-Fi:     NOT WORKING: the Wi-Fi chip was not found (a hardware fault)"
+	echo "             (${WIFI_STATE#dead })"
+	echo "             clockd still runs as a clock, but it can't join Wi-Fi, open its setup"
+	echo "             hotspot or reach Home Assistant. Its web page works only over the"
+	echo "             USB cable (adb forward)."
+else
+	echo "  Wi-Fi MAC: $MAC"
+	echo "  Address:   ${IP:-not on Wi-Fi}"
+fi
+echo "$FLASH" | sed -n 's/^ok /  Flash:     /p'
+echo "$FLASH" | sed -n 's/^warn /             warning: /p'
 if has /data/local/clockd/clockd; then
 	echo "  clockd:    installed (${NAME:-lenovo-clock}, version ${VER:-? - not running})"
 	echo
+	[ -z "$CHECK" ] || { echo "Ready for an update. Checked only (--check); nothing was changed on the clock."; exit 0; }
 	echo "This will UPDATE clockd. Settings, keys and wake words stay; only clockd restarts."
 else
 	[ -z "$RELEASE" ] || FRESH=1
 	echo "  clockd:    not installed"
 	echo
+	[ -z "$CHECK" ] || { echo "Ready for a first install. Checked only (--check); nothing was changed on the clock."; exit 0; }
 	echo "This is a FIRST INSTALL: clockd replaces Cast, and the clock restarts at the end."
 fi
 if [ -n "$RELEASE" ]; then
@@ -318,8 +422,13 @@ fi
 
 if [ -n "$RELEASE" ] && [ -z "$FRESH" ]; then
 	step "Installing the release package"
-	P=/data/local/tmp/clockd-release.tar.gz
-	adb push "$RELEASE" $P >/dev/null 2>&1 || { echo "Copying the package to the clock failed. Nothing was installed; check the connection and try again."; exit 1; }
+	# into RAM when it fits there: the flash keeps its room for the install itself
+	COPIED=
+	for P in /tmp/clockd-release.tar.gz /data/local/tmp/clockd-release.tar.gz; do
+		adb push "$RELEASE" $P >/dev/null 2>&1 && { COPIED=1; break; }
+		adb shell rm -f $P
+	done
+	[ -n "$COPIED" ] || { echo "Copying the package to the clock failed. Nothing was installed; check the connection and try again."; exit 1; }
 	[ "$(adb shell "wc -c < $P" | tr -d '\r ')" = "$(wc -c < "$RELEASE" | tr -d ' ')" ] || { echo "The package arrived incomplete. Nothing was installed; try again (USB is more reliable than Wi-Fi)."; adb shell rm -f $P; exit 1; }
 	OUT=$(adb shell "/data/local/clockd/clockd$DOWN -install $P 2>&1" | tr -d '\r')
 	adb shell rm -f $P
@@ -436,6 +545,14 @@ HOT=LenovoClock-$(printf '%s' "$SFX" | tr a-f A-F)
 step "Done. What to do next"
 n=1
 WEB=http://${NAME:-lenovo-clock-$SFX}.local/
+if [ -n "$NOWIFI" ]; then
+	echo "This clock's Wi-Fi chip doesn't work, so it has no network. Its web page works over"
+	echo "the USB cable:"
+	echo "1. Once the clock shows the time, run: adb${SERIAL:+ -s $SERIAL} forward tcp:8080 tcp:80"
+	echo "2. Open http://127.0.0.1:8080/ on this computer."
+	echo "   The login page shows which button on the clock to press."
+	exit 0
+fi
 if [ -n "$FIRST" ] && [ -z "$WIFI" ] && [ -z "$IP" ]; then
 	echo "$n. Join the clock's setup Wi-Fi from a phone or computer:"
 	if [ "$HOTPW" = set ] || [ -n "$(adb shell "ls /data/local/clockd/hotspot.key 2>/dev/null")" ]; then

@@ -47,13 +47,14 @@ type onlineCheck struct {
 	cfg    *config.Store
 	client *http.Client
 	api    string // releases/latest URL (tests point it elsewhere)
+	arch   string // the package architecture this device takes (release.Arch: arm64, armv7)
 
 	mu       sync.Mutex
 	checked  time.Time
 	latest   string // newest release's version
 	asset    string // its package URL ("" = no package for this clock)
 	size     int64
-	summary  string // the release note's first paragraph (Home Assistant shows it)
+	summary  string // the release notes (Home Assistant shows them; releaseNotes)
 	url      string // the release page
 	err      string
 	checking bool
@@ -65,12 +66,20 @@ type latestRelease struct {
 	size                         int64
 }
 
+// githubAsset is one file of a GitHub release.
+type githubAsset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+	Size int64  `json:"size"`
+}
+
 func newOnlineCheck(log *slog.Logger, cfg *config.Store) *onlineCheck {
 	// GitHub's certificate under the same CA list as everything else
 	// (Mozilla's plus the firmware's: the firmware's alone is from 2021)
 	tr := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: haapi.Roots()}}
 	return &onlineCheck{log: log, cfg: cfg, client: &http.Client{Transport: tr},
-		api: "https://api.github.com/repos/" + strings.TrimPrefix(projectURL, "https://github.com/") + "/releases/latest"}
+		api:  "https://api.github.com/repos/" + strings.TrimPrefix(projectURL, "https://github.com/") + "/releases/latest",
+		arch: release.Arch()}
 }
 
 func (o *onlineCheck) enabled() bool { return o.cfg.Get().UpdateCheck }
@@ -154,14 +163,10 @@ func (o *onlineCheck) fetch(ctx context.Context) (latestRelease, error) {
 		return none, fmt.Errorf("GitHub answered %s", resp.Status)
 	}
 	var rel struct {
-		Tag    string `json:"tag_name"`
-		Body   string `json:"body"`
-		URL    string `json:"html_url"`
-		Assets []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
-			Size int64  `json:"size"`
-		} `json:"assets"`
+		Tag    string        `json:"tag_name"`
+		Body   string        `json:"body"`
+		URL    string        `json:"html_url"`
+		Assets []githubAsset `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, onlineMaxJSON)).Decode(&rel); err != nil {
 		return none, fmt.Errorf("reading the release: %w", err)
@@ -170,31 +175,54 @@ func (o *onlineCheck) fetch(ctx context.Context) (latestRelease, error) {
 	if _, err := release.ParseVersion(v); err != nil {
 		return none, fmt.Errorf("the latest release has no version (%q)", rel.Tag)
 	}
-	r := latestRelease{version: v, summary: firstParagraph(rel.Body, 250)}
+	r := latestRelease{version: v, summary: releaseNotes(rel.Body, releaseNotesMax)}
 	if strings.HasPrefix(rel.URL, projectURL+"/") {
 		r.url = rel.URL
 	}
-	for _, a := range rel.Assets {
-		if a.Name == "clockd-"+v+"-arm64.tar.gz" && strings.HasPrefix(a.URL, "https://") {
-			r.asset, r.size = a.URL, a.Size
-			break
-		}
+	if a, ok := packageAsset(rel.Assets, v, o.arch); ok {
+		r.asset, r.size = a.URL, a.Size
 	}
 	return r, nil
 }
 
-// firstParagraph: the release note's first paragraph (the CHANGELOG's
-// one-sentence summary), at most n bytes.
-func firstParagraph(s string, n int) string {
-	s = strings.TrimSpace(strings.ReplaceAll(s, "\r", ""))
-	if i := strings.Index(s, "\n\n"); i >= 0 {
+// packageAsset picks the release's package for this device from the assets:
+// clockd-<version>-<arch>.tar.gz, arch being the running architecture's
+// (arm64 on the clock, armv7 on the Echo Dot 2). The other architecture's
+// package is skipped: its clockd would not run here.
+func packageAsset(assets []githubAsset, v, arch string) (githubAsset, bool) {
+	name := release.PackageName(v, arch)
+	for _, a := range assets {
+		if a.Name == name && strings.HasPrefix(a.URL, "https://") {
+			return a, true
+		}
+	}
+	return githubAsset{}, false
+}
+
+// releaseNotesMax caps the notes sent to Home Assistant: a release's
+// CHANGELOG section is 1-3 KB, so this only stops a runaway release body.
+const releaseNotesMax = 4096
+
+// releaseNotes is the release's whole note (its CHANGELOG section, Markdown)
+// for Home Assistant's update dialog, which renders it in full. The install
+// footer publish/release.sh adds after a "---" line is dropped (it is about
+// the web UI and adb, not HA). Over n bytes it is cut at the last line break
+// before n (mid-line if there is none) and ends with "…"; the dialog's
+// release link has the rest.
+func releaseNotes(s string, n int) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	if i := strings.Index(s, "\n---\n"); i >= 0 {
 		s = s[:i]
 	}
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > n {
-		s = strings.ToValidUTF8(s[:n], "") + "…"
+	s = strings.TrimSpace(s)
+	if len(s) <= n {
+		return s
 	}
-	return s
+	cut := strings.ToValidUTF8(s[:n], "")
+	if i := strings.LastIndex(cut, "\n"); i > 0 {
+		return strings.TrimRight(cut[:i], " \n") + "\n\n…"
+	}
+	return cut + "…"
 }
 
 // status is the System > Update page's view.
@@ -216,36 +244,37 @@ func (o *onlineCheck) status() map[string]any {
 	return m
 }
 
-// download opens the latest release's package (the caller stores and checks it).
-func (o *onlineCheck) download(ctx context.Context) (io.ReadCloser, string, error) {
+// download opens the latest release's package (the caller stores and checks
+// it); size is its length, -1 when the server didn't say.
+func (o *onlineCheck) download(ctx context.Context) (body io.ReadCloser, size int64, v string, err error) {
 	o.mu.Lock()
 	asset, latest := o.asset, o.latest
 	o.mu.Unlock()
 	if !o.enabled() {
-		return nil, "", errors.New("checking online is off")
+		return nil, 0, "", errors.New("checking online is off")
 	}
 	if asset == "" {
-		return nil, "", errors.New("no package to download: check first")
+		return nil, 0, "", errors.New("no package to download: check first")
 	}
 	ctx, cancel := context.WithTimeout(ctx, onlineDLLimit)
 	req, err := http.NewRequestWithContext(ctx, "GET", asset, nil)
 	if err != nil {
 		cancel()
-		return nil, "", err
+		return nil, 0, "", err
 	}
 	req.Header.Set("User-Agent", "clockd/"+version)
 	resp, err := o.client.Do(req)
 	if err != nil {
 		cancel()
-		return nil, "", err
+		return nil, 0, "", err
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		cancel()
-		return nil, "", fmt.Errorf("download: %s", resp.Status)
+		return nil, 0, "", fmt.Errorf("download: %s", resp.Status)
 	}
 	o.log.Info("downloading an update", "version", latest, "bytes", resp.ContentLength)
-	return &cancelBody{resp.Body, cancel}, latest, nil
+	return &cancelBody{resp.Body, cancel}, resp.ContentLength, latest, nil
 }
 
 type cancelBody struct {
@@ -270,17 +299,17 @@ func (b *webBackend) UpdateCheckOnline() (map[string]any, error) {
 // UpdateDownload fetches the latest release's package and checks it like an
 // upload: the page then shows what would change, and Install as usual.
 func (b *webBackend) UpdateDownload() (map[string]any, error) {
-	body, v, err := b.online.download(context.Background())
+	body, size, v, err := b.online.download(context.Background())
 	if err != nil {
 		return nil, err
 	}
 	defer body.Close()
-	m, err := b.UpdateUpload(io.LimitReader(body, maxDownload))
+	m, err := b.UpdateUpload(io.LimitReader(body, maxDownload), size)
 	if err != nil {
 		return nil, fmt.Errorf("clockd %s: %w", v, err)
 	}
 	return m, nil
 }
 
-// maxDownload bounds a downloaded package (a full one is ~9 MB).
+// maxDownload bounds a downloaded package (a full one is ~14 MB).
 const maxDownload = 64 << 20

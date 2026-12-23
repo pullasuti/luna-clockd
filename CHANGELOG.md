@@ -7,6 +7,65 @@ is the line the clock's System > Update page shows for that version: one plain s
 at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version.
 
+## 1.9.0 (2026-12-23)
+
+Fewer false wakes, sound events for Home Assistant, timers on the face, and a Wi-Fi crash fix. If you have several clocks, update them all.
+
+Why all of them: the clocks compare a wake word in a new way, and one on an older version is
+left out when they choose the nearest.
+
+### Voice
+
+- **Fewer false wakes** (a user request): Hey Mycroft and Hey Jarvis now use the stricter
+  values of Home Assistant's Voice PE. If a clock misses you more than before, pick the next
+  sensitivity step. Custom thresholds (Audio > More wake words) sets the score each word
+  needs, and the clips in Recent attempts can be downloaded.
+- **Ignore quiet sounds** (off by default): no answer to a wake word quieter than the level you
+  set, for a quiet room at night. Built on rensw90's pull request #9 and the measurements in
+  issue #7.
+- **Beep when no speech follows** can be switched off, also from Home Assistant. From issue #8
+  by solaremi, whose patch was mostly written by Claude, by Anthropic.
+- **The nearest clock answers** more reliably: noise filtering and low hum no longer mislead
+  the choice.
+- **Voice comes back by itself** after a network cut, and answers play even when Home Assistant
+  gives an address the clock can't reach.
+
+### Home Assistant
+
+- **Sound events** (off by default): the clock recognises snoring, running water, an appliance's
+  beeps, a dog, a baby, breaking glass, a smoke alarm, a knock and the doorbell, for your
+  automations. The recognition runs on the clock, and only the kind of sound leaves it. It
+  misses some, and it is not a safety device.
+- **Room sound level** (off by default): a sensor for how loud the room is.
+
+### Clock face
+
+- **Timers** set by voice count down on the small digits and on the web page.
+- **Digit change** (off by default): eight ways for the digits to change, from a flip-clock slide
+  to an odometer roll.
+
+### Web page and phone
+
+- **Names:** give each clock your own name for the device list. Identify makes a clock blink.
+- **Add to home screen** on a phone gives an icon with the clock's name.
+
+### Fixed
+
+- **Wi-Fi:** using the clock's page on a phone nearby could crash the clock's Wi-Fi chip, and
+  the clock restarted minutes later. The direct phone link behind it (TDLS) is now off (issue #6).
+- When text-to-speech fails, the clock no longer keeps listening for a reply.
+- The terminal UI shows the right times when the PC is in another time zone.
+
+### Also
+
+- What was said and answered is no longer in the log, only its length. A switch brings the
+  words back while you look into a problem.
+- The installer first checks the clock's flash memory and Wi-Fi chip (from user reports).
+- From the next update on, a package waits in memory, so updates need less free space, and Home
+  Assistant shows the whole release note.
+- Fewer writes to the clock's flash; the next alarm counts down on its card; a favourite station
+  is removed with its ×; `clockd -status` prints the clock's status in an ssh shell.
+
 ## 1.8.0 (2026-12-02)
 
 Alarm profiles with spoken wake-up messages, your own alarm sounds, a terminal UI, HTTPS fixes and license notices built in.

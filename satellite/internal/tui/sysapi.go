@@ -7,15 +7,39 @@ import "strconv"
 
 // WakeHistory is GET /api/wake/history.
 type WakeEvent struct {
-	At        string  `json:"at"`
-	Kind      string  `json:"kind"` // detected, near_miss
-	Word      string  `json:"word"`
-	Stop      bool    `json:"stop"`
-	Score     float64 `json:"score"`
-	Threshold float64 `json:"threshold"`
-	LevelDB   float64 `json:"level_db"`
-	Playing   bool    `json:"playing"`
-	Test      bool    `json:"test"`
+	At        string      `json:"at"`
+	Kind      string      `json:"kind"` // detected, near_miss, too_quiet
+	Word      string      `json:"word"`
+	Stop      bool        `json:"stop"`
+	Score     float64     `json:"score"`
+	Threshold float64     `json:"threshold"`
+	LevelDB   float64     `json:"level_db"`
+	Playing   bool        `json:"playing"`
+	Test      bool        `json:"test"`
+	Levels    *WakeLevels `json:"levels"` // clockd 1.8.18+
+}
+
+// WakeLevels is the microphone at an attempt's highest score; only the raw
+// signal's loudest 50 ms is read here.
+type WakeLevels struct {
+	Raw        *WakeLevel `json:"raw"`
+	HeadroomDB float64    `json:"headroom_db"`
+}
+
+// WakeLevel is one signal's level around an attempt, dBFS.
+type WakeLevel struct {
+	LoudDB float64 `json:"loud_db"`
+}
+
+// MicDB is the attempt's level the way the web page shows it: the loudest
+// moment before any processing (the level the minimum level setting
+// compares, the automatic headroom added back) when the clock measured it
+// and played nothing, else the level after the processing.
+func (e WakeEvent) MicDB() float64 {
+	if l := e.Levels; l != nil && l.Raw != nil && !e.Playing {
+		return l.Raw.LoudDB - l.HeadroomDB
+	}
+	return e.LevelDB
 }
 
 type WakeHistory struct {

@@ -26,6 +26,7 @@ func testAlarmCtl(t *testing.T, l alarms.List) *alarmCtl {
 	}
 	d := &daemon{log: slog.New(slog.NewTextHandler(io.Discard, nil)), cfg: cfg,
 		statePath: filepath.Join(dir, "state.json")}
+	d.initSavers() // setAlarmsOff saves through them
 	c := &alarmCtl{d: d, path: filepath.Join(dir, "alarms.json"), list: l}
 	d.alarms = c
 	return c
@@ -478,6 +479,7 @@ func TestHAAlarmsOffSwitch(t *testing.T) {
 	}
 	d := &daemon{log: slog.New(slog.NewTextHandler(io.Discard, nil)), cfg: cfg,
 		statePath: filepath.Join(dir, "state.json")}
+	d.initSavers() // the switch's save goes through them (2 s, like the volume)
 	if err := config.UpdateState(d.statePath, func(s *config.State) { s.AlarmsOff = true }); err != nil {
 		t.Fatal(err)
 	}
@@ -502,12 +504,23 @@ func TestHAAlarmsOffSwitch(t *testing.T) {
 		t.Fatalf("switch %v, api %v: the alarms are off", sw.Get(), apiAllOff())
 	}
 	sw.OnCommand(false)
-	if sw.Get() || d.alarms.allOffOn() || config.LoadState(d.statePath).AlarmsOff || apiAllOff() != false {
+	if sw.Get() || d.alarms.allOffOn() || apiAllOff() != false {
 		t.Error("switched off from Home Assistant: still off somewhere")
 	}
+	if !config.LoadState(d.statePath).AlarmsOff {
+		t.Error("state.json written before the 2 s debounce ended")
+	}
+	d.flushSavers() // what a shutdown does with the waiting save
+	if config.LoadState(d.statePath).AlarmsOff {
+		t.Error("switched off from Home Assistant: still off on disk after the flush")
+	}
 	sw.OnCommand(true)
-	if !sw.Get() || !d.alarms.allOffOn() || !config.LoadState(d.statePath).AlarmsOff {
+	if !sw.Get() || !d.alarms.allOffOn() {
 		t.Error("switched on from Home Assistant: not off")
+	}
+	d.flushSavers()
+	if !config.LoadState(d.statePath).AlarmsOff {
+		t.Error("switched on from Home Assistant: not off on disk after the flush")
 	}
 	if err := b.SetAlarmsOff(false); err != nil {
 		t.Fatal(err)

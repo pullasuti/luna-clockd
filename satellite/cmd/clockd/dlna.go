@@ -55,7 +55,7 @@ func (c *dlnaCtl) apply(cfg config.DLNA) {
 		return
 	}
 	if c.stack == nil {
-		s, err := dlna.Start(dlna.Config{Name: c.d.friendly, Manufacturer: "clockd", Model: "Lenovo Smart Clock Essential",
+		s, err := dlna.Start(dlna.Config{Name: c.d.friendly, Manufacturer: "clockd", Model: productOf(c.d.board).model,
 			Version: version, Seed: macAddress(), Iface: "wlan0", Port: dlnaPort, Log: c.d.log})
 		if err != nil {
 			c.err = err.Error()

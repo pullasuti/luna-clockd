@@ -258,7 +258,7 @@ func TestClientPasswordAndReads(t *testing.T) {
 	if err != nil || st.Version != "1.7.5" || st.Volume != 0.43 || st.WifiDbm == nil || *st.WifiDbm != -50 || len(st.IP) != 1 {
 		t.Fatalf("status: %+v %v", st, err)
 	}
-	if t2, ok := clock(st.LocalTime); !ok || t2.Hour() != 1 || t2.Minute() != 41 {
+	if t2, ok := clock(st.LocalTime, st.UTCOffset); !ok || t2.Hour() != 1 || t2.Minute() != 41 {
 		t.Fatalf("local_time %q -> %v %v", st.LocalTime, t2, ok)
 	}
 	al, err := c.Alarms(ctx)

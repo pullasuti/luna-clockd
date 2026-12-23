@@ -24,6 +24,33 @@ func testTimeKeeper(t *testing.T) *timeKeeper {
 	return tk
 }
 
+// The NTP option (halo keeps it as an option; Home Assistant is the default):
+// the source setting alone decides, with no device in it, so it is the same
+// on the Echo Dot 2 as on the clock: ntp polls the server, never Home
+// Assistant; both takes either; an empty server means no NTP at all.
+func TestTimeNTPSource(t *testing.T) {
+	tk := testTimeKeeper(t)
+	if tk.useNTP() || !tk.useHA() {
+		t.Fatal("the default is not Home Assistant alone")
+	}
+	tk.cfg.Update(func(c *config.Config) { c.TimeSource, c.NTPServer = config.TimeNTP, "10.0.0.1" })
+	if !tk.useNTP() || tk.useHA() {
+		t.Fatal("ntp with a server: NTP off or Home Assistant on")
+	}
+	tk.cfg.Update(func(c *config.Config) { c.TimeSource = config.TimeBoth })
+	if !tk.useNTP() || !tk.useHA() {
+		t.Fatal("both: one of them off")
+	}
+	tk.cfg.Update(func(c *config.Config) { c.NTPServer = "" })
+	if tk.useNTP() {
+		t.Fatal("NTP without a server")
+	}
+	tk.cfg.Update(func(c *config.Config) { c.TimeSource = config.TimeNone })
+	if tk.useNTP() || tk.useHA() {
+		t.Fatal("none: a source still on")
+	}
+}
+
 // A clockd restart finds "set" in RAM and keeps the last source.
 func TestTimeBootAfterRestart(t *testing.T) {
 	tk := testTimeKeeper(t)

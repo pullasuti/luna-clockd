@@ -26,7 +26,7 @@ done
 cd iptables-$V
 CC=$W/zcc AR=$W/zar RANLIB=$W/zranlib ./configure --host=aarch64-linux-musl \
 	--disable-nftables --enable-static --disable-shared --disable-ipv6 --without-kernel \
-	--disable-libipq --disable-bpf-compiler --disable-nfsynproxy --disable-connlabel LDFLAGS=-static >/dev/null
+	--disable-libipq --disable-bpf-compiler --disable-nfsynproxy --disable-connlabel LDFLAGS="-static -s" >/dev/null
 make -j"$(nproc)" >/dev/null
 cp iptables/xtables-legacy-multi "$OUT/iptables"
 echo "built $OUT/iptables (run on the clock with XTABLES_LOCKFILE=/tmp/xtables.lock)"

@@ -41,6 +41,7 @@ import (
 	"github.com/ygelfand/go-esphome-device/mdns"
 
 	"lenovo-satellite"
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/certs"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/haapi"
@@ -51,7 +52,7 @@ import (
 	"lenovo-satellite/internal/wifi"
 )
 
-const version = "1.8.0"
+const version = "1.9.0"
 
 type state int
 
@@ -80,25 +81,32 @@ const (
 )
 
 type daemon struct {
-	freqs     *freqStats // CPU speed shares for the web UI
-	vol       float32    // the set master volume (0-1); shush ducks below it
-	shushLvl  float32    // current shush multiplier (1 = not ducking)
-	shushOn   bool       // a shush level is applied (restore once when it ends)
-	restart   func()     // restart clockd (start.sh starts it again)
-	peers     *peerList  // other clocks on the network (web UI picker)
-	vote      *wakeVote  // which clock answers a wake word several heard
-	radio     radioState // FM radio from an RTL-SDR stick
-	esp       *esphome.Server
-	ents      *esphome.Entities
-	voting    atomic.Bool  // a vote is running: no new detections meanwhile
-	wakeLvl   wakeLevel    // how clearly the wake word stood out (mic goroutine)
-	testUntil atomic.Int64 // wake word test run until (unix ns): log hits, start no turns
-	mic       *micSource
-	cfg       *config.Store
-	log       *slog.Logger
-	out       *output.Output
-	sat       *esphome.VoiceSatellite
-	player    *esphome.MediaPlayer
+	identifyGen atomic.Uint64         // the latest identify's night light blink (identify.go)
+	identifyHW  func(level int) error // tests: records identify's night light writes (nil = sysfs)
+	freqs       *freqStats            // CPU speed shares for the web UI
+	vol         float32               // the set master volume (0-1); shush ducks below it
+	shushLvl    float32               // current shush multiplier (1 = not ducking)
+	shushOn     bool                  // a shush level is applied (restore once when it ends)
+	restart     func()                // restart clockd (start.sh starts it again)
+	peers       *peerList             // other clocks on the network (web UI picker)
+	vote        *wakeVote             // which clock answers a wake word several heard
+	radio       radioState            // FM radio from an RTL-SDR stick
+	esp         *esphome.Server
+	ents        *esphome.Entities
+	voting      atomic.Bool   // a vote is running: no new detections meanwhile
+	wakeLvl     wakeLevel     // how clearly the wake word stood out (mic goroutine)
+	cleanLvl    wakeLevel     // the same on the wake word models' input, for the wake history (wakelevels.go)
+	roomLvl     roomLevel     // the room sound level's accumulator (roomlevel.go), fed on the mic goroutine
+	sound       soundEvents   // the sound events' feed and helper state (soundevents.go), fed there too
+	lvlRaw      atomic.Bool   // a localmic source feeds wakeLvl its raw blocks (micsource.go): onMic then doesn't
+	testUntil   atomic.Int64  // wake word test run until (unix ns): log hits, start no turns
+	peerTXT     chan struct{} // fires when the picker's TXT record may have changed (the label): runMDNS re-reads it live (peers.go)
+	mic         *micSource
+	cfg         *config.Store
+	log         *slog.Logger
+	out         *output.Output
+	sat         *esphome.VoiceSatellite
+	player      *esphome.MediaPlayer
 
 	mu          sync.Mutex
 	st          state
@@ -110,6 +118,8 @@ type daemon struct {
 	haWake      haWakeWords // models offered by Home Assistant (hawakewords.go)
 	continueReq bool
 	ttsVoice    *output.Voice
+	ttsBuf      *output.Buffer // the answer fetched from a URL (playTTS); nil for one sent over the API
+	lineTest    *output.Voice  // the line out's channel test while it may play (webui.go lineOutTest)
 	alarm       *output.Voice
 	alarmID     string // the clock alarm ringing in alarm ("" = a timer)
 	// lastStop and alarmEnded: when a stop was last pressed and a ring last
@@ -124,6 +134,7 @@ type daemon struct {
 	ssh                  *sshCtl         // dropbear and its keys (ssh.go)
 	dlna                 *dlnaCtl        // DLNA media server and renderer (dlna.go)
 	chimeSel             *esphome.Select // the "Hourly chime" dropdown (chime.go)
+	speakStyle           *esphome.Select // the "LED speaking style" dropdown, the Echo Dot 2's ring (ringha.go)
 	profiles             profileSelect   // the "Alarm profile" dropdown (alarmprofile.go)
 	media                *output.Voice
 	mediaName            string     // what d.media is (URL or drive path), for the status page
@@ -138,6 +149,7 @@ type daemon struct {
 	bt                   *bluetoothCtl
 	micGain              micGain
 	amb                  *ambient
+	cpu                  *cpuMeter // the CPU use for the status (the Echo Dot 2; nil on the clock, cpu.go)
 	night                *nightCtl
 	dnd                  *dndCtl
 	fw                   *firmware       // the Firmware update entity in Home Assistant
@@ -148,6 +160,8 @@ type daemon struct {
 	volSaver             *saver[float32] // paces the volume's save (setVolume); initSavers
 	ledSaver             *saver[int]     // the LED brightness's (setLEDBrightness)
 	nlSaver              *saver[int]     // the night light level's (setNightLightByHand)
+	nlSchedSaver         *saver[int]     // the night schedule's level (nightCtl.fade): a light level flapping at the dark threshold writes once per window
+	sw                   switchSavers    // the HA switches' saves (mute, wake sound, stop word, all alarms off); initSavers
 	speaking             bool            // the response audio has started (thinking before that)
 	stopDet              *wake.Detector  // "stop" word, active while something is sounding
 	soundSince           time.Time       // mic goroutine: when the current sound started (zero: silent)
@@ -169,24 +183,41 @@ type daemon struct {
 	ttsPCM               []byte
 	muted                bool
 	face                 *face
+	board                board.Kind   // the device: the Lenovo clock (also when not recognised, and in the tests) or the Echo Dot 2 (headless: no display; its ring is the lights)
+	ledRing              *ringDisplay // the Echo Dot 2's LED ring (nil on the clock and in the tests until a test builds one)
 	setup                *setupMode
 	micMu                sync.Mutex  // serializes onMic
 	resetDets            atomic.Bool // endTurn: reset the detectors on the mic goroutine
 	music                mediaLevel  // the music's level: turn, announcement, mute and dip ask here
 	turn                 uint64      // counts turns (d.mu): a finished run only ends its own turn
-	annN                 int         // announcements playing (announcing = annN > 0)
-	nullHold             atomic.Bool // the music is turned down for a voice: the two-mic null must not learn
+	// The front page's last exchange and timers (hero.go), in memory only:
+	// the running turn's wake word and texts so far, the turn that ended
+	// last, and Home Assistant's timers for this speaker.
+	exPhrase string       // the wake word that started the running turn ("" = the action button)
+	exHeard  string       // its STT_END text so far
+	exAnswer string       // its INTENT_END / TTS_START text so far
+	exLast   exchange     // the turn that ended last (At zero: none)
+	timers   []voiceTimer // d.mu
+	annN     int          // announcements playing (announcing = annN > 0)
+	nullHold atomic.Bool  // the music is turned down for a voice: the two-mic null must not learn
 	// both volume buttons (setup hotspot combination)
 	volUpDown, volDnDown, comboOn bool
 	comboAt                       time.Time
 	// alarm + volume down held (back to stock, stockreset.go)
 	stockAlarm, stockVolDn bool
 	stockAt                time.Time
-	stateDir               string
-	name                   string // device name ("lenovo-clock-1a2b")
-	friendly               string
-	wx                     *weather
-	hw                     peripherals
+	// action + volume down held (the Echo Dot 2's factory reset, dotreset.go);
+	// stockAt is the hold there too (the ring's shape)
+	resetAction, resetVolDn bool
+	settingsReset           bool // the settings were reset: nothing of this run is written back
+	// rescue: the Dot's rescue mode (clockd -rescue): web UI, SSH and the
+	// ring only, no audio, no API, no Home Assistant (rescue.go)
+	rescue   bool
+	stateDir string
+	name     string // device name ("lenovo-clock-1a2b")
+	friendly string
+	wx       *weather
+	hw       peripherals
 
 	chimeWake, chimeError, chimeTick []float32
 	// the wake chime of the current turn (d.mu) and, mic goroutine only, the
@@ -204,6 +235,12 @@ func main() {
 	// this clock (its local socket; root needs no login), never a second daemon
 	if len(os.Args) > 1 && (os.Args[1] == "-tui" || os.Args[1] == "--tui") {
 		os.Exit(tuicmd.Main("clockd -tui", os.Args[2:], version, "unix:"+web.LocalSocket))
+	}
+	// clockd -status [-config]: what the clockd running on this device says,
+	// as JSON (its local socket, no login), and exit (statuscmd.go): the
+	// Dot's shells have no TUI
+	if len(os.Args) > 1 && (os.Args[1] == "-status" || os.Args[1] == "--status") {
+		os.Exit(statusCmd(os.Args[2:], web.LocalSocket, os.Stdout))
 	}
 	// clockd -licenses: the license notices built into this binary
 	if len(os.Args) > 1 && (os.Args[1] == "-licenses" || os.Args[1] == "--licenses") {
@@ -228,15 +265,25 @@ func main() {
 		showVer   = flag.Bool("version", false, "print the version and exit")
 		install   = flag.String("install", "", "install a signed release package (.tar.gz) and exit; restart.sh switches to it")
 		downgrade = flag.Bool("allow-downgrade", false, "with -install: accept an older version")
-		rescueRun = flag.Bool("rescue", false, "rescue mode (start.sh, after a crash loop): only the face and the back-to-stock hold")
+		baseCheck = flag.String("check-base", "", "check a halo base update (halo-base-<ver>-update.tar) as System > Update would, print what it holds and exit; nothing is written to the slots")
+		rescueRun = flag.Bool("rescue", false, "rescue mode (the supervisor, after a crash loop): the clock's face and back-to-stock hold; the Echo Dot 2's web UI, SSH and ring")
 	)
 	flag.Parse()
+	*stateDir = defaultStateDir(*stateDir, flagSet("state"), board.Current())
 	if *showVer {
 		fmt.Println(version)
 		return
 	}
-	if *rescueRun {
+	if *rescueRun && !board.Current().Headless() {
+		// the clock's rescue mode (rescue.go); the Dot's is run() with
+		// d.rescue, below: the web UI is what it keeps
 		os.Exit(rescue(*stateDir))
+	}
+	if *baseCheck != "" {
+		if err := checkBaseCLI(*baseCheck, *stateDir); err != nil {
+			fatal(err)
+		}
+		return
 	}
 	if *install != "" {
 		if err := installCLI(*install, *stateDir, *downgrade); err != nil {
@@ -280,7 +327,9 @@ func main() {
 	mac := macAddress()
 	{
 		st := config.LoadState(tk.statePath)
-		n, f, changed := chooseNames(st, keyErr == nil, mac)
+		// The Dot's names come from its board, read once here (the daemon
+		// field is set a little later).
+		n, f, changed := chooseNames(st, keyErr == nil, mac, board.Current())
 		if changed {
 			if err := config.UpdateState(tk.statePath, func(s *config.State) { s.DeviceName, s.FriendlyName = n, f }); err != nil {
 				log.Warn("save device name", "err", err)
@@ -326,9 +375,15 @@ func main() {
 		chimeError: output.Tone(-14, [2]float64{440, 120}, [2]float64{330, 180}),
 		chimeTick:  output.Tone(-20, [2]float64{1500, 25}),
 	}
+	d.sound.init() // its channels, before the switch (buildPeripherals) sets it
 	d.music.apply = func(g float32) { d.out.SetGroupGain("media", g) }
 	d.haq = newHAQueue(log)
+	d.board = board.Detect() // before anything that asks what this device has (the face, the lights)
+	d.rescue = *rescueRun && d.board.Headless()
 	d.cfg = cfg
+	if d.board.Headless() {
+		d.ledRing = newRingDisplay(d) // the ring is the Dot's lights (ring.go); blank until the loop runs
+	}
 	d.statePath = tk.statePath
 	d.tk = tk
 	d.initSavers()
@@ -349,6 +404,8 @@ func main() {
 		log.Warn("no stop word model (models/stop.json); stop word disabled")
 	}
 
+	// What Home Assistant shows as the device's maker and model
+	manufacturer, model := deviceMaker(d.board)
 	srv := &esphome.Server{
 		Addr:         *addr,
 		WriteTimeout: apiWriteTimeout,
@@ -356,9 +413,9 @@ func main() {
 			Name:         *name,
 			FriendlyName: *friendly,
 			MACAddress:   mac,
-			Manufacturer: "Lenovo",
-			Model:        "Smart Clock (clockd)",
-			ProjectName:  "lenovo.smart_clock",
+			Manufacturer: manufacturer,
+			Model:        model,
+			ProjectName:  productOf(d.board).project,
 			Version:      version,
 			// No FeatureSpeaker: that flag means "send me the answer as audio
 			// over the API", and Home Assistant then forces the TTS output to
@@ -412,6 +469,7 @@ func main() {
 	d.vol = vol
 	d.player.SetVolume(vol)
 	d.out.SetVolume(vol)
+	d.out.SetJackMono(cfg.Get().LineOut.Channels == config.LineOutMono) // the Dot's line out
 
 	ents := esphome.NewEntities()
 	haMgr := &haapi.Manager{Cfg: cfg, TokenPath: filepath.Join(*stateDir, "ha_token")}
@@ -423,14 +481,16 @@ func main() {
 	d.dnd = newDNDCtl(d)
 	sun := &sunInfo{log: log}
 	d.night.sun = sun
-	d.face = &face{log: log, cfg: cfg, tk: tk, wx: wx, amb: d.amb, nt: d.night, eyes: newEyes()}
+	d.face = &face{log: log, cfg: cfg, tk: tk, wx: wx, amb: d.amb, nt: d.night, eyes: newEyes(), kind: d.board}
 	d.fw = newFirmware(log, cfg)
 	d.alarms = newAlarmCtl(d, filepath.Join(*stateDir, "alarms.json"))
 	d.alarmUI = newAlarmUI(d)
 	d.sleep = newSleepCtl(d)
-	d.ssh = &sshCtl{dir: *stateDir}
-	// switched off in the web UI: also after a restart (start.sh may have started it)
-	if !d.ssh.enabled() {
+	d.ssh = &sshCtl{dir: *stateDir, conn: d.board}
+	// Switched off in the web UI: also after a restart (start.sh may have
+	// started it). On the Echo Dot 2 nothing else starts the server (techo5
+	// leaves SSH to the daemon): clockd starts it there too.
+	if d.board.Headless() || !d.ssh.enabled() {
 		if err := d.ssh.sync(); err != nil {
 			log.Warn("ssh", "err", err)
 		}
@@ -438,6 +498,8 @@ func main() {
 	d.face.mood = d.mood
 	d.face.haDown = d.haDown
 	d.face.sleepLeft = d.sleep.left
+	d.face.timerLeft = d.timerLeft
+	d.face.timerTotal = d.timerTotal
 	d.esp, d.ents = srv, ents
 	if err := ents.Add(append([]esphome.Entity{d.player, wx.entitySelect(), d.amb.entity(), d.night.entity(), d.dnd.entity(), d.fw.ent}, append(append(d.buildPeripherals(), d.sleep.entities()...), d.chimeEntity(), d.alarmProfileEntity())...)...); err != nil {
 		fatal(err)
@@ -483,35 +545,50 @@ func main() {
 	}
 	d.sat = d.buildSatellite()
 	d.bt = newBluetooth(d)
-	srv.Handler = esphome.Chain(ents, d.sat, tk, wx, sun, d.bt.proxy)
+	srv.Handler = esphome.Chain(newAPIPinger(log, apiPingAfter), ents, &voiceHold{sat: d.sat, log: log}, tk, wx, sun, d.bt.proxy)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	go func() {
-		// Run only returns early if the mixer-service socket cannot be bound.
-		if err := d.out.Run(ctx); err != nil && ctx.Err() == nil {
-			log.Error("audio output failed; continuing without speaker", "err", err)
-		}
-	}()
+	// The Dot's rescue mode opens no audio, no API and no Home Assistant:
+	// the web UI, SSH and the ring only (rescue.go's clock mode is a path of
+	// its own; this one is the daemon with those parts left out)
+	if !d.rescue {
+		go func() {
+			// Run only returns early if the mixer-service socket cannot be bound.
+			if err := d.out.Run(ctx); err != nil && ctx.Err() == nil {
+				log.Error("audio output failed; continuing without speaker", "err", err)
+			}
+		}()
+	}
 	d.mic = &micSource{d: d, aecDir: filepath.Join(*stateDir, "aec")}
 	micDone := make(chan struct{})
-	go func() { d.mic.run(ctx); close(micDone) }()
+	if d.rescue {
+		close(micDone)
+	} else {
+		go func() { d.mic.run(ctx); close(micDone) }()
+	}
 	go d.watchdog(ctx)
 	go tk.Run(ctx)
-	d.applyBluetooth(cfg.Get()) // starts the proxy when the setting is on
+	if !d.rescue {
+		d.applyBluetooth(cfg.Get()) // starts the proxy when the setting is on
+	}
 	d.dlna = &dlnaCtl{d: d}
 	d.night.tick() // night state before the face's first frame (no time flash at night)
 	faceDone := make(chan struct{})
 	go func() { d.face.run(ctx); close(faceDone) }()
 	go d.runLEDs(ctx)
-	go d.alarms.run(ctx)
+	if !d.rescue {
+		go d.alarms.run(ctx)
+		go d.startupTune(ctx)
+	}
 	go d.amb.run(ctx)
+	go d.runRoomLevel(ctx)   // the room sound level for Home Assistant (off: one look every 5 s, nothing measured)
+	go d.runSoundEvents(ctx) // the sound events for Home Assistant (off: waits for the switch)
 	go d.night.run(ctx)
 	go d.dnd.run(ctx)
-	go d.startupTune(ctx)
 	go d.chimeLoop(ctx)
-	go d.runButtons(ctx)
+	go d.runButtons(ctx) // the login approval and the Dot's reset hold work in rescue mode too
 	d.updateLEDs()
 	defer func() {
 		stop()
@@ -531,7 +608,10 @@ func main() {
 	}()
 
 	d.name, d.friendly = *name, *friendly
-	d.dlna.apply(cfg.Get().DLNA) // needs the friendly name
+	d.hostNameFollows() // the Dot is called what its device name says (hostname.go)
+	if !d.rescue {
+		d.dlna.apply(cfg.Get().DLNA) // needs the friendly name
+	}
 	// Wi-Fi: wpa_supplicant's control socket; its events drive the DHCP renew
 	// and the mDNS advertiser. Back to the vendor wpa_cli:
 	// touch /data/local/clockd/use-wpa_cli
@@ -544,9 +624,16 @@ func main() {
 	dhcp := newDHCPClient()
 	wm.WaitIP = dhcp.waitIP
 	mdnsKick := make(chan bool, 1)
-	go (&wifiWatch{log: log, wm: wm, dhcp: dhcp, mdns: mdnsKick}).run(ctx)
-	d.setup = newSetupMode(d, wm, filepath.Join(*stateDir, "setup-ap.sh"), hotspotName(mac))
-	go d.setup.run(ctx)
+	var tdls *tdlsGuard // direct phone links off: they crash the chip (tdls.go)
+	if tdlsWanted(*stateDir, log) {
+		tdls = newTDLSGuard(log, wm.IgnoreTDLS)
+		go tdls.run(ctx)
+	}
+	go (&wifiWatch{log: log, wm: wm, dhcp: dhcp, mdns: mdnsKick, tdls: tdls}).run(ctx)
+	d.setup = newSetupMode(d, wm, filepath.Join(*stateDir, "setup-ap.sh"), hotspotName(mac, d.board))
+	if !d.rescue {
+		go d.setup.run(ctx)
+	}
 
 	if *webAddr != "" {
 		d.restart = stop
@@ -556,6 +643,9 @@ func main() {
 		// a drive plugged in while the socket is in drive mode: "usb" on the
 		// face, then "err" when it has no filesystem the clock can read
 		wb.lib = &musicLib{cache: filepath.Join(*stateDir, "library.json"), log: log}
+		if d.board == board.Biscuit {
+			wb.logBaseOutcome() // what the last base update came to (baseupdate.go)
+		}
 		wb.usb = newUSBSock(*stateDir, log, func(mounted bool) {
 			d.face.flash("usb", 2*time.Second)
 			if !mounted {
@@ -574,15 +664,17 @@ func main() {
 				}
 			}
 		}()
-		if !adbOn() { // a locked clock has no adb: the socket starts on the USB drive
+		if !adbOn() && !wb.usb.none { // a locked clock has no adb: the socket starts on the USB drive
 			go func() {
 				if err := wb.usb.SetHost(true); err != nil {
 					log.Warn("usb: drive mode at start", "err", err)
 				}
 			}()
 		}
-		wb.online = newOnlineCheck(log, cfg)
-		go wb.online.run(ctx)
+		if !d.rescue { // no internet in rescue mode
+			wb.online = newOnlineCheck(log, cfg)
+			go wb.online.run(ctx)
+		}
 		d.fw.wb.Store(wb)
 		go d.fw.run(ctx)
 		d.auth = &web.Auth{Path: filepath.Join(*stateDir, "sessions.json"), PassPath: filepath.Join(*stateDir, "password.json"),
@@ -601,7 +693,7 @@ func main() {
 			}
 		}
 		ws := &web.Server{Addr: *webAddr, Backend: wb, Logs: logRing, Log: log, Auth: d.auth, Wifi: wm, Setup: d.setup, SetupConfirm: d.setup.confirm,
-			HA: haMgr}
+			HA: haMgr, Device: webDevice(d.board)}
 		go func() {
 			if err := ws.Run(); err != nil {
 				log.Error("web UI stopped", "err", err)
@@ -616,13 +708,13 @@ func main() {
 	}
 
 	var extra []extraService
-	if sc := cfg.Get().Sendspin; sc.Enabled {
+	if sc := cfg.Get().Sendspin; !d.rescue && sc.Enabled {
 		ssName := sc.Name
 		if ssName == "" {
 			ssName = *friendly
 		}
 		d.sendspin = &sendspin.Player{
-			Addr: ":8928", Name: ssName, Version: version, Out: d.out, Log: log,
+			Addr: ":8928", Name: ssName, Product: productOf(d.board).model, Version: version, Out: d.out, Log: log,
 			ClientID:    "clockd-" + strings.ReplaceAll(strings.ToLower(mac), ":", ""),
 			StaticDelay: time.Duration(max(0, min(sc.DelayMs, 1000))) * time.Millisecond,
 			OnMetadata: func(np string) {
@@ -640,9 +732,10 @@ func main() {
 			}
 		}()
 		extra = append(extra, extraService{Instance: *name, Service: sendspin.Service, Port: 8928,
-			TXT: []string{"path=" + sendspin.Path, "name=" + ssName}})
+			TXT: func() []string { return []string{"path=" + sendspin.Path, "name=" + ssName} }})
 	}
 	d.freqs = newFreqStats()
+	d.cpu = d.startCPUMeter(ctx) // the Echo Dot 2: its load average is not CPU time (cpu.go)
 	nw := newNetWatch(d)
 	go nw.run(ctx.Done())
 	d.peers = newPeers(*name)
@@ -666,7 +759,8 @@ func main() {
 		}
 	}()
 	// Proximity (raw, uncalibrated) once a second: idles ~5, a hand ~80-100, covered 300+
-	if d.amb != nil {
+	// (a device with the channel: the Dot has none, parts.go)
+	if d.amb != nil && d.hw.proximity != nil {
 		go func() {
 			last := float32(-1)
 			for t := time.NewTicker(time.Second); ; {
@@ -681,31 +775,31 @@ func main() {
 	}
 	// SoC temperature: reported to HA at most every 5 minutes, and only on a 1 C
 	// change, so the value's wobble doesn't flood Home Assistant's recorder
-	go func() {
-		last, at := float32(-99), time.Time{}
-		for t := time.NewTicker(10 * time.Second); ; {
-			<-t.C
-			if _, err := os.Stat("/sys/class/thermal/thermal_zone0/temp"); err != nil {
-				continue
+	// (a device with a thermal zone we know: the Dot has none, parts.go)
+	if d.hw.socTemp != nil {
+		go func() {
+			last, at := float32(-99), time.Time{}
+			for t := time.NewTicker(10 * time.Second); ; {
+				<-t.C
+				if _, err := os.Stat("/sys/class/thermal/thermal_zone0/temp"); err != nil {
+					continue
+				}
+				b, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp")
+				if err != nil {
+					continue
+				}
+				v, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64)
+				if err != nil {
+					continue
+				}
+				c := float32(v) / 1000
+				if time.Since(at) >= 5*time.Minute || c < last-1 || c > last+1 {
+					d.hw.socTemp.Set(c)
+					last, at = c, time.Now()
+				}
 			}
-			b, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp")
-			if err != nil {
-				continue
-			}
-			v, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64)
-			if err != nil {
-				continue
-			}
-			c := float32(v) / 1000
-			if d.hw.socTemp == nil {
-				continue
-			}
-			if time.Since(at) >= 5*time.Minute || c < last-1 || c > last+1 {
-				d.hw.socTemp.Set(c)
-				last, at = c, time.Now()
-			}
-		}
-	}()
+		}()
+	}
 	if *webAddr != "" {
 		port := 80
 		if _, p, err := net.SplitHostPort(*webAddr); err == nil {
@@ -713,8 +807,9 @@ func main() {
 				port = n
 			}
 		}
+		d.peerTXT = make(chan struct{}, 1)
 		extra = append(extra, extraService{Instance: *friendly, Service: peerService, Port: port,
-			TXT: peerTXT(*name, *friendly)})
+			TXT: d.peerServiceTXT, Changed: d.peerTXT}) // the picker's records follow the label (peers.go)
 		go d.peers.run(ctx, log)
 	}
 	go runMDNS(ctx, log, mdnsKick, mdns.Config{
@@ -732,12 +827,30 @@ func main() {
 	log.Info("clockd running", "version", version, "name", *name, "mac", mac,
 		"wake", c.WakeWords, "models", len(models), "time_source", c.TimeSource,
 		"ntp_server", c.NTPServer, "local_time", tk.Now().Format("2006-01-02 15:04:05 MST"))
-	go watchUpdate(ctx, log, *stateDir, func() error { return d.healthy(*webAddr) })
+	if d.rescue {
+		// no update trial is confirmed from rescue mode (watchUpdate is the
+		// running daemon's say-so); the boot is marked good as "rescue"
+		log.Warn("rescue mode: clockd kept exiting; the web UI, SSH and the ring only; hold action + volume down for 10 s to reset the settings, or fix it from the web UI")
+		go d.bootGood(ctx, bootRescueMark, func() error { return d.rescueHealthy(*webAddr) })
+	} else {
+		go watchUpdate(ctx, log, *stateDir, func() error { return d.healthy(*webAddr) })
+		if d.board.Headless() {
+			// halo's own safeguard: the supervisor counts boots until this mark (bootgood.go)
+			go d.bootGood(ctx, bootGoodMark, func() error { return d.bootHealthy(*webAddr, *addr) })
+		}
+	}
+	if d.rescue {
+		// the API server stays down: no Home Assistant in rescue mode (and
+		// nothing listens on the port, so a connection is refused, not kept)
+		log.Warn("rescue mode: the API port is not opened")
+		<-ctx.Done()
+		return
+	}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		fatal(err)
 	}
-	if err := srv.Serve(ctx, apiListener{Listener: ln, peer: &d.haPeer}); err != nil && ctx.Err() == nil {
+	if err := srv.Serve(ctx, apiListener{Listener: ln, peer: &d.haPeer, idle: apiIdleTimeout}); err != nil && ctx.Err() == nil {
 		fatal(err)
 	}
 }
@@ -841,8 +954,18 @@ func (d *daemon) onMic(s []int16) {
 	if muted {
 		return
 	}
+	if !d.lvlRaw.Load() {
+		d.roomLvl.feed(s) // the vendor packet before our gain (the local sources feed in feedRaw)
+		d.sound.feed(s)
+	}
 	d.micGain.apply(s, d.cfg.Get().Voice.MicGainDB)
-	d.wakeLvl.feed(s)
+	if !d.lvlRaw.Load() {
+		// the vendor stream, whose packet is all there is: a localmic
+		// source feeds wakeLvl its raw blocks just before this (feedRaw,
+		// micsource.go)
+		d.wakeLvl.feed(s)
+	}
+	d.cleanLvl.feed(s) // what the wake word models get: the wake history's clean level
 	lvl := d.micGain.level().PeakDB
 	testing := time.Now().UnixNano() < d.testUntil.Load()
 	// attempt clips (the buffer behind every Recent attempts row) and the
@@ -873,7 +996,7 @@ func (d *daemon) onMic(s []int16) {
 			d.reportWake("stop", false)
 			d.wakeHist.add(wakeEvent{At: time.Now(), Kind: "detected", Word: "Stop", Stop: true,
 				Score: round2(sc), Threshold: th, LevelDB: d.stopNM.level(lvl), Playing: sounding, Test: testing,
-				Clip: d.clips.arm(v.AttemptClips)})
+				Clip: d.clips.arm(v.AttemptClips), Levels: d.levelsNow()})
 			d.stopNM.reset()
 			stopDet.Reset()
 			if !testing {
@@ -881,12 +1004,13 @@ func (d *daemon) onMic(s []int16) {
 			}
 			return
 		}
+		d.stopNM.note(sc, stopNearMissFloor(th), d.levelsNow)
 		if p, l, ok := d.stopNM.track(sc, stopNearMissFloor(th), lvl); ok {
 			d.reportWake("stop", true)
-			d.log.Info("stop word near miss", "peak", round2(p), "threshold", th)
+			d.log.Info("stop word near miss", "peak", round2(p), "threshold", th, "levels", d.stopNM.levels)
 			d.wakeHist.add(wakeEvent{At: time.Now(), Kind: "near_miss", Word: "Stop", Stop: true,
 				Score: round2(p), Threshold: th, LevelDB: l, Playing: sounding, Test: testing,
-				Clip: d.clips.arm(v.AttemptClips)})
+				Clip: d.clips.arm(v.AttemptClips), Levels: d.stopNM.levels})
 		}
 	}
 
@@ -909,21 +1033,31 @@ func (d *daemon) onMic(s []int16) {
 			nm := nms[det]
 			det.Process(s)
 			d.reportPanics(det)
-			sc, th := det.Score(), wakeThreshold(det.Model, v.WakeSensitivity)
-			if easier {
-				th = wakeThresholdPlaying(det.Model, v.WakeSensitivity)
-			}
+			sc, th := det.Score(), wakeThresholdFor(det.Model, v, easier)
 			if sc >= th {
-				d.wakeHist.add(wakeEvent{At: now, Kind: "detected", Word: det.Model.Phrase,
+				levels := d.levelsNow()
+				// too quiet for a spoken word (wakefloor.go): no turn, and
+				// Home Assistant gets it as a near miss
+				quiet := tooQuiet(v.WakeMinLevelDB, sounding, levels)
+				kind := "detected"
+				if quiet {
+					kind = "too_quiet"
+				}
+				d.wakeHist.add(wakeEvent{At: now, Kind: kind, Word: det.Model.Phrase,
 					Score: round2(sc), Threshold: th, LevelDB: nm.level(lvl), Playing: sounding, Test: testing,
-					Clip: d.clips.arm(v.AttemptClips)})
+					Clip: d.clips.arm(v.AttemptClips), Levels: levels})
 				for _, x := range dets {
 					x.Reset()
 					nms[x].reset()
 				}
-				d.reportWake(det.Model.ID, false)
+				d.reportWake(det.Model.ID, quiet)
+				if quiet {
+					d.log.Info("wake word ignored: too quiet", "phrase", det.Model.Phrase, "score", round2(sc), "threshold", th,
+						"min_level_db", v.WakeMinLevelDB, "test", testing, "levels", levels)
+					return
+				}
 				d.log.Info("wake word detected", "phrase", det.Model.Phrase, "score", round2(sc), "threshold", th, "playing", sounding, "test", testing,
-					"music_down", !d.dipUntil.IsZero())
+					"music_down", !d.dipUntil.IsZero(), "levels", levels)
 				if !testing {
 					// the turn takes over the music level (and when no turn
 					// starts, Home Assistant away, the music comes back)
@@ -941,12 +1075,13 @@ func (d *daemon) onMic(s []int16) {
 				}
 				d.dipUntil = now.Add(dipHold)
 			}
+			nm.note(sc, wakeNearMissFloor, d.levelsNow)
 			if p, l, ok := nm.track(sc, wakeNearMissFloor, lvl); ok {
 				d.reportWake(det.Model.ID, true)
-				d.log.Info("wake word near miss", "phrase", det.Model.Phrase, "peak", round2(p), "threshold", th)
+				d.log.Info("wake word near miss", "phrase", det.Model.Phrase, "peak", round2(p), "threshold", th, "levels", nm.levels)
 				d.wakeHist.add(wakeEvent{At: now, Kind: "near_miss", Word: det.Model.Phrase,
 					Score: round2(p), Threshold: th, LevelDB: l, Playing: sounding, Test: testing,
-					Clip: d.clips.arm(v.AttemptClips)})
+					Clip: d.clips.arm(v.AttemptClips), Levels: nm.levels})
 			}
 		}
 	case stListening:
@@ -1003,6 +1138,7 @@ func (d *daemon) startTurn(phrase string, chime bool) {
 	d.turn++
 	d.turnStarted = time.Now()
 	d.continueReq = false
+	d.exchangeBegin(phrase) // the front page's "now" line and last exchange (hero.go)
 	d.mu.Unlock()
 	d.updateLEDs()
 
@@ -1050,9 +1186,11 @@ func (d *daemon) chimeGate(v *output.Voice) bool {
 }
 
 func (d *daemon) endTurn() {
+	now := time.Now()
 	d.mu.Lock()
 	d.st = stIdle
 	d.speaking = false
+	d.exchangeEnd(now) // what was heard and answered becomes the last exchange (hero.go)
 	d.mu.Unlock()
 	// onMic resets them on its own goroutine: resetting here raced with a
 	// detector running on the microphone thread (clockd crashed with "index
@@ -1063,8 +1201,8 @@ func (d *daemon) endTurn() {
 }
 
 // healthy is the update trial's check: the daemon's lock is free (no
-// deadlock), the clock face is ticking and the web UI answers (the way back
-// to an older version is through it).
+// deadlock), the clock face is ticking when there is one, and the web UI
+// answers (the way back to an older version is through it).
 func (d *daemon) healthy(webAddr string) error {
 	locked := make(chan struct{})
 	go func() { d.mu.Lock(); d.mu.Unlock(); close(locked) }()
@@ -1073,10 +1211,8 @@ func (d *daemon) healthy(webAddr string) error {
 	case <-time.After(5 * time.Second):
 		return fmt.Errorf("daemon lock held for 5 s")
 	}
-	if d.face != nil {
-		if t := d.face.lastTick(); !t.IsZero() && time.Since(t) > 10*time.Second {
-			return fmt.Errorf("clock face stalled for %s", time.Since(t).Round(time.Second))
-		}
+	if err := d.faceHealth(); err != nil {
+		return err
 	}
 	if webAddr == "" {
 		return nil
@@ -1095,6 +1231,32 @@ func (d *daemon) healthy(webAddr string) error {
 		return fmt.Errorf("web UI: %s", resp.Status)
 	}
 	return nil
+}
+
+// faceHealth: a face that runs must have ticked in the last 10 s. One that is
+// not running is no health problem, whatever the reason (the display is off in
+// the settings, none was found, or this device has none: the Echo Dot 2): the
+// daemon works without it, and a headless unit must not fail its update trial
+// over a face it never had.
+func (d *daemon) faceHealth() error {
+	if d.face == nil {
+		return nil
+	}
+	if t := d.face.lastTick(); !t.IsZero() && time.Since(t) > 10*time.Second {
+		return fmt.Errorf("clock face stalled for %s", time.Since(t).Round(time.Second))
+	}
+	return nil
+}
+
+// lights is how many status lights clockd drives on this device: the clock's
+// four LEDs; the Echo Dot 2's ring has twelve, but the page's lights card
+// still draws four, so it stays 0 there until the card draws a ring (the
+// ring itself is in the status under "ring").
+func (d *daemon) lights() int {
+	if d.board.Headless() {
+		return 0
+	}
+	return 4
 }
 
 // watchdog ends turns Home Assistant never finished.
@@ -1176,11 +1338,12 @@ func (d *daemon) applyWakeWordsFromHA(ids []string) {
 }
 
 func (d *daemon) onPipelineEvent(e esphome.PipelineEvent) {
+	d.exchangeEvent(e) // the front page's last exchange keeps the texts (hero.go); the clock keeps none
 	if t := e.Data["text"]; e.Type.String() == "VOICE_ASSISTANT_TTS_START" && t != "" {
 		// the same text INTENT_END just logged as "speech": log its size only
 		d.log.Info("pipeline", "event", "TTS_START", "chars", utf8.RuneCountInString(t))
 	} else {
-		d.log.Info("pipeline", "event", strings.TrimPrefix(e.Type.String(), "VOICE_ASSISTANT_"), "data", e.Data)
+		d.log.Info("pipeline", "event", strings.TrimPrefix(e.Type.String(), "VOICE_ASSISTANT_"), "data", d.pipelineLogData(e))
 	}
 	switch e.Type.String() {
 	case "VOICE_ASSISTANT_STT_VAD_END", "VOICE_ASSISTANT_STT_END":
@@ -1201,15 +1364,27 @@ func (d *daemon) onPipelineEvent(e esphome.PipelineEvent) {
 	case "VOICE_ASSISTANT_RUN_END":
 		go d.finishRun(d.turnNow())
 	case "VOICE_ASSISTANT_ERROR":
-		// another satellite heard the same wake word first (HA keeps the
-		// first run per phrase within 2 s): not a failure here, end quietly
-		// like the Voice PE firmware does
-		if e.Data["code"] != "duplicate_wake_up_detected" {
+		if d.errorBeeps(e.Data["code"]) {
 			d.out.Play(output.NewSamples(d.chimeError, 0), 1, "alert")
 			d.flashError()
 		}
 		go d.finishRun(d.turnNow())
 	}
+}
+
+// errorBeeps reports whether a run ending with this Home Assistant error code
+// is worth the error beep and the red flash.
+func (d *daemon) errorBeeps(code string) bool {
+	switch code {
+	case "duplicate_wake_up_detected":
+		// another satellite heard the same wake word first (HA keeps the
+		// first run per phrase within 2 s): not a failure here, end quietly
+		// like the Voice PE firmware does
+		return false
+	case "stt-no-text-recognized": // no speech after the wake word
+		return d.cfg.Get().Voice.NoSpeechBeep
+	}
+	return true
 }
 
 func (d *daemon) turnNow() uint64 {
@@ -1232,7 +1407,7 @@ func (d *daemon) playTTS(u string) {
 	// registered before this returns, so the run's end (the next message
 	// from Home Assistant) finds the voice to wait for
 	v := d.out.Play(buf, 1, "voice")
-	d.ttsVoice = v
+	d.ttsVoice, d.ttsBuf = v, buf
 	d.speaking = true
 	d.mu.Unlock()
 	go func() {
@@ -1263,8 +1438,9 @@ func (d *daemon) finishRun(turn uint64) {
 		}
 	}
 	d.mu.Lock()
+	buf := d.ttsBuf
 	if d.ttsVoice == v {
-		d.ttsVoice = nil
+		d.ttsVoice, d.ttsBuf = nil, nil
 	}
 	cont := d.continueReq
 	stale := d.turn != turn || d.st == stIdle
@@ -1273,10 +1449,28 @@ func (d *daemon) finishRun(turn uint64) {
 		return
 	}
 	d.endTurn()
+	if cont && unheard(buf) {
+		// the answer never played (its URL failed: Home Assistant's TTS
+		// down): listening again would answer a question nobody heard the
+		// reply to, and on a broken TTS it loops (seen on clock #3,
+		// 2026-12-08). The error tone said so; the next turn is the user's.
+		d.log.Info("answer not heard: the conversation is not continued")
+		cont = false
+	}
 	if cont {
 		d.log.Info("continuing conversation")
 		d.startTurn("", false)
 	}
+}
+
+// unheard reports whether an answer fetched from a URL played nothing at all
+// (nil: the answer came over the API, or there was none).
+func unheard(buf *output.Buffer) bool {
+	if buf == nil {
+		return false
+	}
+	w, _ := buf.Progress()
+	return w == 0
 }
 
 // onTTSAudio handles responses sent over the API instead of as a URL.
@@ -1298,7 +1492,7 @@ func (d *daemon) onTTSAudio(data []byte, end bool) {
 			return
 		}
 		// raw 16 kHz mono s16 (ESPHome API audio)
-		output.DecodeWAV(strings.NewReader(string(wavHeader(16000, 1, len(pcm)))+string(pcm)), buf)
+		output.DecodeWAV(strings.NewReader(string(wavHeader(16000, 1, uint32(len(pcm))))+string(pcm)), buf)
 	}()
 	v := d.out.Play(buf, 1, "voice")
 	d.mu.Lock()
@@ -1364,6 +1558,7 @@ func (d *daemon) onAnnounce(a esphome.Announce) {
 }
 
 func (d *daemon) onTimer(t esphome.TimerEvent) {
+	d.timerEvent(t, time.Now()) // the front page's chips (hero.go)
 	d.log.Info("timer", "event", strings.TrimPrefix(t.Type.String(), "VOICE_ASSISTANT_TIMER_"),
 		"name", t.Name, "left", t.SecondsLeft)
 	if t.Type.String() != "VOICE_ASSISTANT_TIMER_FINISHED" {
@@ -1422,7 +1617,7 @@ func (d *daemon) playMediaURL(url string, announce bool) {
 	if group == "media" {
 		d.stopMedia()
 		d.startMedia("url", shortURL(url), func(buf *output.Buffer) error {
-			return fetchAudio(d.log, url, buf, 0)
+			return fetchAudioVia(d.log, url, d.haMediaPeer(url), buf, 0)
 		}, nil)
 		return
 	}
@@ -1433,11 +1628,20 @@ func (d *daemon) playMediaURL(url string, announce bool) {
 	buf := output.NewBuffer(5)
 	v := d.out.Play(buf, 1, group)
 	go func() {
-		if err := fetchAudio(d.log, url, buf, 0); err != nil {
+		if err := fetchAudioVia(d.log, url, d.haMediaPeer(url), buf, 0); err != nil {
 			d.log.Warn("media playback", "err", err)
 		}
 		<-v.Done()
 	}()
+}
+
+// haMediaPeer is the second address for a media URL: Home Assistant's API
+// peer for its own URLs, none for any other.
+func (d *daemon) haMediaPeer(u string) string {
+	if haMediaURL(u) {
+		return d.haPeerIP()
+	}
+	return ""
 }
 
 // startMedia plays buf in the media group (from: the source for the status
@@ -1554,6 +1758,67 @@ func mediaDialTLS(ctx context.Context, network, addr string) (net.Conn, error) {
 	return c, nil
 }
 
+// unreachable are the audio URL hosts that could not be dialled while Home
+// Assistant's API peer address served the same URL: for unreachableFor
+// their URLs go to the peer at once instead of waiting for the dial timeout
+// on every reply (Home Assistant picks its Docker bridge address as its own
+// URL when it starts without the LAN: 2026-11-26 on the clock, 2026-12-07 on
+// the Dot, 3 s more per reply).
+var unreachable = &hostMemo{m: map[string]time.Time{}}
+
+const unreachableFor = 10 * time.Minute
+
+type hostMemo struct {
+	mu sync.Mutex
+	m  map[string]time.Time // host:port -> marked at
+}
+
+func (h *hostMemo) mark(host string) {
+	h.mu.Lock()
+	h.m[host] = time.Now()
+	h.mu.Unlock()
+}
+
+func (h *hostMemo) forget(host string) {
+	h.mu.Lock()
+	delete(h.m, host)
+	h.mu.Unlock()
+}
+
+func (h *hostMemo) known(host string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	at, ok := h.m[host]
+	if ok && time.Since(at) > unreachableFor {
+		delete(h.m, host) // try the URL as it is again
+		return false
+	}
+	return ok
+}
+
+// urlHostPort is a URL's host:port ("" if it has none).
+func urlHostPort(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		return ""
+	}
+	if p.Port() != "" {
+		return p.Host
+	}
+	if p.Scheme == "https" {
+		return net.JoinHostPort(p.Hostname(), "443")
+	}
+	return net.JoinHostPort(p.Hostname(), "80")
+}
+
+// haMediaURL reports whether u is one of Home Assistant's own media URLs
+// (TTS, media source, the API): those may be fetched at its API peer
+// address when their host can't be reached; other media URLs never are.
+func haMediaURL(u string) bool {
+	p, err := url.Parse(u)
+	return err == nil && (strings.HasPrefix(p.Path, "/api/") || strings.HasPrefix(p.Path, "/media/"))
+}
+
 // fetchAudio streams a WAV, FLAC or MP3 URL into buf. maxDur > 0 caps the whole transfer.
 func fetchAudio(log *slog.Logger, u string, buf *output.Buffer, maxDur time.Duration) error {
 	return fetchAudioVia(log, u, "", buf, maxDur)
@@ -1574,12 +1839,33 @@ func fetchAudioVia(log *slog.Logger, u, alt string, buf *output.Buffer, maxDur t
 		buf.Close(err)
 		return err
 	}
-	resp, err := httpClient.Do(req)
-	if err != nil && dialFailed(err) && otherHost(u, alt) {
-		// same URL (HTTPS still checks its name), dialled at the peer's address
-		log.Warn("audio URL unreachable: trying Home Assistant's address", "url", shortURL(u), "via", alt, "err", err)
-		if req, err = http.NewRequestWithContext(context.WithValue(ctx, dialVia{}, alt), http.MethodGet, u, nil); err == nil {
-			resp, err = httpClient.Do(req)
+	via := func() (*http.Response, error) { // the same URL (HTTPS still checks its name), dialled at the peer's address
+		r, err := http.NewRequestWithContext(context.WithValue(ctx, dialVia{}, alt), http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		return httpClient.Do(r)
+	}
+	var resp *http.Response
+	host := urlHostPort(u)
+	if otherHost(u, alt) && unreachable.known(host) {
+		// this host failed a moment ago (Home Assistant announcing a Docker
+		// address): straight to the peer, no dial timeout per reply
+		log.Debug("audio URL: its host was unreachable, fetching at Home Assistant's address", "url", shortURL(u), "via", alt)
+		if resp, err = via(); err != nil && dialFailed(err) {
+			unreachable.forget(host)
+			resp, err = httpClient.Do(req) // the peer failed too: the URL as it is
+		}
+	} else {
+		resp, err = httpClient.Do(req)
+		if err != nil && dialFailed(err) && otherHost(u, alt) {
+			log.Warn("audio URL unreachable: trying Home Assistant's address", "url", shortURL(u), "via", alt, "err", err)
+			if resp, err = via(); err == nil {
+				unreachable.mark(host)
+				log.Warn("audio URL: Home Assistant announces an address the Dot can't reach; its address used for that host for the next 10 minutes (set Home Assistant's local network URL under Settings > System > Network)", "host", host, "via", alt)
+			}
+		} else if err == nil {
+			unreachable.forget(host)
 		}
 	}
 	var ce *haapi.CertError
@@ -1618,10 +1904,12 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func wavHeader(rate, ch, dataLen int) []byte {
+// wavHeader is a 44-byte PCM header; dataLen 0xFFFFFFFF-36 marks an unknown
+// length (readers take the data to the end), so it is a uint32.
+func wavHeader(rate, ch int, dataLen uint32) []byte {
 	h := make([]byte, 44)
 	copy(h[0:], "RIFF")
-	binary.LittleEndian.PutUint32(h[4:], uint32(36+dataLen))
+	binary.LittleEndian.PutUint32(h[4:], 36+dataLen)
 	copy(h[8:], "WAVEfmt ")
 	binary.LittleEndian.PutUint32(h[16:], 16)
 	binary.LittleEndian.PutUint16(h[20:], 1)
@@ -1631,7 +1919,7 @@ func wavHeader(rate, ch, dataLen int) []byte {
 	binary.LittleEndian.PutUint16(h[32:], uint16(ch*2))
 	binary.LittleEndian.PutUint16(h[34:], 16)
 	copy(h[36:], "data")
-	binary.LittleEndian.PutUint32(h[40:], uint32(dataLen))
+	binary.LittleEndian.PutUint32(h[40:], dataLen)
 	return h
 }
 

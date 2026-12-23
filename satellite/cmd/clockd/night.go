@@ -151,20 +151,25 @@ func (n *nightCtl) tick() {
 	}
 	dark := n.dark
 
+	// The night light: only a device with one (the clock; hasNightLight). The
+	// Echo Dot 2 has none, so there is nothing to take over, fade or save
+	// there: its ring dims with night mode (ring.go).
+	light := n.d.hasNightLight()
+
 	// desired: the level the schedule wants, -1 = leave the light alone. A
 	// night that controls the light takes it over and remembers the level it
 	// had (the day level, e.g. bright by hand); when the night ends the light
 	// goes back to that level, not off.
 	desired := -1
 	st := config.LoadState(n.d.statePath)
-	takes := active && (c.NightLight == "on" || c.NightLight == "dark")
+	takes := light && active && (c.NightLight == "on" || c.NightLight == "dark")
 	switch {
 	case takes:
 		desired = 0
 		if c.NightLight == "on" || dark {
 			desired = c.NightLightLevel
 		}
-	case st.NightLightHeld:
+	case light && st.NightLightHeld:
 		desired = st.NightLightDay // the night is over: give the light back
 	}
 	changed := desired >= 0 && desired != n.lastDesired && !n.sunUp // the sunrise light ends by itself
@@ -231,6 +236,9 @@ func (n *nightCtl) fadeNightLight(target int, dur time.Duration) {
 // sunrise brings the night light up to full over dur (before an alarm). It
 // isn't saved: a restart meanwhile comes back to the scheduled level.
 func (n *nightCtl) sunrise(dur time.Duration) {
+	if !n.d.hasNightLight() { // the Dot: no light to bring up (an alarm saved on a clock may still ask)
+		return
+	}
 	n.mu.Lock()
 	n.sunUp = true
 	n.mu.Unlock()
@@ -262,7 +270,11 @@ func (n *nightCtl) fade(target int, dur time.Duration, save bool) {
 	n.mu.Unlock()
 
 	if save {
-		n.d.saveNightLight(target)
+		// through the saver like a change by hand: a level flapping at the
+		// dark threshold flips this every few seconds, and each flip used to
+		// write state.json; now the newest level goes out 2 s after a real
+		// dusk or dawn, and otherwise once per window
+		n.d.nlSchedSaver.Set(target)
 	}
 	from := n.d.nightLevel()
 	if dur <= 0 || from == target {
@@ -311,8 +323,11 @@ func (d *daemon) nightLevel() int {
 
 func (d *daemon) setNightLight(level int) {
 	level = max(0, min(level, 255))
-	if err := hw.SetNightLight(level); err != nil {
-		d.log.Warn("night light", "err", err)
+	// a device without the light (the Dot) only keeps the state: no sysfs file to write
+	if d.hasNightLight() {
+		if err := hw.SetNightLight(level); err != nil {
+			d.log.Warn("night light", "err", err)
+		}
 	}
 	if l := d.hw.nightLight; l != nil {
 		l.Set(esphome.LightState{On: level > 0, Brightness: max(float32(level), 1) / 255, ColorMode: esphome.ColorModeBrightness})

@@ -35,8 +35,9 @@ const (
 	nullAlpha = 1.0 / (8 * 16000 / nullHop)
 	nullFade  = 0.5 // crossfade step per frame
 	// periodic save while learning, seconds (a power cut loses at most this
-	// much learning, which ~8 s of playing makes up again)
-	nullSaveEvery = 30 * 60
+	// much learning, which ~8 s of playing makes up again): every 2 h at
+	// most 12 saves (48 KB each) a day of continuous learning; 30 min was 4x
+	nullSaveEvery = 2 * 60 * 60
 )
 
 type nullProc struct {
@@ -46,10 +47,14 @@ type nullProc struct {
 	out        []float64 // finished output, FIFO
 	sab        [nullBin]complex128
 	sbb        [nullBin]float64
-	frames     int     // learned frames
+	frames     int64   // learned frames: a 32-bit int would wrap within about a year
 	mix        float64 // 0 = plain average, 1 = null
 	fa, fb, fy []complex128
 	inE, outE  float64 // echo energy in/out while nulling (for status)
+	// solo: the second input is a reference, not another microphone (the
+	// Echo Dot 2's array, array.go), so with nothing to cancel the output is
+	// the first input alone, never the average of it and a silent reference.
+	solo bool
 
 	mu    sync.Mutex
 	stats NullStats
@@ -62,13 +67,30 @@ type NullStats struct {
 	Reduction float64 `json:"reduction_db"` // recent mic1 -> output reduction while nulling
 }
 
-func newNullProc() *nullProc {
-	p := &nullProc{fa: make([]complex128, nullN), fb: make([]complex128, nullN), fy: make([]complex128, nullN)}
+// newNullProc is the clock's two-mic null: while nothing plays, the plain
+// average of both microphones. newRefNull is the same canceller with a
+// reference as its second input (the Echo Dot 2's array, array.go): while
+// nothing plays, the first input goes on alone.
+func newNullProc() *nullProc { return newNull(false) }
+
+func newRefNull() *nullProc { return newNull(true) }
+
+func newNull(solo bool) *nullProc {
+	p := &nullProc{solo: solo, fa: make([]complex128, nullN), fb: make([]complex128, nullN), fy: make([]complex128, nullN)}
 	for i := range p.win {
 		p.win[i] = math.Sqrt(0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/nullN))
 	}
 	p.out = make([]float64, nullN) // the fixed delay
 	return p
+}
+
+// plain is what goes on uncancelled: the average of both inputs, or the
+// first alone (solo).
+func (p *nullProc) plain(l, r float64) float64 {
+	if p.solo {
+		return l
+	}
+	return (l + r) / 2
 }
 
 // process takes the two mics for one block and returns the same number of
@@ -101,7 +123,7 @@ func (p *nullProc) frame(active, learn bool) {
 	// transform (window twice, overlap-add: the same samples, nullN late).
 	if !active && p.mix == 0 {
 		for i := 0; i < nullN; i++ {
-			p.ola[i] += p.win[i] * p.win[i] * (p.inL[i] + p.inR[i]) / 2
+			p.ola[i] += p.win[i] * p.win[i] * p.plain(p.inL[i], p.inR[i])
 		}
 		p.emit()
 		return
@@ -136,7 +158,10 @@ func (p *nullProc) frame(active, learn bool) {
 	var ein, eout float64
 	for k := 0; k < nullBin; k++ {
 		a, b := p.fa[k], p.fb[k]
-		avg := (a + b) / 2
+		avg := a
+		if !p.solo {
+			avg = (a + b) / 2
+		}
 		y := avg
 		if p.mix > 0 {
 			var h complex128
@@ -204,7 +229,7 @@ func (p *nullProc) load(path string) error {
 	if len(b) != 8+nullBin*24 {
 		return os.ErrInvalid
 	}
-	p.frames = int(binary.LittleEndian.Uint64(b))
+	p.frames = int64(binary.LittleEndian.Uint64(b))
 	for k := 0; k < nullBin; k++ {
 		o := 8 + 24*k
 		p.sab[k] = complex(math.Float64frombits(binary.LittleEndian.Uint64(b[o:])), math.Float64frombits(binary.LittleEndian.Uint64(b[o+8:])))

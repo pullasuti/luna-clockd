@@ -24,13 +24,15 @@ var update = flag.Bool("update", false, "rewrite the golden screens")
 func fixture() *Model {
 	dbm := -43
 	ambient := 64.0
+	eet := 2 * 3600
 	m := NewModel(StyleTrue, true, false, true)
 	m.Host = "192.0.2.10:80"
-	m.Now = time.Date(2026, 11, 30, 11, 6, 30, 0, time.FixedZone("EET", 2*3600))
+	m.Now = time.Date(2026, 11, 30, 11, 6, 30, 0, time.FixedZone("EET", eet))
 	m.StatusAt = m.Now.Add(-90 * time.Second)
 	m.Status = &Status{
 		Version:           "1.7.5",
 		LocalTime:         "2026-11-30 11:05:00 EET",
+		UTCOffset:         &eet,
 		Timezone:          "Europe/Helsinki",
 		TimezoneKnown:     true,
 		TimeSource:        "homeassistant",
@@ -68,8 +70,8 @@ func fixture() *Model {
 	m.Alarms = &Alarms{Alarms: []Alarm{{ID: "a1", Time: "07:00", Days: []int{1, 2, 3, 4, 5}, On: true}}}
 	m.Alarms.Next = &Next{At: "2026-12-01T07:00:00+02:00", ID: "a1"}
 	m.Clocks = []Peer{
-		{ID: "self", Name: "Kitchen clock", Version: "1.7.5", URL: "http://192.0.2.10/", Self: true, Online: true},
-		{ID: "other", Name: "Bedroom clock", Version: "1.7.5", URL: "http://192.0.2.11/", Online: true},
+		{ID: "lenovo-clock-10", Name: "Kitchen clock", Version: "1.7.5", URL: "http://192.0.2.10/", Self: true, Online: true, Kind: "clock"},
+		{ID: "halo-11", Name: "Echo Dot 7A8B", Label: "Living room", Version: "1.9.0", URL: "http://192.0.2.11/", Online: true, Kind: "dot"},
 	}
 	m.Cfg = &Config{}
 	m.Cfg.Config.Display.Clock24h = true
@@ -228,8 +230,8 @@ func TestViewsGolden(t *testing.T) {
 func fixtureConfig() map[string]any {
 	return map[string]any{
 		"display.enabled": true, "display.clock_24h": true, "display.colon_blink": true, "display.eyes": true,
-		"display.startup_animation": true, "display.auto_brightness": true, "display.brightness_min": 1.0, "display.brightness": 16.0,
-		"display.ha_lost_hint": "small", "display.scroll_ms": 250.0, "weather_entity": "weather.home",
+		"display.startup_animation": true, "display.digit_anim": "off", "display.digit_anim_speed": 120.0, "display.auto_brightness": true, "display.brightness_min": 1.0, "display.brightness": 16.0,
+		"display.ha_lost_hint": "small", "display.timer_on_face": true, "display.timer_tick": "minus", "display.scroll_ms": 250.0, "weather_entity": "weather.home",
 		"leds.brightness": 100.0, "leds.animate": true, "leds.listening": "#ffffff", "leds.muted": "",
 		"night.enabled": true, "night.schedule": "times", "night.start": "22:00", "night.end": "07:00", "night.fade_minutes": 1.0,
 		"night.display": "dim", "night.display_brightness": 1.0, "night.night_light": "on", "night.night_light_level": 10.0,
@@ -252,7 +254,7 @@ func TestSettingsGolden(t *testing.T) {
 	golden(t, "settings-80x24", draw(m, 80, 24))
 	golden(t, "settings-40x12", draw(m, 40, 12))
 	// scrolled down to the night schedule, with a time typed
-	m.Set.Sel = 14
+	m.Set.Sel = 15
 	golden(t, "settings-80x24-scrolled", draw(m, 80, 24))
 }
 
@@ -383,7 +385,7 @@ func TestSettingsKeys(t *testing.T) {
 		t.Fatalf("changed: %v", m.cfgChanged())
 	}
 	// numbers step, and stop at the limits; PageUp steps ten times
-	m.Set.Sel = 6 // display.brightness_min: 1/16 with auto brightness
+	m.Set.Sel = 7 // display.brightness_min: 1/16 with auto brightness
 	m.Key(Event{Kind: KeyRight})
 	if m.cfgGet("display.brightness_min") != 1.0 {
 		t.Fatal("Right outside an edit changes nothing")
@@ -427,7 +429,7 @@ func TestSettingsKeys(t *testing.T) {
 		t.Fatalf("typed: %v", m.cfgGet("display.brightness_min"))
 	}
 	// an enum: Enter opens its list, Down + Enter picks, Esc keeps the old
-	m.Set.Sel = 8 // display.ha_lost_hint: small
+	m.Set.Sel = 9 // display.ha_lost_hint: small
 	m.Key(Event{Kind: KeyEnter})
 	if m.Drop == nil || m.Drop.Opts[m.Drop.Cur] == "" {
 		t.Fatal("Enter on a choice opens its list, the current one marked")
@@ -563,7 +565,7 @@ func TestSettingsNumericEnum(t *testing.T) {
 	}
 	// the other enums are strings on the clock and stay strings
 	m.chooseCard(0)
-	m.Set.Sel = 8 // display.ha_lost_hint
+	m.Set.Sel = 9 // display.ha_lost_hint
 	m.Key(Event{Kind: KeyEnter})
 	pick(t, m, `Scroll "no home assistant" once a minute`)
 	if v := m.cfgGet("display.ha_lost_hint"); v != "message" {
@@ -1748,13 +1750,16 @@ func TestFormat(t *testing.T) {
 	if got := hhmm(time.Date(2026, 1, 2, 7, 5, 0, 0, time.UTC)); got != "07:05" {
 		t.Errorf("hhmm %q", got)
 	}
-	if _, ok := clock("2026-11-30 11:05:00 EET"); !ok {
+	if _, ok := clock("2026-11-30 11:05:00 EET", nil); !ok {
 		t.Error("local_time parses")
 	}
-	if _, ok := clock("2026-11-30 11:05:00 +0200"); !ok {
+	if _, ok := clock("2026-11-30 11:05:00 +0200", nil); !ok {
 		t.Error("local_time with a numeric zone parses")
 	}
-	if _, ok := clock("garbage"); ok {
+	if _, ok := clock("2026-11-30 11:05:00", new(int)); ok {
+		t.Error("a local_time without a zone must not parse")
+	}
+	if _, ok := clock("garbage", nil); ok {
 		t.Error("garbage must not parse")
 	}
 	if got := wrap("the quick brown fox jumps", 10); strings.Join(got, "|") != "the quick|brown fox|jumps" {
@@ -2364,5 +2369,21 @@ func TestFacePicture(t *testing.T) {
 	rawText(m, 110, 30)
 	if m.Picture != nil {
 		t.Fatal("a dialog hides the picture")
+	}
+}
+
+// The clock's time is the same instant whatever this PC's zone is: Go parses
+// a zone name the PC's zone doesn't know ("EET" in New York) as UTC, which
+// put the next-alarm countdown off by the clock's offset (GitHub #8's note).
+func TestClockAnyPCZone(t *testing.T) {
+	defer func(l *time.Location) { time.Local = l }(time.Local)
+	time.Local = time.FixedZone("EST", -5*3600)
+	m := fixture()
+	want := time.Date(2026, 11, 30, 11, 6, 30, 0, time.FixedZone("EET", 2*3600))
+	if got := m.Clock(); !got.Equal(want) || got.Format("15:04 -07:00") != "11:06 +02:00" {
+		t.Errorf("Clock() = %v, want %v", got, want)
+	}
+	if txt := rawText(m, 80, 24); !strings.Contains(txt, "in 19 h 54 min") {
+		t.Errorf("next alarm countdown wrong in another PC zone:\n%s", txt)
 	}
 }

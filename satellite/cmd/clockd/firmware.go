@@ -145,7 +145,7 @@ func (f *firmware) install() {
 		st.ReleaseSummary = "Install failed: " + err.Error()
 		f.set(st, false)
 	}
-	body, _, err := wb.online.download(context.Background())
+	body, size, _, err := wb.online.download(context.Background())
 	if err != nil {
 		fail(err)
 		return
@@ -155,7 +155,7 @@ func (f *firmware) install() {
 		st.Progress = p * 90
 		f.set(st, false)
 	}}
-	if _, err := wb.UpdateUpload(pr); err != nil {
+	if _, err := wb.UpdateUpload(pr, size); err != nil {
 		fail(err)
 		return
 	}

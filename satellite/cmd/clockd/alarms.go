@@ -401,6 +401,13 @@ func (c *alarmCtl) allOffOn() bool {
 // list and each alarm's own switch stay as they are. On, a waiting snooze or
 // re-ring goes. Kept in state.json (written only when the flag changes).
 func (c *alarmCtl) setAllOff(on bool) error {
+	c.setAllOffMem(on)
+	return config.UpdateState(c.d.statePath, func(s *config.State) { s.AlarmsOff = on })
+}
+
+// setAllOffMem is setAllOff without the state write: the daemon's saver
+// writes the flag (Home Assistant may send the switch as a stream).
+func (c *alarmCtl) setAllOffMem(on bool) {
 	c.mu.Lock()
 	was := c.allOff
 	c.allOff = on
@@ -408,7 +415,6 @@ func (c *alarmCtl) setAllOff(on bool) error {
 		c.snoozeAt, c.rerings = time.Time{}, 0
 	}
 	c.mu.Unlock()
-	err := config.UpdateState(c.d.statePath, func(s *config.State) { s.AlarmsOff = on })
 	if was != on {
 		if on {
 			c.d.log.Info("all alarms switched off")
@@ -417,7 +423,6 @@ func (c *alarmCtl) setAllOff(on bool) error {
 		}
 	}
 	c.publish(time.Now())
-	return err
 }
 
 // publish updates the face icon and Home Assistant when the next alarm changes.

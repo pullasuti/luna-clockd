@@ -15,6 +15,8 @@ and why. Day-by-day detail is in `Engineering Notes.md` (sections dated 2026-11-
   microphones and subtracts one from the other. Removes 27-30 dB of the clock's own sound.
 - **apmd**: our 64-bit build of the open WebRTC audio processing, the same modules the
   vendor's `iot_audio_capture` is built on.
+- **Room sound level and sound events** (both off by default) read the microphones before
+  apmd, so its noise suppression and gain don't change what they measure.
 - **The dip**: while music plays, a wake score of 0.15 or more turns the music to 12 % for
   4 s, so a repeated (or late-scoring) wake word is heard. Part of the setting "Easier
   while the clock plays sound".

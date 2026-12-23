@@ -41,6 +41,10 @@ build, a second test bed).
 - [2026-11-14: rain on a tin roof - settled on v1, six dead ends](#2026-11-14-rain-on-a-tin-roof---settled-on-v1-six-dead-ends)
 - [2026-11-14: unattended run - MP3, update path, setup DNS, SSH keys, DLNA (v0.101-0.106)](#2026-11-14-unattended-run---mp3-update-path-setup-dns-ssh-keys-dlna-v0101-0106)
 - [Relocked clock running clockd (2026-11-17)](#relocked-clock-running-clockd-2026-11-17)
+- [FM radio audio, for nitpickers (2026-11-23, clockd 1.6.23)](#fm-radio-audio-for-nitpickers-2026-11-23-clockd-1623)
+- [Where the FM radio code comes from (2026-11-25)](#where-the-fm-radio-code-comes-from-2026-11-25)
+- [A stick stuck on one tone: the reset in the station search (2026-11-30)](#a-stick-stuck-on-one-tone-the-reset-in-the-station-search-2026-11-30)
+- [Direct phone links (TDLS) crash the Wi-Fi chip, and it takes two switches to keep them off (2026-12-23, clockd 1.8.24)](#direct-phone-links-tdls-crash-the-wi-fi-chip-and-it-takes-two-switches-to-keep-them-off-2026-12-23-clockd-1824)
 
 ## Release packages and the update engine (2026-11-09, clockd v0.78.0)
 
@@ -72,8 +76,9 @@ that it arrived intact.
 - Limits: a hang without exit isn't caught; start.sh changes only take effect after a reboot
   (the running supervisor is the old script); the first install still needs adb and the full
   install route.
-- Web UI route (v0.79.0): the upload is stored in update/upload.tar.gz (removed after install,
-  cancel or a clockd restart) and checked with release.Check before the page offers Install;
+- Web UI route (v0.79.0): the upload is stored in RAM (/tmp/clockd-upload.tar.gz, since v1.8.20; in
+  update/upload.tar.gz on flash when it doesn't fit; removed after install, cancel or a clockd
+  restart) and checked with release.Check before the page offers Install;
   Install re-reads the same file through release.Install (full check again). On clock #2: a
   9 MB package checked in ~1.6 s, installed in ~4 s, back up as the new version ~5 s later.
 
@@ -943,3 +948,35 @@ a real station, while an empty channel averages within 3 kHz of 0 and a tone rea
 exactly. So a step is "a station" by its pilot (25 dB, as for listing), whatever its offset
 says. `MEASURE=1 go test -run MeasureScanStep -v ./internal/fmradio` reproduces the
 synthetic numbers.
+
+## Direct phone links (TDLS) crash the Wi-Fi chip, and it takes two switches to keep them off (2026-12-23, clockd 1.8.24)
+
+A phone on the same Wi-Fi may ask the clock for a direct link past the router (TDLS, 802.11z). Opening the
+clock's page on a phone was enough. The Wi-Fi chip (AP6256 module, Broadcom's `dhd` driver) can set such a
+link up by itself, and its firmware crashed while working out the link's key: no Wi-Fi, and a restart a few
+minutes later. Seen on three clocks, not every time.
+
+The driver switches TDLS on at every start of the chip. (Its config.txt has a hook for that moment,
+`wl_preinit=`, untried: the file is on /system, which clockd leaves alone, and it would not stop what follows.)
+Two switches turn it off, and neither is enough alone:
+
+- **The chip's own**, `wl -i wlan0 tdls_enable 0`. The phone's first frame, a Discovery Request, then goes to
+  wpa_supplicant, which answers through the driver with action code 14 (Discovery Response). The driver uses
+  the same codes for private commands and takes this one for "Wi-Fi Display mode off"; the kernel log says
+  `WLAN_TDLS_SET_MODE_WFD_DISABLED`. That command ends by switching TDLS on, just before the phone asks for
+  the link itself.
+- **wpa_supplicant's**, `SET tdls_disabled 1` on its control socket. With the chip's switch on,
+  wpa_supplicant is never asked, and the firmware crashed the same way.
+
+With only the chip's switch off, 5 of 5 Discovery Requests sent from another clock switched it on again; with
+both off, 0 of 22. A request for the link itself (Setup Request, sent without security elements) then goes to
+the host as well, 3 of 3, so the firmware doesn't start the handshake it crashes in. Not measured: a real
+phone's request with its key material.
+
+Nothing else switches it on. The driver has more places that set it (connect, disconnect, an interface added
+or removed), but they compare with the driver's own copy of the setting, which `wl` leaves at "on", and do
+nothing; the one for an access point only counts on the main interface, and the setup hotspot uses a second
+one. Tried on a clock: reconnecting, roaming between access points, the setup hotspot, and joining a network
+while the hotspot is open all left it off. clockd still sets both switches at start, after every new
+association and once a minute, because a restarted chip or wpa_supplicant has forgotten them. The flag file
+`use-tdls` leaves the driver's setting.

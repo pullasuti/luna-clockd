@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"lenovo-satellite/internal/baseupdate"
 	"math"
 	"net"
 	"os"
@@ -19,6 +20,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"lenovo-satellite/internal/alarms"
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/haapi"
 	"lenovo-satellite/internal/output"
@@ -38,10 +40,13 @@ type webBackend struct {
 	dir     string         // clockd's directory (state, updates)
 	ha      *haapi.Manager // Home Assistant's REST API: speech renders, TTS entities (nil in tests)
 
-	updMu  sync.Mutex
-	sshMu  sync.Mutex    // ssh keys file (ssh.go)
-	upd    *release.Plan // uploaded package waiting for Install (System > Update)
-	online *onlineCheck  // the optional online update check (onlineupdate.go)
+	updMu    sync.Mutex
+	sshMu    sync.Mutex       // ssh keys file (ssh.go)
+	upd      *release.Plan    // uploaded package waiting for Install (System > Update)
+	updFile  string           // where it waits (createUpload)
+	base     *baseupdate.Plan // a checked base update waiting for Install (the Echo Dot 2; baseupdate.go)
+	baseBusy string           // the base version being written into the other slot
+	online   *onlineCheck     // the optional online update check (onlineupdate.go)
 
 	name, friendly, apiAddr string
 	apiKey                  string // ESPHome API encryption key (base64)
@@ -87,6 +92,12 @@ func (b *webBackend) SleepSound(id string) error {
 }
 
 func (b *webBackend) SleepTimer(minutes int) error { return b.d.sleep.setTimer(minutes) }
+
+// CheckSleep refuses a whole sleep request before anything starts (the
+// web package's sleepBackend).
+func (b *webBackend) CheckSleep(sound *string, timer *int) error {
+	return b.d.sleep.check(sound, timer)
+}
 
 // SetUSBMode switches the socket between adb (a cable to a computer) and
 // host (a USB drive). Takes a few seconds in host mode: the stick has to
@@ -349,24 +360,29 @@ func entriesOf(list map[string]any) []ent {
 // with the thresholds of each sensitivity so the UI can suggest one.
 func (b *webBackend) WakeHistory() map[string]any {
 	v := b.d.cfg.Get().Voice
-	// threshold per sensitivity, per wake word phrase (from each model's cutoff)
+	// threshold per sensitivity, per wake word phrase: the built-in value (a
+	// table word's own, else the model's cutoff), never a custom one, so the
+	// page can still offer the sensitivities; "effective" is what the detector
+	// goes by now (the custom value while "custom" is on)
 	sens := map[string]map[string]float64{}
+	now := map[string]float64{}
 	for _, m := range b.d.models() {
 		sens[m.Phrase] = map[string]float64{}
 		for name := range wakeSensitivity {
 			sens[m.Phrase][name] = wakeThreshold(m, name)
 		}
+		now[m.Phrase] = wakeThresholdFor(m, v, false)
 	}
 	return map[string]any{"events": b.d.wakeHist.list(), "sensitivity": v.WakeSensitivity,
-		"thresholds": sens, "stop_threshold": v.StopThreshold()}
+		"thresholds": sens, "effective": now, "custom": v.WakeCustom, "stop_threshold": v.StopThreshold()}
 }
 
 // MicLevel is the live microphone level for the web UI meter.
 // Face is the clock face as it is lit right now (for the dashboard picture):
 // raw TM1652 grid bytes (see internal/display), brightness 1-16, the status
 // LEDs and the night light. "moving" is true while the digits animate faster than the
-// half-second blinks (a scrolling message, the assistant's eyes), so the page polls fast
-// only then.
+// half-second blinks (a scrolling message, the assistant's eyes, a digit change), so the
+// page polls fast only then.
 func (b *webBackend) Face() map[string]any {
 	fr, bright, ok := b.d.face.snapshot()
 	a, bb := make([]int, 6), make([]int, 6)
@@ -377,10 +393,14 @@ func (b *webBackend) Face() map[string]any {
 	for _, c := range b.d.hw.leds.Last() {
 		leds = append(leds, [3]int{int(c.R), int(c.G), int(c.B)})
 	}
-	return map[string]any{"live": ok, "a": a, "b": bb, "brightness": bright,
+	m := map[string]any{"live": ok, "a": a, "b": bb, "brightness": bright,
 		"leds": leds, "night_light": b.d.nightLevel(),
 		"ms":     time.Now().Nanosecond() / 1e6,
-		"moving": !b.d.face.textIdle() || b.d.face.teaserOn() || (b.d.face.mood != nil && b.d.face.mood() != moodNone)}
+		"moving": !b.d.face.textIdle() || b.d.face.teaserOn() || b.d.face.animating() || (b.d.face.mood != nil && b.d.face.mood() != moodNone)}
+	if ring := b.d.ringSegments(); ring != nil { // the Echo Dot 2's twelve segments
+		m["ring"] = ring
+	}
+	return m
 }
 
 func (b *webBackend) Processes() map[string]any { return b.procs.Processes() }
@@ -501,6 +521,7 @@ func (b *webBackend) Status() map[string]any {
 	}
 	tk.mu.Unlock()
 	now := time.Now().In(loc)
+	_, utcOffset := now.Zone()
 
 	// the HA entity is the source of truth (HA can change it too)
 	night := 0
@@ -513,6 +534,7 @@ func (b *webBackend) Status() map[string]any {
 	s := map[string]any{
 		"version":          version,
 		"local_time":       now.Format("2006-01-02 15:04:05 MST"),
+		"utc_offset":       utcOffset, // seconds east of UTC: local_time's zone name alone is ambiguous
 		"timezone":         loc.String(),
 		"timezone_known":   startZone != "",
 		"time_source":      b.d.cfg.Get().TimeSource,
@@ -532,7 +554,6 @@ func (b *webBackend) Status() map[string]any {
 		"last_wake":        b.lastWake(),
 		"alarm_ringing":    ringing,
 		"volume":           d.player.Volume(),
-		"night_light":      night,
 		"clockd_uptime":    time.Since(b.started).Seconds(),
 		"ip":               ipAddrs(),
 		"esphome_name":     b.name,
@@ -544,20 +565,33 @@ func (b *webBackend) Status() map[string]any {
 		"sendspin_server":  d.sendspin != nil && d.sendspin.Connected(),
 		"media_playing":    mediaPlaying,
 		"media_title":      mediaName,
-		"usb_title":        usbTitle,
-		"usb_name":         usbName,
-		"usb_paused":       usbPaused,
-		"usb_track":        usbTrack,
-		"usb_total":        usbTotal,
-		"usb_elapsed":      usbElapsed.Seconds(),
-		"usb_duration":     usbDur.Seconds(),
-		"usb_shuffle":      usbShuffle,
-		"usb_repeat":       usbRepeatMode,
-		"usb_drive":        b.usb.Drive(),
-		"radio_stick":      radioStickIn(),
 		"now_playing":      np,
-		"cpu_cores":        runtime.NumCPU(),
+		"cpu_cores":        cpuCount(),
 		"weather_age":      -1.0,
+	}
+	// the measured CPU use where the load average is not CPU time (the Echo
+	// Dot 2; cpu.go): the page's gauge shows it. The clock's status has no
+	// such key and its gauge stays the load average over the cores.
+	if d.cpu != nil {
+		s["cpu_busy"] = d.cpu.use()
+	}
+	// What this device has (parts.go). A device with a USB socket reports the
+	// drive's playback state, the drive and a radio stick; the Echo Dot 2 has
+	// no socket, and the keys are absent there, not zero (the page hides
+	// what is not there: "without" names it).
+	if b.usb != nil && !b.usb.none {
+		s["usb_title"], s["usb_name"], s["usb_paused"] = usbTitle, usbName, usbPaused
+		s["usb_track"], s["usb_total"] = usbTrack, usbTotal
+		s["usb_elapsed"], s["usb_duration"] = usbElapsed.Seconds(), usbDur.Seconds()
+		s["usb_shuffle"], s["usb_repeat"] = usbShuffle, usbRepeatMode
+		s["usb_drive"] = b.usb.Drive()
+		s["radio_stick"] = radioStickIn()
+	}
+	if d.hasNightLight() { // the clock's rear light; no level 0 for a device without one
+		s["night_light"] = night
+	}
+	if w := d.without(); w != nil {
+		s["without"] = w
 	}
 	if b.d.bt != nil {
 		st := b.d.bt.status()
@@ -571,6 +605,26 @@ func (b *webBackend) Status() map[string]any {
 	}
 	// the mic delivers audio (the meter got a window in the last 2 s)
 	s["mic_alive"] = !muted && time.Since(d.micGain.level().At) < 2*time.Second
+	// the room sound level (opt-in, voice.room_level): the switch as it is
+	// now (HA can turn it on too), and the reading (dBFS) only while it is
+	// on and measuring
+	s["room_level"] = d.roomLvl.on.Load()
+	if v, ok := d.roomLvl.reading(); ok {
+		s["room_level_db"] = v
+	}
+	// the sound events (opt-in, voice.sound_events): the switch, the
+	// helper's state (listening, paused, not installed ...) and the last
+	// events heard (RAM only, newest first)
+	s["sound_events"] = d.sound.on.Load()
+	if st, recent := d.sound.status(); st != "" {
+		if muted && st == "listening" {
+			st = "muted"
+		}
+		s["sound_state"] = st
+		s["sound_recent"] = recent
+	} else if len(recent) > 0 {
+		s["sound_recent"] = recent
+	}
 	if lvl, ok := d.amb.Level(); ok {
 		s["ambient_light"] = math.Round(lvl * 100)
 		s["ambient_raw"] = math.Round(d.amb.Raw()*10) / 10
@@ -579,6 +633,13 @@ func (b *webBackend) Status() map[string]any {
 	s["display_brightness"] = d.face.brightness
 	s["display_off"] = d.face.blank
 	d.face.mu.Unlock()
+	// what this device has: face "ok" | "off" | "none" (none: no display, the
+	// Echo Dot 2), lights: the status lights clockd drives; board: the device's
+	// nickname (luna, halo). The page hides what is not there.
+	s["face"], s["lights"], s["board"] = d.face.state(), d.lights(), d.board.String()
+	if r := d.ringStatus(); r != nil { // the Echo Dot 2's ring: present, frames written, state, frame
+		s["ring"] = r
+	}
 	if set, rise, ok := d.night.sun.times(); ok {
 		s["sunset"], s["sunrise"] = set.In(loc).Format("15:04"), rise.In(loc).Format("15:04")
 	}
@@ -590,11 +651,27 @@ func (b *webBackend) Status() map[string]any {
 		}
 		if l := d.mic.tapTarget(); l != nil {
 			s["mic_headroom_db"] = math.Round(l.HeadroomDB()*10) / 10
-			if d.cfg.Get().Voice.MicNull {
+			if l.NullWanted() { // the two-mic null, or the Dot's echo canceller (always)
 				s["mic_null"] = l.NullStats()
 			}
 		}
 		s["webrtc_installed"] = d.mic.installed("webrtc")
+	}
+	if d.board == board.Biscuit {
+		// the Dot recovers xruns on the open PCM (docs/halo-xrun.md): how
+		// many since the playback, and this run of the capture, started
+		s["out_xruns"] = d.out.Xruns()
+		// where the sound goes: the speaker, or the 3.5 mm jack (line out)
+		// while something is plugged in
+		s["audio_output"] = "speaker"
+		if d.out.OnJack() {
+			s["audio_output"] = "jack"
+		}
+		if d.mic != nil {
+			if l := d.mic.tapTarget(); l != nil {
+				s["mic_xruns"] = l.Xruns()
+			}
+		}
 	}
 	nActive, nDark := d.night.State()
 	s["night_active"], s["room_dark"] = nActive, nDark
@@ -625,9 +702,11 @@ func (b *webBackend) Status() map[string]any {
 	live, goal, total, cycles := heapStats()
 	s["heap_live_mb"], s["heap_goal_mb"], s["go_mem_mb"], s["gc_cycles"] = live, goal, total, cycles
 	s["goroutines"] = runtime.NumGoroutine()
-	if t, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp"); err == nil {
-		if v, err := strconv.ParseFloat(strings.TrimSpace(string(t)), 64); err == nil {
-			s["soc_temp"] = v / 1000
+	if d.hw.socTemp != nil { // a device with a thermal zone we know (parts.go): the Dot reports none
+		if t, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp"); err == nil {
+			if v, err := strconv.ParseFloat(strings.TrimSpace(string(t)), 64); err == nil {
+				s["soc_temp"] = v / 1000
+			}
 		}
 	}
 	if dbm, ok := wifiSignal(); ok {
@@ -650,6 +729,11 @@ func (b *webBackend) Status() map[string]any {
 		delete(si, "wifi")
 		s["setup"] = si
 	}
+	if d.board.Headless() {
+		d.heroStatus(s, now) // the front page's hero (hero.go): the turn, timers, the next alarm, the last exchange
+	} else if timers := d.timersStatus(now); timers != nil {
+		s["timers"] = timers // the clock's front page lists the running timers too (hero.go)
+	}
 	return s
 }
 
@@ -671,12 +755,25 @@ func (b *webBackend) lastWake() map[string]any {
 
 // Clocks lists this clock and the others found on the network.
 func (b *webBackend) Clocks() any {
-	self := peer{ID: b.d.name, Name: b.d.friendly, Version: version, Self: true, Online: true}
+	c := b.d.cfg.Get()
+	self := peer{ID: b.d.name, Name: b.d.friendly, Version: version, Self: true, Online: true, Label: c.Label, Kind: peerKind(b.d.board)}
 	return append([]peer{self}, b.d.peers.list(time.Now())...)
+}
+
+// DeviceName is what to call this device where a list or a title shows it
+// (the home-screen shortcut's manifest, internal/web): the user's label
+// (config.Label) when set, else the friendly name. Read through the
+// optional interface{ DeviceName() string }.
+func (b *webBackend) DeviceName() string {
+	if label := b.d.cfg.Get().Label; label != "" {
+		return label
+	}
+	return b.d.friendly
 }
 
 func (b *webBackend) WakeModels() map[string]any {
 	active := b.d.activeWakeIDs()
+	v := b.d.cfg.Get().Voice
 	var out []map[string]any
 	for _, m := range b.d.models() {
 		size := int64(0)
@@ -684,7 +781,10 @@ func (b *webBackend) WakeModels() map[string]any {
 			size = fi.Size()
 		}
 		out = append(out, map[string]any{"id": m.ID, "phrase": m.Phrase, "cutoff": m.Cutoff, "languages": m.Languages,
-			"author": m.Author, "source": m.Source, "ha": m.HA, "size": size, "active": slices.Contains(active, m.ID)})
+			"author": m.Author, "source": m.Source, "ha": m.HA, "size": size, "active": slices.Contains(active, m.ID),
+			// the threshold in effect now (the custom one while "custom" is on) and
+			// the sensitivity's own value (wakeThresholdFor: the detector's figure)
+			"threshold": wakeThresholdFor(m, v, false), "default_threshold": wakeThreshold(m, v.WakeSensitivity)})
 	}
 	return map[string]any{"models": out, "active": active, "max_active": 2}
 }
@@ -724,6 +824,15 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 	}
 	if c.Display.Brightness < 1 || c.Display.Brightness > 16 {
 		return errors.New("brightness must be 1-16")
+	}
+	if !config.ValidDigitAnim(c.Display.DigitAnim) {
+		return fmt.Errorf("unknown digit change %q", c.Display.DigitAnim)
+	}
+	if c.Display.DigitAnimSpeed == 0 {
+		c.Display.DigitAnimSpeed = config.DefaultAnimSpeed // a page or a backup that does not know the setting yet
+	}
+	if !config.ValidAnimSpeed(c.Display.DigitAnimSpeed) {
+		return fmt.Errorf("the animation speed must be %d-%d ms per step in steps of %d, not %d", config.AnimSpeedMin, config.AnimSpeedMax, config.AnimSpeedPass, c.Display.DigitAnimSpeed)
 	}
 	if c.Timezone != "" {
 		if _, err := timesync.LoadZone(c.Timezone); err != nil {
@@ -778,8 +887,19 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 	default:
 		return fmt.Errorf("unknown connection-lost hint %q", c.Display.HALostHint)
 	}
+	switch c.Display.TimerTick {
+	case "minus", "blink", "bar", "off":
+	default:
+		return fmt.Errorf("unknown timer counting sign %q", c.Display.TimerTick)
+	}
 	if c.Voice.StopCutoff != 0 && (c.Voice.StopCutoff < 0.1 || c.Voice.StopCutoff > 0.9) {
 		return errors.New("stop word threshold must be 0.1-0.9")
+	}
+	if err := wakeThresholdSettings(&c.Voice); err != nil {
+		return err
+	}
+	if c.Voice.WakeMinLevelDB < config.MinWakeLevelDB || c.Voice.WakeMinLevelDB > 0 {
+		return fmt.Errorf("the wake word's minimum level must be %d..0 dB (0: off)", config.MinWakeLevelDB)
 	}
 	if _, ok := wakeSensitivity[c.Voice.WakeSensitivity]; !ok && c.Voice.WakeSensitivity != "" {
 		return fmt.Errorf("unknown wake word sensitivity %q", c.Voice.WakeSensitivity)
@@ -862,6 +982,48 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 			return fmt.Errorf("bad LED colour %q", col)
 		}
 	}
+	if c.LEDs.SpeakStyle == "" {
+		c.LEDs.SpeakStyle = config.SpeakStyleSteps // a page or a backup that does not know the setting yet
+	}
+	if st, ok := config.LegacySpeakStyle(c.LEDs.SpeakStyle); ok {
+		c.LEDs.SpeakStyle = st // a backup from before 1.9
+	}
+	if !config.ValidSpeakStyle(c.LEDs.SpeakStyle) {
+		return fmt.Errorf("unknown LED speaking style %q", c.LEDs.SpeakStyle)
+	}
+	if c.LEDs.SpeakPeak == 0 {
+		c.LEDs.SpeakPeak = config.DefaultSpeakPeak // a page or a backup that does not know the setting yet
+	}
+	if !config.ValidSpeakPeak(c.LEDs.SpeakPeak) {
+		return fmt.Errorf("the speaking brightness must be 10-100 %%, not %d", c.LEDs.SpeakPeak)
+	}
+	if c.LEDs.ThinkStyle == "" {
+		c.LEDs.ThinkStyle = config.ThinkStyleComet
+	}
+	if !config.ValidThinkStyle(c.LEDs.ThinkStyle) {
+		return fmt.Errorf("unknown LED thinking style %q", c.LEDs.ThinkStyle)
+	}
+	if c.LineOut.Channels == "" {
+		c.LineOut.Channels = config.LineOutStereo // a page or a backup that does not know the setting yet
+	}
+	if !config.ValidLineOutChannels(c.LineOut.Channels) {
+		return fmt.Errorf("unknown line out channels %q", c.LineOut.Channels)
+	}
+	// the Echo Dot 2's ring: its own three colours, and the states switched off
+	if err := c.LEDs.CheckRingColours(); err != nil {
+		return err
+	}
+	if err := config.ValidHiddenStates(c.LEDs.HiddenStates); err != nil {
+		return err
+	}
+	if c.LEDs.HiddenStates == nil {
+		c.LEDs.HiddenStates = []string{} // the API and the file tell an empty list, not null
+	}
+	// the device label (the clock picker): trimmed, then checked (config.ValidLabel)
+	c.Label = strings.TrimSpace(c.Label)
+	if err := config.ValidLabel(c.Label); err != nil {
+		return err
+	}
 	if len(c.WakeWords) == 0 || len(c.WakeWords) > 2 {
 		return errors.New("choose one or two wake words")
 	}
@@ -872,6 +1034,10 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 	if err := b.d.cfg.Update(func(x *config.Config) { *x = c }); err != nil {
 		return err
 	}
+	if !c.Voice.ShowExchange {
+		b.d.forgetExchange() // off: clockd keeps no texts at all (hero.go)
+	}
+	b.d.setLineOutChannels(c.LineOut.Channels == config.LineOutMono)  // the Dot's line out, live
 	b.d.applyBluetooth(c)                                             // starts/stops the BLE proxy; no-op when unchanged
 	b.d.dlna.apply(c.DLNA)                                            // DLNA server/renderer on or off
 	b.tk.checkZone()                                                  // a changed zone setting restarts clockd
@@ -879,7 +1045,8 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 	b.d.syncSettings()
 	b.d.alarmProfilesChanged() // the "Alarm profile" dropdown and the music copies follow the saved profiles
 	b.d.updateLEDs()
-	b.d.wx.subscribe() // no-op unless the entity changed
+	b.d.wx.subscribe()   // no-op unless the entity changed
+	b.d.peerTXTChanged() // the clock picker's TXT records follow the label (peers.go): no-op unless they changed
 	return nil
 }
 
@@ -911,10 +1078,16 @@ func (b *webBackend) Action(name string, v float64) error {
 		return nil
 	}
 	switch name {
+	case "volume_up", "volume_down", "action_button": // the front page's remote: a press of that button (hero.go)
+		if code, ok := remoteButtons[name]; ok {
+			d.pressButton(code)
+		}
 	case "volume":
 		d.setVolume(float32(v))
 	case "chime":
 		d.out.Play(output.NewSamples(d.chimeWake, 0), 1, "alert")
+	case "line_out_test": // the Dot's line out: one beep left, two right, through the Channels setting
+		return d.lineOutTest()
 	case "snooze_cancel":
 		d.cancelSnooze()
 	case "alarms_off": // all alarms off (vacation): 1 = off, 0 = back on
@@ -946,14 +1119,30 @@ func (b *webBackend) Action(name string, v float64) error {
 		}
 		d.setup.Stop("web UI")
 	case "led_preview":
-		// 0 listening, 1 thinking, 2 speaking, 3 muted, 4 ringing (animated, 3 s)
-		d.previewLEDs(int(v))
+		// 0 listening, 1 thinking, 2 speaking, 3 muted, 4 ringing (animated, 3 s);
+		// on the Echo Dot 2's ring also 6 error, 9 setup hotspot, 10 no Home
+		// Assistant, 12 volume (the state constants), so every row of its
+		// "Light ring" card can be seen
+		i := int(v)
+		if v != float64(i) || !d.previewableLEDs(i) {
+			return fmt.Errorf("led_preview: no such state %v", v)
+		}
+		d.previewLEDs(i)
+	case "identify": // value = seconds (0 = 5, at most 10): the face and the LEDs show which device this is (identify.go)
+		return d.identify(v)
 	case "face_test": // every segment on for v seconds (0 = stop)
 		d.face.testPattern(time.Duration(v * float64(time.Second)))
 		d.log.Info("clock face test pattern", "seconds", v)
 	case "face_teaser": // the luna teaser on the face (teaser.go)
 		d.face.teaser()
 		d.log.Info("clock face teaser")
+	case "digit_anim": // value = a style's index after Off (config.DigitAnims); plays it once over the time now
+		i := int(v)
+		if i < 0 || i+1 >= len(config.DigitAnims) {
+			return errors.New("no such digit change")
+		}
+		d.face.playAnim(config.DigitAnims[i+1])
+		d.log.Info("digit change preview", "style", config.DigitAnims[i+1])
 	case "wake_test": // value = seconds of test mode (wake/stop words logged, no turns, no stopping); 0 ends it
 		if v < 0 || v > 900 {
 			return errors.New("wake_test: 0-900 s")
@@ -993,6 +1182,69 @@ func (b *webBackend) Action(name string, v float64) error {
 	return nil
 }
 
+// ResetSettings is the settings reset from the page (POST /api/reset): the
+// same as the Dot's action + volume down hold (dotreset.go); clockd
+// restarts into the defaults a moment later. The Echo Dot 2 only: the clock
+// has its own full reset (back to stock), and its page has no such button.
+func (b *webBackend) ResetSettings() error {
+	if b.d.board != board.Biscuit {
+		return errors.New("settings reset is the Echo Dot 2's; the clock has its own reset")
+	}
+	if err := b.d.resetNow(); err != nil {
+		return err
+	}
+	b.d.restartClockd()
+	return nil
+}
+
+// lineOutTest plays the line out's channel test (output.ChannelTest) through
+// the jack as the Channels setting plays everything: in Stereo a left-only
+// dock gets the one beep, in Mono all three, so the test both finds the
+// dock's wiring and proves the setting. The Echo Dot 2 only, and only with
+// something plugged in.
+func (d *daemon) lineOutTest() error {
+	if d.board != board.Biscuit {
+		return errors.New("the line out is the Echo Dot 2's; the clock has none")
+	}
+	if !d.out.OnJack() {
+		return errors.New("nothing is plugged into the line out")
+	}
+	v := d.out.Play(output.NewSamples(output.ChannelTest(), 0), 1, "alert")
+	d.mu.Lock()
+	if old := d.lineTest; old != nil {
+		d.out.Stop(old) // pressed again: one test at a time
+	}
+	d.lineTest = v
+	d.mu.Unlock()
+	d.log.Info("line out: channel test (one beep left, two right)")
+	return nil
+}
+
+// setLineOutChannels applies the Channels setting to the jack at once, and
+// stops a channel test that is playing when the choice changes: the beeps
+// would switch from one mode to the other halfway, which is confusing to
+// listen to. Pressing the test again plays it in the new mode.
+func (d *daemon) setLineOutChannels(mono bool) {
+	changed := d.out.JackMono() != mono
+	d.out.SetJackMono(mono)
+	if !changed {
+		return
+	}
+	d.mu.Lock()
+	v := d.lineTest
+	d.lineTest = nil
+	d.mu.Unlock()
+	if v == nil {
+		return
+	}
+	select {
+	case <-v.Done():
+	default:
+		d.out.Stop(v)
+		d.log.Info("line out: channel test stopped (Channels changed)")
+	}
+}
+
 func (b *webBackend) ShowText(text string, repeat int) { b.d.face.showText(text, repeat) }
 
 // ---- system info helpers ----
@@ -1029,13 +1281,30 @@ func procStatus(key string) (int, bool) {
 	return 0, false
 }
 
+// wifiSignal is wlan0's level in /proc/net/wireless, in dBm. The kernel keeps
+// the level in a byte that some drivers' numbers leave unsigned there (the
+// Echo Dot 2's: 207 for -49 dBm, so the page and Home Assistant said +207);
+// a dBm is never positive, so 128..255 reads as v - 256. The clock's driver
+// prints its level signed: unchanged there. 0 is no reading.
 func wifiSignal() (int, bool) {
 	b, _ := os.ReadFile("/proc/net/wireless")
-	for _, l := range strings.Split(string(b), "\n") {
+	return parseWifiSignal(string(b))
+}
+
+// parseWifiSignal is wifiSignal on the file's text: the third field of the
+// wlan0 line, its trailing "." off.
+func parseWifiSignal(text string) (int, bool) {
+	for _, l := range strings.Split(text, "\n") {
 		f := strings.Fields(l)
 		if len(f) >= 4 && f[0] == "wlan0:" {
 			v, err := strconv.ParseFloat(strings.TrimSuffix(f[3], "."), 64)
-			return int(v), err == nil && v != 0
+			if err != nil || v == 0 {
+				return 0, false
+			}
+			if v >= 128 && v <= 255 {
+				v -= 256
+			}
+			return int(v), true
 		}
 	}
 	return 0, false

@@ -231,15 +231,22 @@ func (m *Model) openTab(i int) {
 func (m *Model) nextTab(d int) { m.openTab((m.tabOfView() + d + len(tabNames)) % len(tabNames)) }
 
 // list draws lines in a centred box with a title; line sel is marked (sel <
-// 0: none), hints go under the frame. The band of rows the box takes is
-// cleared whole first: text peeking out beside a frame reads as a broken
-// screen. On a screen too small for the frame the lines are written plainly
-// from the top.
-func (m *Model) list(s *Screen, title string, lines []string, sel int, hints string) {
+// 0: none), hints go under the frame. notes (nil, or "" per line: none) is
+// small print at the right of its line, dim, one column wide as the longest.
+// The band of rows the box takes is cleared whole first: text peeking out
+// beside a frame reads as a broken screen. On a screen too small for the
+// frame the lines are written plainly from the top, their notes after them.
+func (m *Model) list(s *Screen, title string, lines, notes []string, sel int, hints string) {
 	p := m.palette()
+	noteW := 0
+	for i, n := range notes {
+		if i < len(lines) {
+			noteW = max(noteW, runeLen(n))
+		}
+	}
 	w := runeLen(title) + 6
-	for _, l := range lines {
-		w = max(w, runeLen(l)+6)
+	for i, l := range lines {
+		w = max(w, runeLen(l)+6+runeLen(noteOf(notes, i, noteW)))
 	}
 	if s.W < w+2 || s.H < len(lines)+4 {
 		blank := strings.Repeat(" ", s.W)
@@ -250,7 +257,7 @@ func (m *Model) list(s *Screen, title string, lines []string, sel int, hints str
 			if i >= s.H-2 {
 				break
 			}
-			s.Write(0, i, Cut(l, s.W), 0)
+			s.Write(0, i, Cut(l+noteOf(notes, i, noteW), s.W), 0)
 		}
 		return
 	}
@@ -268,25 +275,42 @@ func (m *Model) list(s *Screen, title string, lines []string, sel int, hints str
 			mark, a = "> ", p.sel
 		}
 		s.Write(in.X, in.Y+i, mark, a)
-		s.Write(in.X+2, in.Y+i, Pad(Cut(l, in.W-4), in.W-4), a)
+		n := noteOf(notes, i, noteW)
+		s.Write(in.X+2, in.Y+i, Pad(Cut(l, in.W-4-runeLen(n)), in.W-4-runeLen(n)), a)
+		s.Write(in.X+2+in.W-4-runeLen(n), in.Y+i, n, a|p.dim)
 	}
 	s.Write(x, y+len(lines)+3, Pad(Cut(hints, w), w), p.dim)
 }
 
-// drawPicker: the clocks of /api/clocks in a frame over the dashboard.
+// noteOf is line i's note as the frame shows it: a space, then the note cut
+// and padded to noteW (so the notes form one column); "" without one.
+func noteOf(notes []string, i, noteW int) string {
+	if i >= len(notes) || notes[i] == "" {
+		return ""
+	}
+	return " " + Pad(Cut(notes[i], noteW), noteW)
+}
+
+// drawPicker: the clocks of /api/clocks in a frame over the dashboard, each
+// as "<label or name> · Clock|Echo Dot" with its version as small print.
 func (m *Model) drawPicker(s *Screen) {
-	lines := make([]string, len(m.Clocks))
+	lines, notes := make([]string, len(m.Clocks)), make([]string, len(m.Clocks))
 	for i, c := range m.Clocks {
+		kind := " · " + c.KindName()
 		switch {
 		case c.Self:
-			lines[i] = "This clock · " + c.Version
+			lines[i] = "This clock" + kind
+			if c.Label != "" {
+				lines[i] = "This clock · " + c.Label + kind
+			}
 		case !c.Online:
-			lines[i] = c.Name + " · offline · " + c.Version
+			lines[i] = c.Shown() + " · offline" + kind
 		default:
-			lines[i] = c.Name + " · " + c.Version
+			lines[i] = c.Shown() + kind
 		}
+		notes[i] = c.Version
 	}
-	m.list(s, "Clocks", lines, m.Pick, "Enter switch   Esc close")
+	m.list(s, "Clocks", lines, notes, m.Pick, "Enter switch   Esc close")
 }
 
 // drawHelp: the key bar of the view the help was opened from, with the
@@ -302,7 +326,7 @@ func (m *Model) drawHelp(s *Screen) {
 	}
 	lines = append(lines, Pad(":", 14)+"command palette (views, settings, actions)")
 	lines = append(lines, Pad("/  c", 14)+"search in lists, the clocks on the network")
-	m.list(s, "Keys", lines, -1, "any key closes")
+	m.list(s, "Keys", lines, nil, -1, "any key closes")
 }
 
 // drawPalette: the command palette over the dashboard.
@@ -320,7 +344,7 @@ func (m *Model) drawPalette(s *Screen) {
 	if m.Cmd.Sel >= len(cs) {
 		sel = -1
 	}
-	m.list(s, "Command", lines, sel, "Enter run   Esc close")
+	m.list(s, "Command", lines, nil, sel, "Enter run   Esc close")
 }
 
 // Dialog is a question with OK and Cancel (mc style): the focused button

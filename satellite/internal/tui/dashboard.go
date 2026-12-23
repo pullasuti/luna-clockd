@@ -198,7 +198,7 @@ func (m *Model) Clock() time.Time {
 	if m.Status == nil {
 		return m.Now
 	}
-	t, ok := clock(m.Status.LocalTime)
+	t, ok := clock(m.Status.LocalTime, m.Status.UTCOffset)
 	if !ok {
 		return m.Now
 	}

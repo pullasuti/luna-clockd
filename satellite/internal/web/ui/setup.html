@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-board="[[board]]">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clock setup</title>
+<title>[[Noun]] setup</title>
 <style>
 :root { --bg:#14161a; --card:#1d2026; --line:#2c3038; --fg:#e8eaed; --dim:#9aa0a8; --acc:#5aa9ff; --ok:#3ecf8e; --bad:#ff6b6b;
   /* Luna (docs/ui-design.md): white lights with a soft glow in dark slots; accent glow on the main button */
@@ -53,18 +53,21 @@ button.link { background:none; border:0; color:var(--acc); font:inherit; padding
 #confirm small { color:var(--dim); }
 .foot { color:var(--dim); font-size:13px; margin-top:22px; }
 [hidden] { display:none !important; }
+/* Texts that differ per device (the Echo Dot 2 has no display). html's data-board says which one this is,
+   filled in when the page is served, like the page's placeholders. */
+html:not([data-board="halo"]) .only-halo, html[data-board="halo"] .only-luna { display:none; }
 </style>
 </head>
 <body>
 <main>
-  <h1 id="title">Set up the clock</h1>
-  <p class="sub">Choose the Wi-Fi network the clock should join.</p>
+  <h1 id="title">Set up the [[noun]]</h1>
+  <p class="sub">Choose the Wi-Fi network the [[noun]] should join.</p>
 
   <div id="status" class="msg" hidden></div>
 
   <div class="msg" id="confirm" hidden>
-    <b>Confirm at the clock</b>
-    <span id="cf-text">Hold the action button (▶, on top of the clock) for a second. The clock's face shows this code:</span>
+    <b>Confirm at the [[noun]]</b>
+    <span id="cf-text">Hold the action button<span class="only-luna"> (▶, on top of the [[noun]])</span><span class="only-halo"> on top of the [[noun]]</span> for a second.<span class="only-luna"> The [[noun]]'s face shows this code:</span><span class="only-halo"> The [[noun]] has no display, so nothing shows this code there:</span></span>
     <div class="code" id="cf-code"></div>
     <small id="cf-left"></small>
     <button class="go" id="cf-again" hidden>Show a new code</button>
@@ -88,10 +91,13 @@ button.link { background:none; border:0; color:var(--acc); font:inherit; padding
     <button class="link" id="hidden">Hidden network…</button>
   </div>
 
-  <p class="foot" id="foot">The clock stays on this setup network while it tries; if your phone drops off, the clock's face shows the result.</p>
+  <p class="foot" id="foot">The [[noun]] stays on this setup network while it tries; if your phone drops off, <span class="only-luna">the [[noun]]'s face shows the result.</span><span class="only-halo">this page then names its address: the [[noun]] has no display to show the result.</span></p>
 </main>
 <script>
 const $ = s => document.querySelector(s);
+// What this device is, filled in when the page is served like the HTML's texts: on a clock it is
+// the "clock", on the Echo Dot 2 ("halo") the "speaker".
+const NOUN = '[[noun]]';
 let info = {}, sel = null, polling = false;
 // the confirm id from the button press (kept over a reload of the page)
 let cid = sessionStorage.getItem('setup-id') || '';
@@ -121,7 +127,7 @@ async function scan() {
       : '<div class="net">No networks found. Scan again, or enter a hidden one.</div>';
     $('#nets').querySelectorAll('[data-i]').forEach(b => b.onclick = () => choose(list[+b.dataset.i], b));
   } catch (e) {
-    if (/button on the clock/.test(e.message)) { $('#pick').hidden = true; return askConfirm(); }
+    if (/button on the (clock|speaker)/.test(e.message)) { $('#pick').hidden = true; return askConfirm(); }
     $('#nets').innerHTML = '<div class="net">Scan failed: ' + esc(e.message) + '</div>';
   }
 }
@@ -151,7 +157,7 @@ async function connect() {
     await api('/api/setup/connect', { ssid, password: pw, hidden: !sel });
   } catch (e) {
     $('#go').disabled = false;
-    if (/button on the clock/.test(e.message)) { $('#pick').hidden = true; return askConfirm(); }
+    if (/button on the (clock|speaker)/.test(e.message)) { $('#pick').hidden = true; return askConfirm(); }
     return show('bad', '<b>Could not start:</b>' + esc(e.message));
   }
   $('#pick').hidden = true;
@@ -170,7 +176,7 @@ async function poll(ssid, started, failedSince) {
     const since = failedSince || Date.now();
     if (Date.now() - since > 40000) return lost(ssid);
     if (Date.now() - since > 3000)
-      show('', '<span class="spin"></span>The clock is joining <b style="display:inline">' + esc(ssid) + '</b>, so this setup network is moving to its channel. ' +
+      show('', '<span class="spin"></span>The ' + NOUN + ' is joining <b style="display:inline">' + esc(ssid) + '</b>, so this setup network is moving to its channel. ' +
         'Your device reconnects by itself in a few seconds; keep this page open.');
     return setTimeout(() => poll(ssid, started, since), 2000);
   }
@@ -178,7 +184,7 @@ async function poll(ssid, started, failedSince) {
   if (j.ssid === ssid && j.state === 'connected') {
     const url = 'http://' + i.name + '.local/';
     show('ok', '<b>Connected to ' + esc(ssid) + '.</b>' +
-      'Switch your phone back to ' + esc(ssid) + ', then open the clock at <a href="' + url + '">' + esc(url) + '</a>' +
+      'Switch your phone back to ' + esc(ssid) + ', then open the ' + NOUN + ' at <a href="' + url + '">' + esc(url) + '</a>' +
       (i.wifi.ip ? ' (or <a href="http://' + esc(i.wifi.ip) + '/">' + esc(i.wifi.ip) + '</a>)' : '') + '.' +
       '<br><br>Home Assistant finds it by itself: look under Settings › Devices &amp; services for “' + esc(i.friendly) + '”.' +
       '<br><br><small style="color:var(--dim)" id="closes">This setup network closes in about a minute.</small>');
@@ -203,8 +209,10 @@ function closesIn(end) {
   if (s) setTimeout(() => closesIn(end), 1000);
 }
 function lost(ssid) {
-  show('', '<b>Your phone lost the setup network.</b>The clock\'s face shows “ok” and its address if it joined ' + esc(ssid) + '. ' +
-    'Then switch your phone back to ' + esc(ssid) + ' and open <a href="http://' + esc(info.name) + '.local/">http://' + esc(info.name) + '.local/</a>. ' +
+  show('', '<b>Your phone lost the setup network.</b>' + (NOUN === 'speaker'
+    ? 'The speaker has no display, so it cannot say whether it joined ' + esc(ssid) + ': switch your phone back to '
+    : 'The clock\'s face shows “ok” and its address if it joined ' + esc(ssid) + '. Then switch your phone back to ') +
+    esc(ssid) + ' and open <a href="http://' + esc(info.name) + '.local/">http://' + esc(info.name) + '.local/</a>. ' +
     'If it didn\'t, join “' + esc(info.hotspot) + '” again to retry.');
 }
 $('#go').onclick = connect;
@@ -247,7 +255,7 @@ $('#cf-again').onclick = askConfirm;
 api('/api/setup').then(i => {
   info = i;
   if (i.friendly) $('#title').textContent = 'Set up ' + i.friendly;
-  if (!i.secured) $('#foot').textContent += ' This setup network has no password, so what you type here is not encrypted on the way to the clock.';
+  if (!i.secured) $('#foot').append(' This setup network has no password, so what you type here is not encrypted on the way to the ' + NOUN + '.');
   i.confirm === 'confirmed' ? confirmed() : askConfirm();
 }).catch(() => askConfirm());
 </script>

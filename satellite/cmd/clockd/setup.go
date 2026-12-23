@@ -14,7 +14,7 @@ import (
 	"lenovo-satellite/internal/wifi"
 )
 
-// Setup mode: a hotspot ("LenovoClock-1A2B") with a small setup page for
+// Setup mode: a hotspot ("LenovoClock-1A2B", on the Dot "EchoDot-1A2B") with a small setup page for
 // joining a Wi-Fi network (device/setup-ap.sh runs hostapd + dnsmasq on uap0,
 // behind a firewall). The hotspot is open unless the installer left a key for
 // it (hotspot.key next to the script: WPA2, see install-clock.sh

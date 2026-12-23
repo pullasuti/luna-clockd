@@ -7,12 +7,12 @@
  │      ░   █ ░   █ ▀ █   █ █   █       │ │● Night mode                       │
  │      ░░░░▀ ░░░░▀   ▀▀▀▀▀ ▀▀▀▀▀       │ ╰───────────────────────────────────╯
  │   Monday 30 November · 1 °C Cloudy   │ ╭─ Device ──────────────────────────╮
-                         ╭─ Clocks ──────────────────╮
-                         │  This clock · 1.7.5       │
-                         │> Bedroom clock · 1.7.5    │
-                         ╰───────────────────────────╯
+                      ╭─ Clocks ─────────────────────────╮
+                      │  This clock · Clock       1·7·5  │
+                      │> Living room · Echo Dot   1·9·0  │
+                      ╰──────────────────────────────────╯
 
-                         Enter switch   Esc close
+                      Enter switch   Esc close
  │● Home Assistant   2026·11·3          │ │                            ▅█▆▃▂▇█│
  │● Voice            ready              │ │                           ████████│
  │○ Music Assistant  Off                │ │Memory 401 of 480 MB free          │

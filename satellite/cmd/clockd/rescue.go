@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/display"
 	"lenovo-satellite/internal/hw"
 )
@@ -76,9 +77,16 @@ func rescue(stateDir string) int {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	log.Warn("rescue mode: clockd kept exiting; hold alarm + volume down for 12 s for the stock software, or power-cycle to try clockd again", "version", version)
 
-	disp, err := display.Open()
-	if err != nil {
-		log.Error("rescue: face", "err", err) // carry on: the LEDs still show the hold
+	var disp *display.Display
+	switch {
+	case board.Current().Headless():
+		// no display on the Echo Dot 2: don't look for one on its UARTs
+		log.Warn("rescue: no clock face on this device")
+	default:
+		var err error
+		if disp, err = display.Open(); err != nil {
+			log.Error("rescue: face", "err", err) // carry on: the LEDs still show the hold
+		}
 	}
 	var leds hw.StatusLEDs
 	show := func(text string, c [4]hw.RGB) {

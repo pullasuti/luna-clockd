@@ -205,7 +205,7 @@ func TestJourneySettings(t *testing.T) {
 	if m.Set.Pane != 1 {
 		t.Fatal("Right opens the fields")
 	}
-	m.Set.Sel = 6 // a number
+	m.Set.Sel = 7 // a number
 	before := snap(m)
 	m.Key(Event{Kind: KeyRight})
 	if got := snap(m); !reflect.DeepEqual(got, before) {
@@ -216,7 +216,7 @@ func TestJourneySettings(t *testing.T) {
 		t.Fatal("Left goes back to the cards")
 	}
 	m.Key(Event{Kind: KeyEnter})
-	m.Set.Sel = 6
+	m.Set.Sel = 7
 	m.Key(Event{Kind: KeyEnter})
 	m.Key(Event{Kind: KeyRight})
 	if reflect.DeepEqual(snap(m), before) {
@@ -257,7 +257,7 @@ func TestJourneyEditingShows(t *testing.T) {
 	m := journeyModel()
 	m.Key(Event{Kind: KeyRune, R: '5'})
 	m.Key(Event{Kind: KeyRight})
-	m.Set.Sel = 6
+	m.Set.Sel = 7
 	m.Key(Event{Kind: KeyEnter})
 	if out := draw(m, 80, 24); !strings.Contains(out, "‹ 1/16 ›") || !strings.Contains(out, "or Esc done") {
 		t.Fatalf("settings while changing:\n%s", out)

@@ -23,7 +23,7 @@ Short answers; the details are in the [README](../README.md) and [DETAILS.md](..
 **Then what can I install?**
 - **clockd updates:** signed packages, from the web UI (System › Update), from Home
   Assistant, or with `install-clock.sh`.
-- **Wake words:** web UI › Voice › More wake words (the ESPHome set and about 900
+- **Wake words:** web UI › Audio › More wake words (the ESPHome set and about 900
   community phrases), or your own models in Home Assistant's `custom_wake_words` folder.
 - **Your own programs:** static Linux binaries for arm64 (Go, or C built against musl),
   copied over ssh or adb into `/data/local/`. Don't rely on the clock's own libraries.
@@ -46,6 +46,10 @@ Short answers; the details are in the [README](../README.md) and [DETAILS.md](..
 **What do I need?**
 - A Linux or macOS PC with adb and curl, a USB-A to USB-A cable (male on both ends; the
   clock's socket is USB-A), and Home Assistant for voice.
+- A USB-C to USB-A cable works too, a user reports: USB-C in the PC, USB-A in the clock. It
+  has to be a data cable, not a charge-only one. We have only used A to A ourselves.
+- Until it is unlocked, the clock shows up over USB only for a moment after power-on, and
+  the unlock tool catches it then. So an empty `adb devices` doesn't mean a bad cable.
 - Windows isn't covered by the installer.
 
 **Should I back up first?**
@@ -89,9 +93,18 @@ Short answers; the details are in the [README](../README.md) and [DETAILS.md](..
   Bluetooth proxy, off by default).
 
 **Which wake words?**
-- "Okay Nabu" by default; more in web UI › Voice › More wake words. Up to two at a time,
+- "Okay Nabu" by default; more in web UI › Audio › More wake words. Up to two at a time,
   plus "Stop" while it plays.
 - The wake word is separate from the language you speak to Assist.
+
+**Can it tell Home Assistant what it hears?**
+- Yes, with Sound events (web UI › Audio › Microphone, off by default): snoring, running
+  water, an appliance's beeps, a dog, a baby, breaking glass, a smoke alarm, a knock or the
+  doorbell. Home Assistant gets an event for your automations.
+- It misses some, and a TV can fool it. It is not a safety device: don't rely on it for
+  smoke, a break-in or a baby ([details](../DETAILS.md#features)).
+- The same card has a Room sound level sensor (off by default): how loud the room is, as a
+  number.
 
 **Can I set the clock's alarms by voice?**
 - Yes, through a Home Assistant script. The quickest way is the blueprint
@@ -170,6 +183,18 @@ Short answers; the details are in the [README](../README.md) and [DETAILS.md](..
   stops it. For a hard guarantee, block the clock's internet access on your router; it
   needs none.
 
+**What do the microphones do?**
+- The clock listens for the wake word by itself. Home Assistant gets sound only while you
+  talk to it: after the wake word or a press of the action button, or when it asks you
+  something (a follow-up question, or an automation that starts a conversation).
+- The latest wake words and near misses are kept in the clock's memory as clips of 3
+  seconds, for you to play under Recent attempts. A restart of the clock clears them.
+- Sound events and Room sound level are off by default. On, they listen all the time, but
+  only the kind of sound, or a number, goes to Home Assistant.
+- The log has the length of what was said, not the words, unless you switch on "Log what was
+  said and answered" (Audio › Wake word).
+- The mute switch on the clock stops all of it.
+
 **Is adb a security hole?**
 - While the clock is unlocked, adb gives root over USB and Wi-Fi (port 5555) without a
   password. Set up an ssh key in the web UI, then lock the clock again
@@ -187,6 +212,15 @@ Short answers; the details are in the [README](../README.md) and [DETAILS.md](..
 - The clockd version (web UI › System, or the Firmware entity in HA)
 - The log: web UI › System › Logs, around the time it happened
 - Check the log for Wi-Fi names, IP addresses or tokens before posting it.
+
+**It answers when nobody said the wake word.**
+- Recent attempts (web UI › Audio › Wake word) shows each one with its score, how loud it
+  was, and a clip to play.
+- Try a less sensitive step or another wake word first. Under More wake words, Custom
+  thresholds makes one word stricter, and Ignore quiet sounds helps in a quiet room at
+  night; pick its level from the "mic" figures in Recent attempts.
+- The error beep that follows a false wake can be switched off (Beep when no speech
+  follows), also from a Home Assistant automation, for example for the night.
 
 **The face shows "Err" and nothing else works.**
 - clockd failed to start five times in a row, so the clock is in rescue mode.
@@ -212,6 +246,29 @@ Short answers; the details are in the [README](../README.md) and [DETAILS.md](..
   earlier answers. Settings › Voice assistants › ⋮ › Debug shows whether a tool was called.
 - The model must support tool calling. A timer that really started shows on the clock's
   log as `timer event=STARTED`.
+
+**The update says "not enough free space on the clock".**
+- Nothing was installed; the clock keeps running the version it has.
+- Your alarm sounds are the likely reason, as they can take up to 30 MB. Delete some (web UI ›
+  Alarms › Your sounds), update, then add them again.
+- An alarm that plays a song from a USB drive keeps a copy of it in the same space. Pick a
+  built-in sound for that alarm until the update is done.
+- This mostly affects updates from 1.8.0 or older. Later versions keep the package in memory
+  and need less free space.
+
+**The installer says the flash memory is failing.**
+- The clock's storage has worn-out blocks with no spares left, read errors, or has
+  turned read-only. An install would stop halfway, so the installer changes nothing.
+- Such a clock often also fails to boot now and then. The stock software may keep
+  running for a while, but clockd can't be installed on it.
+- `install-clock.sh --check` runs only this check, before you decide to install.
+
+**The installer says the Wi-Fi isn't working.**
+- The clock's Wi-Fi chip didn't start, so the clock has no Wi-Fi interface. That is a
+  hardware fault (often Bluetooth still works); the unlock and clockd don't touch it.
+- clockd still works as a clock, but without a network it can't reach Home Assistant.
+  Its web page works over the USB cable: `adb forward tcp:8080 tcp:80`, then
+  http://127.0.0.1:8080/.
 
 **The clock went back to the stock software by itself.**
 - An update that keeps crashing rolls back to the previous clockd on its own; that

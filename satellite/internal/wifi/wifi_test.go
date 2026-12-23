@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"lenovo-satellite/internal/board"
 )
 
 func TestPSKVector(t *testing.T) {
@@ -463,6 +465,33 @@ func TestExecRouteWithoutTheSocket(t *testing.T) {
 	}
 }
 
+// IgnoreTDLS is the same command on both routes. A refusal and a wpa_supplicant
+// that isn't there are errors: the TDLS guard (cmd/clockd) then tries again.
+func TestIgnoreTDLS(t *testing.T) {
+	const want = "set tdls_disabled 1"
+	f, m := newFake(t, "")
+	if err := m.IgnoreTDLS(); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	f.get(func() { got = f.commands[len(f.commands)-1] })
+	if got != want {
+		t.Fatalf("over the socket: sent %q, want %q", got, want)
+	}
+	m = &Manager{Exec: func(args ...string) (string, error) { got = strings.Join(args, " "); return "OK", nil }}
+	if err := m.IgnoreTDLS(); err != nil || got != want {
+		t.Fatalf("through wpa_cli: sent %q (%v), want %q", got, err, want)
+	}
+	m.Exec = func(...string) (string, error) { return "FAIL", nil }
+	if m.IgnoreTDLS() == nil {
+		t.Fatal("a refused command is not reported")
+	}
+	m = &Manager{Ctrl: &Ctrl{Server: f.path + "-none", Timeout: 100 * time.Millisecond}}
+	if m.IgnoreTDLS() == nil {
+		t.Fatal("no wpa_supplicant is not reported")
+	}
+}
+
 func TestSwitchToSaved(t *testing.T) {
 	f, m := newFake(t, "")
 	f.get(func() {
@@ -543,5 +572,37 @@ func TestCtrlReattaches(t *testing.T) {
 	}
 	if fmt.Sprint(got) != "["+Attached+" "+Attached+" CTRL-EVENT-SCAN-RESULTS]" {
 		t.Fatalf("events: %v", got)
+	}
+}
+
+// Each board dials its own wpa_supplicant's control socket: the clock's that
+// init made for the vendor service, the Dot's techo5-dot's (ctrl_interface
+// /run/wpa, interface wlan0).
+func TestSocketPerBoard(t *testing.T) {
+	if got := socket(board.Luna); got != CtrlSocket {
+		t.Errorf("the clock: %q, want %q", got, CtrlSocket)
+	}
+	if got := socket(board.Biscuit); got != DotCtrlSocket || DotCtrlSocket == CtrlSocket {
+		t.Errorf("the Dot: %q, want %q", got, DotCtrlSocket)
+	}
+}
+
+// A Ctrl without Server dials this board's socket: the dial error names it
+// (no supplicant answers on a machine that has neither, which the test needs).
+func TestDialUsesTheBoardSocket(t *testing.T) {
+	for _, c := range []struct {
+		kind board.Kind
+		want string
+	}{{board.Luna, CtrlSocket}, {board.Biscuit, DotCtrlSocket}} {
+		if _, err := os.Stat(c.want); err == nil {
+			t.Skipf("%s exists here: a supplicant would answer", c.want)
+		}
+		old := current
+		current = func() board.Kind { return c.kind }
+		_, err := (&Ctrl{Timeout: 200 * time.Millisecond}).Request("PING")
+		current = old
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want the dial error naming %s", c.kind, err, c.want)
+		}
 	}
 }

@@ -111,10 +111,43 @@ func (s *sleepCtl) entities() []esphome.Entity {
 	return []esphome.Entity{s.soundEl, s.timerEl}
 }
 
-// play starts sleep sound id as the clock's media (replacing any media).
-func (s *sleepCtl) play(id string) error {
+// sleepSoundErr and sleepTimerErr are what play and setTimer refuse.
+func sleepSoundErr(id string) error {
 	if !output.NoiseKnown(id) {
 		return fmt.Errorf("unknown sleep sound %q", id)
+	}
+	return nil
+}
+
+func sleepTimerErr(minutes int) error {
+	if minutes < 0 || minutes > 12*60 {
+		return errors.New("sleep timer: 0-720 minutes")
+	}
+	return nil
+}
+
+// check refuses a web request (POST /api/sleep) before anything starts: the
+// sound ("" = stop) and the timer minutes (0 = cancel) as play and setTimer
+// would take them. A sound with a refused timer used to start the sound and
+// then answer 400.
+func (s *sleepCtl) check(sound *string, timer *int) error {
+	if timer != nil {
+		if err := sleepTimerErr(*timer); err != nil {
+			return err
+		}
+	}
+	if sound != nil && *sound != "" { // "": the sound stops, nothing to refuse
+		if err := sleepSoundErr(*sound); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// play starts sleep sound id as the clock's media (replacing any media).
+func (s *sleepCtl) play(id string) error {
+	if err := sleepSoundErr(id); err != nil {
+		return err
 	}
 	d := s.d
 	s.mu.Lock()
@@ -187,8 +220,8 @@ func (s *sleepCtl) stopSound() {
 
 // setTimer starts (or restarts) the sleep timer; 0 cancels it.
 func (s *sleepCtl) setTimer(minutes int) error {
-	if minutes < 0 || minutes > 12*60 {
-		return errors.New("sleep timer: 0-720 minutes")
+	if err := sleepTimerErr(minutes); err != nil {
+		return err
 	}
 	if s.d.statePath != "" {
 		if err := config.UpdateState(s.d.statePath, func(st *config.State) { st.SleepTimer = &minutes }); err != nil {

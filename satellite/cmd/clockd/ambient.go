@@ -61,6 +61,9 @@ func (a *ambient) run(ctx context.Context) {
 		a.d.log.Warn("light sensor", "err", err)
 		return
 	}
+	if what := als.Describe(); what != "" { // the Dot's sensor: say which, and what its number means
+		a.d.log.Info("light sensor", "device", what, "note", als.Note())
+	}
 	t := time.NewTicker(250 * time.Millisecond)
 	defer t.Stop()
 	published := -1.0
@@ -109,7 +112,7 @@ func (a *ambient) run(ctx context.Context) {
 			a.raw += alpha * (float64(v) - a.raw)
 		}
 		a.ok = true
-		a.level = hw.LightLevel(a.raw)
+		a.level = als.LightLevel(a.raw)
 		pct := math.Round(a.level * 100)
 		a.mu.Unlock()
 		if a.sensor != nil && pct != published {

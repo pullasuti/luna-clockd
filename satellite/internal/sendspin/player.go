@@ -38,8 +38,11 @@ const (
 
 // Player serves one Sendspin connection at a time (a new one replaces the old).
 type Player struct {
-	Addr        string // listen address, e.g. ":8928"
-	Name        string
+	Addr string // listen address, e.g. ":8928"
+	Name string
+	// Product is the device Music Assistant shows next to the player's
+	// name ("Lenovo Smart Clock" if empty).
+	Product     string
 	ClientID    string
 	Version     string
 	Out         *output.Output
@@ -62,6 +65,14 @@ type Player struct {
 	voice  *output.Voice
 	volume int // 0..100
 	muted  bool
+}
+
+// product is the device Music Assistant sees: the Lenovo clock's unless set.
+func (p *Player) product() string {
+	if p.Product != "" {
+		return p.Product
+	}
+	return "Lenovo Smart Clock"
 }
 
 func (p *Player) Run(ctx context.Context) error {
@@ -99,7 +110,7 @@ func (p *Player) serve(ctx context.Context, ws *websocket.Conn, peer string) {
 		Name:     p.Name,
 		Version:  1,
 		DeviceInfo: protocol.DeviceInfo{
-			ProductName: "Lenovo Smart Clock", Manufacturer: "clockd", SoftwareVersion: p.Version,
+			ProductName: p.product(), Manufacturer: "clockd", SoftwareVersion: p.Version,
 		},
 		PlayerV1Support: protocol.PlayerV1Support{
 			// flac first (a fraction of the PCM bandwidth, decoded with the

@@ -16,6 +16,7 @@ import (
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
+	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/wake"
 )
 
@@ -172,7 +173,35 @@ func (d *daemon) deleteModel(id string) error {
 	d.modelsMu.Unlock()
 	os.Remove(filepath.Join(d.modelsDir, id+".json"))
 	os.Remove(m.Path)
+	d.dropWakeThreshold(id) // its custom threshold goes with it; no write when it had none
 	d.modelsChanged()
 	d.log.Info("wake word removed", "id", id)
 	return nil
+}
+
+// dropWakeThreshold removes a deleted model's entry from Voice.WakeThresholds.
+// The map is replaced under the store's lock, never edited in place: the mic
+// thread may still read the copy an earlier Get() returned. It reports whether
+// an entry existed: the config is written then, and only then (Update writes
+// nothing when nothing changed).
+func (d *daemon) dropWakeThreshold(id string) bool {
+	changed := false
+	err := d.cfg.Update(func(c *config.Config) {
+		old := c.Voice.WakeThresholds
+		if _, ok := old[id]; !ok {
+			return
+		}
+		t := make(map[string]float64, len(old))
+		for k, v := range old {
+			if k != id {
+				t[k] = v
+			}
+		}
+		c.Voice.WakeThresholds = t
+		changed = true
+	})
+	if err != nil {
+		d.log.Warn("custom wake threshold: not removed", "id", id, "err", err)
+	}
+	return changed
 }

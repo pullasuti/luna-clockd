@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"lenovo-satellite/internal/alarms"
 )
@@ -69,6 +70,9 @@ type Config struct {
 	Radio Radio `json:"radio"`
 	// DND: do not disturb (cmd/clockd/dnd.go).
 	DND DND `json:"dnd"`
+	// LineOut: the Echo Dot 2's 3.5 mm jack (internal/output/dot.go), the
+	// clock has none.
+	LineOut LineOut `json:"line_out"`
 	// UpdateCheck lets clockd ask the project's GitHub releases once a day
 	// whether a newer version exists (cmd/clockd/onlineupdate.go). Off by
 	// default: it is the only internet access clockd has.
@@ -77,7 +81,30 @@ type Config struct {
 	// firmware update entity, which can then install it (cmd/clockd/firmware.go).
 	// Off by default: HA's voice setup wizard installs any update it sees.
 	UpdateInHA bool `json:"update_ha"`
+	// Label is the user's own name for this device ("Living room"), as the
+	// clock picker and the page title show it; "" = none, the friendly name
+	// is used. Not the device name (state.json), which Home Assistant and
+	// mDNS identify the device by: that one never changes. ValidLabel on a
+	// save; it rides in the picker's mDNS TXT record (cmd/clockd/peers.go).
+	Label string `json:"label"`
 }
+
+// LineOut is how the Echo Dot 2 plays through its jack.
+type LineOut struct {
+	// Channels: LineOutStereo (the default: left and right as they are) or
+	// LineOutMono (both mixed into each side, for a single-speaker dock
+	// that takes the left channel only).
+	Channels string `json:"channels"`
+}
+
+// The line out's channel choices (LineOut.Channels).
+const (
+	LineOutStereo = "stereo"
+	LineOutMono   = "mono"
+)
+
+// ValidLineOutChannels reports whether s is a channel choice of the line out.
+func ValidLineOutChannels(s string) bool { return s == LineOutStereo || s == LineOutMono }
 
 // DLNA switches the two UPnP/DLNA devices.
 type DLNA struct {
@@ -115,6 +142,11 @@ type Bluetooth struct {
 
 type Voice struct {
 	WakeSound bool `json:"wake_sound"` // chime after the wake word
+	// NoSpeechBeep: the error beep (and red LED flash) when Home Assistant
+	// recognised no speech after the wake word ("stt-no-text-recognized").
+	// Off keeps that case silent, which suits a very sensitive wake word at
+	// night; other errors always beep.
+	NoSpeechBeep bool `json:"no_speech_beep"`
 	// WakeVote: with several clocks around, the one that heard the wake word
 	// best answers (claims over UDP 6054 to the clocks found by mDNS)
 	WakeVote bool `json:"wake_vote"`
@@ -156,6 +188,23 @@ type Voice struct {
 	// With music playing it also turns the music down for a few seconds when a
 	// wake word score starts to rise (clockd: dipFloor), for the second try.
 	WakeEasierPlaying bool `json:"wake_easier_playing"`
+	// WakeCustom: the entries in WakeThresholds replace the sensitivity's
+	// threshold for their wake word, in both directions (stricter or looser
+	// than the built-in value). Off (the default): the built-in values; the
+	// entries are kept but unused. cmd/clockd/wakesens.go decides.
+	WakeCustom bool `json:"wake_custom"`
+	// WakeThresholds: wake word model id -> threshold, MinWakeThreshold to
+	// MaxWakeThreshold in WakeThresholdStep steps, at most MaxWakeThresholds
+	// entries (checked when a config is saved). A removed model drops its
+	// entry. The map is replaced under the store's lock and never edited in
+	// place: the mic thread holds the copy an earlier Get() returned.
+	WakeThresholds map[string]float64 `json:"wake_thresholds"`
+	// WakeMinLevelDB: a wake word score that reaches its threshold is ignored
+	// when the microphones heard less than this, in dBFS before any
+	// processing (the loudest 50 ms of the last second; cmd/clockd/wakefloor.go).
+	// 0 = no floor (the default), else MinWakeLevelDB..0. It does not apply
+	// while the clock plays sound, nor on the vendor's microphone source.
+	WakeMinLevelDB float64 `json:"wake_min_level_db"`
 	// StartupSound is the tune played once after power-up ("" = none; ids in
 	// cmd/clockd/startup.go). Default: our own rising chord.
 	StartupSound string `json:"startup_sound"`
@@ -176,9 +225,42 @@ type Voice struct {
 	// in the web UI gets a play button; the newest few dozen are kept in
 	// <state>/clips).
 	AttemptClips bool `json:"attempt_clips"`
+	// ShowExchange: the Echo Dot 2's front page shows the last voice turn,
+	// what Home Assistant heard and what it answered (cmd/clockd/hero.go). The
+	// texts are kept in memory only; off, clockd keeps none of them at all.
+	ShowExchange bool `json:"show_exchange"`
+	// LogTexts writes what was said and what was answered (STT_END's text,
+	// INTENT_END's speech) into the Info log, for debugging voice turns. Off
+	// by default: only their length is logged. The log is on the device
+	// (the Echo Dot 2 keeps it on flash), so it is the user's choice.
+	LogTexts bool `json:"log_texts"`
+	// RoomLevel: the "Room sound level" sensor for Home Assistant (dBFS, the
+	// mean of the raw microphones over 5 s; cmd/clockd/roomlevel.go). Off by
+	// default: a new use of the microphones, so nothing is measured or sent
+	// until the user turns it on (here or through the HA switch).
+	RoomLevel bool `json:"room_level"`
+	// SoundEvents: the "Sound" event for Home Assistant (snoring, water
+	// running, a dog barking ...: the soundd helper's classifier on the raw
+	// microphones; cmd/clockd/soundevents.go). Off by default, like
+	// RoomLevel: nothing is listened for until the user turns it on.
+	SoundEvents bool `json:"sound_events"`
 }
 
 const DefaultStopCutoff = 0.3
+
+// Custom wake word thresholds (Voice.WakeThresholds, used while
+// Voice.WakeCustom is on): the range the web UI offers (scores bunch near 1;
+// Voice PE steps 1/255), their grid, and the most entries a config may hold.
+const (
+	MinWakeThreshold  = 0.50
+	MaxWakeThreshold  = 0.995
+	WakeThresholdStep = 0.005
+	MaxWakeThresholds = 32
+)
+
+// MinWakeLevelDB is the lowest wake word level floor (Voice.WakeMinLevelDB)
+// a config may hold: below it nothing a microphone hears is quieter.
+const MinWakeLevelDB = -80
 
 // MaxAlarmRepeats is the most re-rings an unanswered alarm may have
 // (Voice.AlarmRepeats); a file with more (or a negative number) gets the default.
@@ -399,6 +481,204 @@ type LEDs struct {
 	// SpeakNightLight: the night light pulses with the voice too while the
 	// clock speaks (needs Animate).
 	SpeakNightLight bool `json:"speak_night_light"`
+	// SpeakStyle is how the Echo Dot 2's ring shows the speaking state, from
+	// the same voice level the clock's four LEDs follow, each segment fully
+	// on or off: "steps" (the default; light from two opposite points, 2, 6
+	// or 10 segments), "dots" (every third segment, every other one, all),
+	// "voicebox" (two columns of five, top and bottom, as KITT's voice box)
+	// or "column" (one column over the whole ring, from the top down both
+	// sides). "" is "steps"; the styles before 1.9 (pulse, mirror, arcs) load
+	// as their nearest (LegacySpeakStyle). The clock's own LEDs and night
+	// light take the same frame whatever it is. Needs Animate.
+	SpeakStyle string `json:"speak_style"`
+	// SpeakPeak is how bright a lit segment of the speaking styles is, in %
+	// of the ring's top with the responding colour (10-100; 0 in an old
+	// file: DefaultSpeakPeak). The Echo Dot 2's ring only.
+	SpeakPeak int `json:"speak_peak"`
+	// ThinkStyle is how the ring shows the thinking state: "comet" (one soft
+	// comet going round; the default, "") or "scanner" (a block of two
+	// segments sweeping to and fro over the top arc). Needs Animate.
+	ThinkStyle string `json:"think_style"`
+	// The Echo Dot 2's ring only: the colours of its four states the clock's
+	// four LEDs have no setting for, each a "#rrggbb" colour (ValidRingColour:
+	// not "", not the classic sets; a file that says nothing else, or nothing,
+	// gives the defaults, the colours the ring had before these settings). To
+	// have no light in one of them, HiddenStates switches the state off.
+	Error string `json:"error"` // the error flash
+	Lost  string `json:"lost"`  // Home Assistant unreachable (the clock's face shows its hint)
+	Setup string `json:"setup"` // the setup hotspot is on
+	// Volume is the colour of the volume cue: the speaker's volume as an arc
+	// from the top of the ring, for a moment after the volume changes (the
+	// Dot's buttons, the web page, Home Assistant).
+	Volume string `json:"volume"`
+	// HiddenStates are the ring states that do not light the ring, by the name
+	// the status gives them (RingStates); the ring shows what it would if
+	// the state were not on. Empty: every state lights it.
+	HiddenStates []string `json:"hidden_states"`
+}
+
+// The Echo Dot 2's speaking styles (LEDs.SpeakStyle).
+const (
+	SpeakStyleSteps    = "steps"    // light from two opposite points: 2, 6, 10 segments
+	SpeakStyleDots     = "dots"     // every third segment, every other one, all
+	SpeakStyleVoicebox = "voicebox" // two columns of five, top and bottom
+	SpeakStyleColumn   = "column"   // one column over the whole ring
+)
+
+// DefaultSpeakPeak is LEDs.SpeakPeak's default, in %.
+const DefaultSpeakPeak = 60
+
+// The ring's thinking styles (LEDs.ThinkStyle).
+const (
+	ThinkStyleComet   = "comet"
+	ThinkStyleScanner = "scanner"
+)
+
+// ValidSpeakStyle reports whether s is a speaking style of the ring.
+func ValidSpeakStyle(s string) bool {
+	switch s {
+	case SpeakStyleSteps, SpeakStyleDots, SpeakStyleVoicebox, SpeakStyleColumn:
+		return true
+	}
+	return false
+}
+
+// LegacySpeakStyle is the style a speaking style from before 1.9 became:
+// the soft styles gave way to stepped ones (each segment on or off). ok is
+// false for anything else.
+func LegacySpeakStyle(s string) (style string, ok bool) {
+	switch s {
+	case "pulse": // the whole ring: the one that ends on the whole ring
+		return SpeakStyleDots, true
+	case "mirror": // from two opposite points
+		return SpeakStyleSteps, true
+	case "arcs": // the clock's columns
+		return SpeakStyleVoicebox, true
+	}
+	return "", false
+}
+
+// ValidThinkStyle reports whether s is a thinking style of the ring.
+func ValidThinkStyle(s string) bool { return s == ThinkStyleComet || s == ThinkStyleScanner }
+
+// ValidSpeakPeak reports whether p is a SpeakPeak (in %).
+func ValidSpeakPeak(p int) bool { return p >= 10 && p <= 100 }
+
+// SpeakPeakShare is SpeakPeak as a share (0.1-1); one the file never had
+// (a config built without Load) is the default.
+func (l LEDs) SpeakPeakShare() float64 {
+	if !ValidSpeakPeak(l.SpeakPeak) {
+		return DefaultSpeakPeak / 100.0
+	}
+	return float64(l.SpeakPeak) / 100
+}
+
+// RingStates are the Echo Dot 2's ring states a setting can switch off, by
+// the name the status and the log give them (ledStateName): the ones the
+// "Light ring" card has a row for.
+var RingStates = [...]string{"listening", "thinking", "speaking", "muted", "ringing", "error", "lost", "setup", "volume"}
+
+// ValidRingState reports whether s is one of RingStates.
+func ValidRingState(s string) bool {
+	for _, r := range RingStates {
+		if r == s {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidHiddenStates reports whether every name is a ring state.
+func ValidHiddenStates(list []string) error {
+	for _, s := range list {
+		if !ValidRingState(s) {
+			return fmt.Errorf("unknown ring state %q", s)
+		}
+	}
+	return nil
+}
+
+// ValidRingColour reports whether s is a colour of the ring's own states
+// (LEDs.Error, Lost, Setup, Volume): a "#rrggbb" colour. Not "": a save
+// through the config API takes that as the default, and those states are
+// switched off with HiddenStates, not by a colour.
+func ValidRingColour(s string) bool {
+	return s != "" && ValidColour(s) && s[0] == '#'
+}
+
+// MaxLabelRunes is how long the device label may be (Config.Label).
+const MaxLabelRunes = 32
+
+// ValidLabel reports whether s is a device label a save takes (ApplyConfig
+// trims it first; Load drops one that fails): at most MaxLabelRunes
+// characters, no "=" (the picker's mDNS TXT record is key=value, and the
+// usual tools read a second "=" as another pair), and no control or format
+// character (U+0000..U+001F, U+007F..U+009F, bidi overrides, zero-width
+// spaces: invisible, and a line break would break every TXT listing). The
+// limit also keeps "label=<label>" under DNS-SD's 255 bytes per string
+// (32 x 4-byte runes). Everything else is fine: any language, digits,
+// punctuation, emoji.
+func ValidLabel(s string) error {
+	if n := utf8.RuneCountInString(s); n > MaxLabelRunes {
+		return fmt.Errorf("the device label must be at most %d characters, not %d", MaxLabelRunes, n)
+	}
+	for _, r := range s {
+		switch {
+		case r == '=':
+			return errors.New("the device label must not contain \"=\"")
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			return fmt.Errorf("the device label must not contain invisible or control characters (U+%04X)", r)
+		}
+	}
+	return nil
+}
+
+// FillRingColours sets the ring's own colours (Error, Lost, Setup, Volume)
+// that are unset or not a colour to their defaults: a file from before the
+// settings, or a typo in one.
+func (l *LEDs) FillRingColours() {
+	err, lost, setup, volume := DefaultRingColours()
+	for _, c := range []struct {
+		v   *string
+		def string
+	}{{&l.Error, err}, {&l.Lost, lost}, {&l.Setup, setup}, {&l.Volume, volume}} {
+		if !ValidRingColour(*c.v) {
+			*c.v = c.def
+		}
+	}
+}
+
+// CheckRingColours is the config API's check of the ring's own colours: unset
+// ("": a page or a backup that does not know the setting yet) takes the
+// default; anything else but a colour is refused.
+func (l *LEDs) CheckRingColours() error {
+	err, lost, setup, volume := DefaultRingColours()
+	for _, c := range []struct {
+		name string
+		v    *string
+		def  string
+	}{{"error", &l.Error, err}, {"lost", &l.Lost, lost}, {"setup", &l.Setup, setup}, {"volume", &l.Volume, volume}} {
+		switch {
+		case *c.v == "":
+			*c.v = c.def
+		case !ValidRingColour(*c.v):
+			return fmt.Errorf("bad ring %s colour %q", c.name, *c.v)
+		}
+	}
+	return nil
+}
+
+// Hides reports whether the ring state s (a RingStates name) is switched off.
+func (l LEDs) Hides(s string) bool { return listed(l.HiddenStates, s) }
+
+// listed reports whether s is in list.
+func listed(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidColour reports whether s is a valid LEDs colour.
@@ -490,10 +770,82 @@ type Display struct {
 	Eyes bool `json:"eyes"`
 	// StartupAnimation plays the original luna teaser once when clockd starts.
 	StartupAnimation bool `json:"startup_animation"`
+	// DigitAnim is what the big digits do when the time changes: one of
+	// DigitAnims (DigitAnimOff: they simply switch; cmd/clockd/digitanim.go).
+	DigitAnim string `json:"digit_anim"`
+	// DigitAnimSpeed is the pace of that animation in ms per step: 80-400 in
+	// steps of AnimSpeedPass.
+	DigitAnimSpeed int `json:"digit_anim_speed"`
 	// HALostHint shows that Home Assistant is unreachable: "off", "icon"
 	// (warning icon), "icon_blink", "small" ("--" instead of the temperature)
 	// or "message" (scrolls "no home assistant" once a minute).
 	HALostHint string `json:"ha_lost_hint"`
+	// TimerOnFace shows a running voice timer's time left on the small digits
+	// in place of the temperature, minutes rounded up as the sleep timer's,
+	// the last minute counting seconds; a voice timer wins over the sleep
+	// timer (cmd/clockd/face.go).
+	TimerOnFace bool `json:"timer_on_face"`
+	// TimerTick is the sign that a timer's minutes are counting (the
+	// minute count itself changes only once a minute): "minus" (the sign
+	// in front of the minutes ticks once a second, default), "blink" (the
+	// minutes go out briefly every 2 s), "bar" (the weekday marks shrink as
+	// the time runs out) or "off".
+	TimerTick string `json:"timer_tick"`
+}
+
+// The digit-change styles (Display.DigitAnim) as the settings offer them,
+// Off first: the clock's face shows them in this order (cmd/clockd/digitanim.go).
+const (
+	DigitAnimOff    = "off"
+	DigitAnimSlide  = "slide"
+	DigitAnimGlitch = "glitch"
+	DigitAnimMorph  = "morph"
+	DigitAnimDraw   = "draw"
+	DigitAnimRoll   = "roll"
+	DigitAnimFall   = "fall"
+	DigitAnimWipe   = "wipe"
+	DigitAnimBlink  = "blink"
+)
+
+// DigitAnims lists the styles, Off first.
+var DigitAnims = []string{DigitAnimOff, DigitAnimSlide, DigitAnimGlitch, DigitAnimMorph, DigitAnimDraw,
+	DigitAnimRoll, DigitAnimFall, DigitAnimWipe, DigitAnimBlink}
+
+// ValidDigitAnim reports whether s names a digit-change style.
+func ValidDigitAnim(s string) bool {
+	for _, a := range DigitAnims {
+		if a == s {
+			return true
+		}
+	}
+	return false
+}
+
+// The pace of a digit-change animation (Display.DigitAnimSpeed), ms per
+// step: a whole number of the face's passes (it draws one every
+// AnimSpeedPass ms), so that each step is really shown, within
+// AnimSpeedMin..AnimSpeedMax.
+const (
+	AnimSpeedPass    = 40
+	AnimSpeedMin     = 80
+	AnimSpeedMax     = 400
+	DefaultAnimSpeed = 120
+)
+
+// ValidAnimSpeed reports whether v is an animation speed as the face uses it.
+func ValidAnimSpeed(v int) bool {
+	return v >= AnimSpeedMin && v <= AnimSpeedMax && v%AnimSpeedPass == 0
+}
+
+// AnimSpeed is v as an animation speed: the unset value (0: a file from
+// before the setting) is the default, a value between two passes rounds to
+// the nearer, and one out of range is clamped.
+func AnimSpeed(v int) int {
+	if v <= 0 {
+		return DefaultAnimSpeed
+	}
+	v = (v + AnimSpeedPass/2) / AnimSpeedPass * AnimSpeedPass
+	return max(AnimSpeedMin, min(AnimSpeedMax, v))
 }
 
 func Defaults() Config {
@@ -501,22 +853,60 @@ func Defaults() Config {
 		TimeSource:         TimeHomeAssistant,
 		NTPIntervalMinutes: 60,
 		WakeWords:          []string{"okay_nabu"},
-		Display:            Display{Enabled: true, Brightness: 10, Clock24h: true, ColonBlink: true, AutoBrightness: true, ScrollMs: 250, BrightnessMin: 1, Eyes: false, StartupAnimation: true, HALostHint: "icon"},
-		Voice:              Voice{WakeSound: true, WakeVote: true, StopWord: true, StopCutoff: DefaultStopCutoff, AlarmSound: "gentle", SnoozeMinutes: 10, AlarmRepeats: 2, AlarmSpeechEvery: DefaultAlarmSpeechEvery, AlarmProfiles: []AlarmProfile{}, WakeSensitivity: "slight", WakeEasierPlaying: true, StartupSound: "arpeggio", MicSource: "webrtc", AttemptClips: true, Shush: false},
+		Display:            Display{Enabled: true, Brightness: 10, Clock24h: true, ColonBlink: true, AutoBrightness: true, ScrollMs: 250, BrightnessMin: 1, Eyes: false, StartupAnimation: true, DigitAnim: DigitAnimOff, DigitAnimSpeed: DefaultAnimSpeed, HALostHint: "icon", TimerOnFace: true, TimerTick: "minus"},
+		Voice:              Voice{WakeSound: true, NoSpeechBeep: true, WakeVote: true, StopWord: true, StopCutoff: DefaultStopCutoff, AlarmSound: "gentle", SnoozeMinutes: 10, AlarmRepeats: 2, AlarmSpeechEvery: DefaultAlarmSpeechEvery, AlarmProfiles: []AlarmProfile{}, WakeSensitivity: "slight", WakeEasierPlaying: true, StartupSound: "arpeggio", MicSource: "webrtc", AttemptClips: true, Shush: false, ShowExchange: true},
 		LEDs:               DefaultLEDs(),
 		Sendspin:           Sendspin{Enabled: true, ShowNowPlaying: true},
 		Chime:              Chime{Volume: 40, Quiet: "night", QuietStart: "22:00", QuietEnd: "08:00", NotWhilePlaying: true},
 		Radio:              Radio{Region: "europe", Reception: "normal"},
 		DND:                DND{Schedule: "none", Start: "22:00", End: "07:00"},
+		LineOut:            LineOut{Channels: LineOutStereo},
 		Night: Night{Start: "22:00", End: "07:00", Schedule: "times", Display: "dim", DisplayBrightness: 1,
 			NightLight: "dark", NightLightLevel: 40, FadeMinutes: 2, DarkLevel: 5},
+	}
+}
+
+// settleDigitAnim settles the digit-change animation of a loaded file
+// (data is the file as it was): unknown or unset is off. The feature's
+// earlier keys, slide_digits and slide_speed (1.8.10 while it was being
+// built; never released), carry over.
+func (s *Store) settleDigitAnim(data []byte) {
+	var old struct {
+		Display struct {
+			SlideDigits    bool    `json:"slide_digits"`
+			SlideSpeed     int     `json:"slide_speed"`
+			DigitAnim      *string `json:"digit_anim"`
+			DigitAnimSpeed *int    `json:"digit_anim_speed"`
+		} `json:"display"`
+	}
+	_ = json.Unmarshal(data, &old)
+	if old.Display.SlideDigits && old.Display.DigitAnim == nil {
+		s.cfg.Display.DigitAnim = DigitAnimSlide // the file has no style of its own
+	}
+	if !ValidDigitAnim(s.cfg.Display.DigitAnim) {
+		s.cfg.Display.DigitAnim = DigitAnimOff
+	}
+	if old.Display.DigitAnimSpeed == nil && old.Display.SlideSpeed != 0 {
+		s.cfg.Display.DigitAnimSpeed = old.Display.SlideSpeed // the file has no key of its own (the default is already in)
 	}
 }
 
 func DefaultLEDs() LEDs {
 	// white (dim while answering) rather than the vendor's classic colours;
 	// the night light follows the voice
-	return LEDs{Brightness: 100, Animate: true, Listening: "#ffffff", Thinking: "#ffffff", Responding: "#333333", Muted: "", Ringing: "#ffffff", SpeakNightLight: true}
+	l := LEDs{Brightness: 100, Animate: true, Listening: "#ffffff", Thinking: "#ffffff", Responding: "#333333", Muted: "", Ringing: "#ffffff", SpeakNightLight: true, SpeakStyle: SpeakStyleSteps, SpeakPeak: DefaultSpeakPeak, ThinkStyle: ThinkStyleComet, HiddenStates: []string{}}
+	// the ring's own four: three as the ring showed them before they were
+	// settings, and the volume cue in white (a colour of its own, not the
+	// listening white, so the cue can be told from a turn's light)
+	l.Error, l.Lost, l.Setup, l.Volume = DefaultRingColours()
+	return l
+}
+
+// DefaultRingColours are the ring's error, lost, setup and volume colours:
+// red, white, the classic blue (hw.ClassicColours' first, which the ring
+// showed) and white.
+func DefaultRingColours() (errColour, lostColour, setupColour, volumeColour string) {
+	return "#ff0000", "#ffffff", "#0000ff", "#ffffff"
 }
 
 // Store loads and saves a Config file.
@@ -557,6 +947,8 @@ func Load(path string) (*Store, error) {
 	if s.cfg.Display.BrightnessMin < 1 || s.cfg.Display.BrightnessMin > 16 {
 		s.cfg.Display.BrightnessMin = 1
 	}
+	s.settleDigitAnim(data)
+	s.cfg.Display.DigitAnimSpeed = AnimSpeed(s.cfg.Display.DigitAnimSpeed) // unset, between passes or out of range
 	if s.cfg.LEDs.Brightness < 0 || s.cfg.LEDs.Brightness > 100 {
 		s.cfg.LEDs.Brightness = 100
 	}
@@ -566,11 +958,43 @@ func Load(path string) (*Store, error) {
 			*c = ""
 		}
 	}
+	if st, ok := LegacySpeakStyle(s.cfg.LEDs.SpeakStyle); ok {
+		s.cfg.LEDs.SpeakStyle = st // a style from before 1.9
+	}
+	if !ValidSpeakStyle(s.cfg.LEDs.SpeakStyle) {
+		s.cfg.LEDs.SpeakStyle = SpeakStyleSteps // unset in an old file, or unknown
+	}
+	if !ValidSpeakPeak(s.cfg.LEDs.SpeakPeak) {
+		s.cfg.LEDs.SpeakPeak = DefaultSpeakPeak
+	}
+	if !ValidThinkStyle(s.cfg.LEDs.ThinkStyle) {
+		s.cfg.LEDs.ThinkStyle = ThinkStyleComet
+	}
+	if !ValidLineOutChannels(s.cfg.LineOut.Channels) {
+		s.cfg.LineOut.Channels = LineOutStereo // unset in an old file, or unknown
+	}
+	// the ring's own colours: unset in an old file or unknown, they load as the
+	// default; hidden states this clockd does not know the name of, and a name
+	// twice, are dropped
+	s.cfg.LEDs.FillRingColours()
+	kept := s.cfg.LEDs.HiddenStates[:0]
+	for _, h := range s.cfg.LEDs.HiddenStates {
+		if ValidRingState(h) && !listed(kept, h) {
+			kept = append(kept, h)
+		}
+	}
+	if kept == nil {
+		kept = []string{} // the file said nothing: an empty list, not null, in the status and the API
+	}
+	s.cfg.LEDs.HiddenStates = kept
 	if s.cfg.Night.DarkLevel < 1 || s.cfg.Night.DarkLevel > 50 {
 		s.cfg.Night.DarkLevel = 5
 	}
 	if s.cfg.Voice.AlarmRepeats < 0 || s.cfg.Voice.AlarmRepeats > MaxAlarmRepeats {
 		s.cfg.Voice.AlarmRepeats = 2
+	}
+	if f := s.cfg.Voice.WakeMinLevelDB; f < MinWakeLevelDB || f > 0 {
+		s.cfg.Voice.WakeMinLevelDB = 0 // a hand-edited value out of range: no floor, as a save would refuse it
 	}
 	if e := s.cfg.Voice.AlarmSpeechEvery; e < alarms.SpeechEveryMin || e > alarms.SpeechEveryMax {
 		s.cfg.Voice.AlarmSpeechEvery = DefaultAlarmSpeechEvery // unset in an old file, or out of range
@@ -589,6 +1013,12 @@ func Load(path string) (*Store, error) {
 	case TimeHomeAssistant, TimeNTP, TimeBoth, TimeNone:
 	default:
 		s.cfg.TimeSource = TimeHomeAssistant
+	}
+	// the device label: trimmed as a save would; one a hand-edited file got
+	// wrong is dropped, not advertised (it rides in the picker's TXT record)
+	s.cfg.Label = strings.TrimSpace(s.cfg.Label)
+	if ValidLabel(s.cfg.Label) != nil {
+		s.cfg.Label = ""
 	}
 	return s, s.save()
 }

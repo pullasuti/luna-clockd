@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"lenovo-satellite/internal/board"
 )
 
 // CtrlSocket is where the vendor wpa_supplicant listens on these clocks. The
@@ -17,6 +19,24 @@ import (
 // the socket init made for the service ("socket wpa_wlan0 dgram 660 wifi wifi"),
 // so nothing is ever created under /data/wifi. Same on retail 1.52 and eng 1.56.
 const CtrlSocket = "/dev/socket/wpa_wlan0"
+
+// DotCtrlSocket is the Echo Dot 2's: techo5-dot starts its own wpa_supplicant
+// (Alpine's) on wlan0 with ctrl_interface=/run/wpa (its techo5-net), so the
+// socket is /run/wpa/wlan0. The clock's does not exist there: the status
+// poller dialed it every 30 s and wrapped the dial error each time, which is
+// where the Dot's 2026-12-04 crash was (docs/halo-crash.md in the halo repo).
+const DotCtrlSocket = "/run/wpa/wlan0"
+
+// current is the board (tests stand in for it).
+var current = board.Current
+
+// socket is this board's control socket.
+func socket(k board.Kind) string {
+	if k == board.Biscuit {
+		return DotCtrlSocket
+	}
+	return CtrlSocket
+}
 
 // Event is an unsolicited message from wpa_supplicant ("<3>CTRL-EVENT-...").
 // Attached is our own: the client (re)attached, events before it may be missed.
@@ -84,7 +104,7 @@ var ctrlSeq atomic.Int32
 func (c *Ctrl) dial() error {
 	server := c.Server
 	if server == "" {
-		server = CtrlSocket
+		server = socket(current())
 	}
 	local := c.Local
 	if local == "" {

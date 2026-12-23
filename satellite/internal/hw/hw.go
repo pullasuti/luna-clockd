@@ -37,9 +37,7 @@ func ReadKeys(ctx context.Context, dev string, fn func(KeyEvent)) error {
 	}
 	stop := context.AfterFunc(ctx, func() { f.Close() })
 	defer stop()
-	// struct input_event on 64-bit: timeval (16) + type (2) + code (2) + value (4)
-	const size = 24
-	buf := make([]byte, size*16)
+	buf := make([]byte, eventSize*16)
 	for {
 		n, err := f.Read(buf)
 		if err != nil {
@@ -48,16 +46,29 @@ func ReadKeys(ctx context.Context, dev string, fn func(KeyEvent)) error {
 			}
 			return err
 		}
-		for off := 0; off+size <= n; off += size {
-			typ := binary.LittleEndian.Uint16(buf[off+16:])
-			if typ != 1 { // EV_KEY
-				continue
-			}
-			fn(KeyEvent{
-				Code:  binary.LittleEndian.Uint16(buf[off+18:]),
-				Value: int32(binary.LittleEndian.Uint32(buf[off+20:])),
-			})
+		keyEvents(buf[:n], fn)
+	}
+}
+
+// struct input_event: timeval (two longs: 16 bytes on a 64-bit kernel, 8 on a
+// 32-bit one such as the Echo Dot's) + type (2) + code (2) + value (4).
+const eventSize = int(unsafe.Sizeof(unix.Timeval{})) + 8
+
+// keyEvents decodes the whole input_events in buf and hands the EV_KEY ones to fn.
+func keyEvents(buf []byte, fn func(KeyEvent)) {
+	keyEventsIn(int(unsafe.Sizeof(unix.Timeval{})), buf, fn)
+}
+
+// keyEventsIn is keyEvents for records whose timeval is tv bytes.
+func keyEventsIn(tv int, buf []byte, fn func(KeyEvent)) {
+	for off := 0; off+tv+8 <= len(buf); off += tv + 8 {
+		if binary.LittleEndian.Uint16(buf[off+tv:]) != 1 { // EV_KEY
+			continue
 		}
+		fn(KeyEvent{
+			Code:  binary.LittleEndian.Uint16(buf[off+tv+2:]),
+			Value: int32(binary.LittleEndian.Uint32(buf[off+tv+4:])),
+		})
 	}
 }
 
@@ -69,8 +80,9 @@ func KeyDown(dev string, code uint16) (bool, error) {
 	}
 	defer f.Close()
 	var bits [96]byte // KEY_MAX 0x2ff -> 768 bits
-	// EVIOCGKEY(len) = _IOC(_IOC_READ, 'E', 0x18, len)
-	req := uintptr(2<<30 | len(bits)<<16 | 'E'<<8 | 0x18)
+	// EVIOCGKEY(len) = _IOC(_IOC_READ, 'E', 0x18, len); 32-bit ARM (EABI) and
+	// aarch64 share the generic _IOC layout. uintptr: the direction is bit 31.
+	req := uintptr(2)<<30 | uintptr(len(bits))<<16 | uintptr('E')<<8 | 0x18
 	if _, _, e := unix.Syscall(unix.SYS_IOCTL, f.Fd(), req, uintptr(unsafe.Pointer(&bits[0]))); e != 0 {
 		return false, e
 	}

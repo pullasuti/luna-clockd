@@ -13,7 +13,8 @@ bundle embedded in the clockd binary.
 
 Helper programs (static aarch64 binaries, built with zig from the sources
 below by the scripts in satellite/tools/ of the clockd repository; every one
-links musl libc from zig 0.16.0):
+links musl libc from zig 0.16.0). The Echo Dot 2's package carries aec/apmd
+only, the same sources built for 32-bit ARM (tools/aec/build-apmd.sh --armv7):
 
   bin/busybox         BusyBox 1.38.0, GPL-2.0-only           busybox-LICENSE.txt
                       unmodified; our build configuration is in
@@ -41,6 +42,25 @@ links musl libc from zig 0.16.0):
                       LLVM libc++, libc++abi, libunwind      libcxx-LICENSE.txt
                       (Apache-2.0 WITH LLVM-exception)       libcxxabi-LICENSE.txt
                                                              libunwind-LICENSE.txt
+  bin/soundd          our soundd.cpp (GPL-3.0-or-later, part of clockd; the
+                      sound events), linked with
+                      TensorFlow Lite 2.20.0, Apache-2.0     tensorflow-LICENSE.txt
+                      and what its CMake build fetches:
+                      cpuinfo, BSD-2-Clause                  cpuinfo-LICENSE.txt
+                      ruy, Apache-2.0                        ruy-LICENSE.txt
+                      gemmlowp, Apache-2.0                   gemmlowp-LICENSE.txt
+                      Ooura FFT (fft2d), its own permissive  fft2d-readme.txt
+                      license (Copyright Takuya OOURA)
+                      FlatBuffers, Apache-2.0                flatbuffers-LICENSE.txt
+                      Eigen (headers, EIGEN_MPL2_ONLY),      eigen-MPL-2.0.txt
+                      MPL-2.0: unmodified headers, source at
+                      https://gitlab.com/libeigen/eigen
+                      commit 4c38131a16803130b66266a912029504f2cf23cd
+                      (pinned in TFLite's
+                      tools/cmake/modules/eigen.cmake)
+                      ml_dtypes (headers), Apache-2.0        ml_dtypes-LICENSE.txt
+                      Abseil (TFLite's pinned commit),       abseil-cpp-LICENSE.txt
+                      Apache-2.0
   all of the above    musl libc (MIT)                        musl-COPYRIGHT.txt
 
 Optional tools (not in the package; install-clock.sh --tools):
@@ -53,6 +73,12 @@ collection, Copyright 2024-2026 Open Home Foundation, Apache-2.0
 (https://github.com/esphome/micro-wake-word-models), unmodified.
                                                              micro-wake-word-models-LICENSE.txt
                                                              micro-wake-word-models-NOTICE.txt
+
+Sound model (aec/yamnet.tflite, for bin/soundd): YAMNet, Google's TF Hub
+"yamnet/classification/tflite/1", Apache-2.0 (the Apache-2.0 text is
+tensorflow-LICENSE.txt), unmodified. The 521 class names in it (and the ones
+clockd checks) come from the AudioSet ontology, Google Inc., CC BY-SA 4.0,
+https://research.google.com/audioset/ (https://github.com/audioset/ontology).
 
 Data embedded in the clockd binary:
 
@@ -67,6 +93,14 @@ Data embedded in the clockd binary:
                       sha256 427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285
                       (118 certificates; refreshed and checked by
                       satellite/internal/certs/update.sh)
+
+Code adapted into clockd (EchoLocal, MIT License,
+  Copyright (c) 2026 Yuri Gelfand,               echolocal-LICENSE.txt
+  https://github.com/ygelfand/echolocal):
+  satellite/internal/output/dot.go   the Echo Dot 2's speaker mixer
+                      sequence (the vendor HAL's, as EchoLocal
+                      recorded it) and its speaker volume curve;
+                      marked at the code
 
 Source code
 -----------
@@ -83,6 +117,13 @@ The exact upstream sources (sha256 as checked by the build scripts):
     commit d0569cfa50c1858ee279d77b3fc8870be6902441
   abseil-cpp-20240722.0.tar.gz  https://github.com/abseil/abseil-cpp/releases/download/20240722.0/abseil-cpp-20240722.0.tar.gz
     f50e5ac311a81382da7fa75b97310e4b9006474f9560ac46f54a9967f07d4ae3
+  tensorflow v2.20.0        https://github.com/tensorflow/tensorflow (tag v2.20.0,
+    commit 72fbba3d20f4616d7312b5e2b7f79daf6e82f2fa; its dependencies at the
+    commits its tensorflow/lite/tools/cmake/modules/*.cmake pin)
+  lite-model_yamnet_classification_tflite_1.tflite
+    https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/audio_classification/android/lite-model_yamnet_classification_tflite_1.tflite
+    10c95ea3eb9a7bb4cb8bddf6feb023250381008177ac162ce169694d05c317de
+    (pinned in satellite/tools/soundd/fetch-model.sh)
   musl, libc++, libc++abi, libunwind: as bundled in zig 0.16.0
     https://ziglang.org/download/
   cacert.pem                https://curl.se/ca/cacert.pem

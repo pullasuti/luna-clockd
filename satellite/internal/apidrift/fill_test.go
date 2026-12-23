@@ -50,7 +50,16 @@ func fill(t reflect.Type, path string, seed int) reflect.Value {
 		return v
 	case reflect.Map:
 		v := reflect.MakeMap(t)
-		v.SetMapIndex(fill(t.Key(), path+".key", seed), fill(t.Elem(), path+".val", seed))
+		// a string key carries no dots: the TUI flattens the settings object
+		// into dotted keys and back (client.go flatten/nest), so a dot in a
+		// key would not survive that round trip. The config's one map
+		// (Voice.WakeThresholds) is keyed by wake word model ids, which the
+		// upload's name rule keeps free of dots (cmd/clockd modelID).
+		key := fill(t.Key(), path+".key", seed)
+		if t.Key().Kind() == reflect.String {
+			key = reflect.ValueOf(fmt.Sprintf("key_%d", seed)).Convert(t.Key())
+		}
+		v.SetMapIndex(key, fill(t.Elem(), path+".val", seed))
 		return v
 	case reflect.Ptr:
 		v := reflect.New(t.Elem())

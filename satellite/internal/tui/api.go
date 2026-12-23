@@ -1,6 +1,9 @@
 package tui
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // What clockd's API returns, as far as the TUI reads it (unknown fields are
 // ignored; the web UI's index.html and cmd/clockd/webui.go are the truth).
@@ -9,6 +12,7 @@ import "encoding/json"
 type Status struct {
 	Version           string      `json:"version"`
 	LocalTime         string      `json:"local_time"` // "2006-01-02 15:04:05 MST"
+	UTCOffset         *int        `json:"utc_offset"` // seconds east of UTC (clockd 1.8.16+)
 	Timezone          string      `json:"timezone"`
 	TimezoneKnown     bool        `json:"timezone_known"`
 	TimeSource        string      `json:"time_source"`
@@ -200,6 +204,9 @@ type Next struct {
 }
 
 // Peer is a clock on the network (GET /api/clocks); the first one is self.
+// Label is the user's name for the device ("" = none) and Kind "clock" or
+// "dot" (clockd 1.9+; older servers send neither: Shown and KindName fall
+// back as the server does).
 type Peer struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -207,6 +214,27 @@ type Peer struct {
 	URL     string `json:"url"`
 	Self    bool   `json:"self"`
 	Online  bool   `json:"online"`
+	Label   string `json:"label"`
+	Kind    string `json:"kind"`
+}
+
+// Shown is what the picker calls the clock: its label, else its name.
+func (p Peer) Shown() string {
+	if p.Label != "" {
+		return p.Label
+	}
+	return p.Name
+}
+
+// KindName is the kind in words: "Clock" or "Echo Dot". From the server's
+// kind, else (clockd 1.8.x) from the id: the Echo Dots are "halo-<mac>".
+func (p Peer) KindName() string {
+	switch {
+	case p.Kind == "dot", p.Kind == "" && strings.HasPrefix(p.ID, "halo-"):
+		return "Echo Dot"
+	default:
+		return "Clock"
+	}
 }
 
 // Methods says which logins the clock allows (GET /api/auth/methods).

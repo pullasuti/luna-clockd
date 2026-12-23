@@ -18,6 +18,9 @@ func TestMain(m *testing.M) {
 	}
 	const hop = 160
 	os.Stdout.WriteString("ok 160\n")
+	if os.Getenv("LOCALMIC_FAKE_HELPER") == "die" { // greets, then dies
+		os.Exit(1)
+	}
 	in, out := make([]byte, 4*hop), make([]byte, 2*hop)
 	for {
 		if _, err := io.ReadFull(os.Stdin, in); err != nil {

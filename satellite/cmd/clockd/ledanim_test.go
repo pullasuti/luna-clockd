@@ -1,9 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"fmt"
+	"hash/fnv"
+	"log/slog"
 	"math"
+	"strings"
 	"testing"
 	"time"
+
+	"lenovo-satellite/internal/board"
+	"lenovo-satellite/internal/config"
+	"lenovo-satellite/internal/output"
 )
 
 // The web UI repeats noise(); these values come from its JavaScript version
@@ -89,5 +98,98 @@ func TestSpeechEnvelopeSpreads(t *testing.T) {
 	}
 	if both > 40 {
 		t.Errorf("all four near full in %d of 200 frames", both)
+	}
+}
+
+// The clock's speaking output, pinned against the ring's speaking styles
+// (LEDs.SpeakStyle): whatever the setting is, the four status LEDs and the
+// night light get the same frame from speakLevels. The frames are what
+// updateLEDs writes for ledSpeaking (the responding colour scaled by the four
+// levels; the night light follows the middle two), here the imitation at
+// fixed times and the envelope of a playing answer; updateLEDs itself runs
+// on the clock in the speaking state under every style.
+func TestClockSpeakFramePinned(t *testing.T) {
+	frames := func(style string) string {
+		d := statusDaemon(t, board.Luna)
+		d.out = output.New(d.log)
+		d.cfg.Update(func(c *config.Config) { c.LEDs.Animate, c.LEDs.SpeakNightLight, c.LEDs.SpeakStyle = true, true, style })
+		var s string
+		for ms := 0; ms <= 1200; ms += 40 {
+			l := d.speakLevels(time.Duration(at(ms).UnixNano())) // nothing plays: the imitation
+			c := ledColours(d.cfg.Get().LEDs.Responding)
+			for i := range c {
+				c[i] = c[i].Scale(l[i])
+			}
+			s += fmt.Sprintf("%d %v %v %.3f\n", ms, c, [4]float64{math.Round(l[0]*1000) / 1000, math.Round(l[1]*1000) / 1000, math.Round(l[2]*1000) / 1000, math.Round(l[3]*1000) / 1000}, (l[1]+l[2])/2)
+		}
+		var e speechEnv
+		for i := 0; i < 100; i++ { // 4 s of a playing answer
+			for _, v := range e.frame(true, float32(0.3*(0.5+0.5*math.Sin(float64(i)*0.9))), [4]float64{}) {
+				s += fmt.Sprintf("%.4f ", v) // rounded: the last bits of the math may differ between builds
+			}
+			s += "\n"
+		}
+		return s
+	}
+	ref := frames("")
+	for _, style := range []string{config.SpeakStyleSteps, config.SpeakStyleDots, config.SpeakStyleVoicebox, config.SpeakStyleColumn} {
+		if got := frames(style); got != ref {
+			t.Errorf("style %q: the clock's speaking frames differ from the default's", style)
+		}
+	}
+	h := fnv.New32a()
+	h.Write([]byte(ref))
+	if got := h.Sum32(); got != 0x7f27adaa {
+		t.Errorf("the clock's speaking frames changed: fnv %08x, want 7f27adaa", got)
+	}
+	// what the pin holds, in numbers: the imitation at 0 and 1 s (the four
+	// LEDs #333333 scaled), and a silent answer at the LEDs' floor
+	d := statusDaemon(t, board.Luna)
+	d.out = output.New(d.log)
+	for ms, want := range map[int]string{
+		0:    "[{25 25 25} {3 3 3} {3 3 3} {25 25 25}]",
+		1000: "[{24 24 24} {30 30 30} {30 30 30} {24 24 24}]",
+	} {
+		l := d.speakLevels(time.Duration(at(ms).UnixNano()))
+		c := ledColours(d.cfg.Get().LEDs.Responding)
+		for i := range c {
+			c[i] = c[i].Scale(l[i])
+		}
+		if got := fmt.Sprint(c); got != want {
+			t.Errorf("the imitation at %d ms: %s, want %s", ms, got, want)
+		}
+	}
+	v := d.out.Play(output.NewSamples(make([]float32, 4800), 1), 1, "voice")
+	var l [4]float64
+	for i := 0; i < 20; i++ {
+		l = d.speakLevels(time.Duration(at(0).UnixNano()))
+	}
+	if got := fmt.Sprint(ledColours(d.cfg.Get().LEDs.Responding)[1].Scale(l[1])); got != "{3 3 3}" {
+		t.Errorf("a silent answer: the middle LED %s, want #333333 at the floor 0.06 ({3 3 3})", got)
+	}
+	d.out.Stop(v)
+	// updateLEDs on the clock, in the speaking state, under every style: the
+	// write is attempted (it fails here: no sysfs) and nothing else happens
+	for _, style := range []string{config.SpeakStyleSteps, config.SpeakStyleDots, config.SpeakStyleVoicebox, config.SpeakStyleColumn} {
+		var buf bytes.Buffer
+		d := statusDaemon(t, board.Luna)
+		d.out = output.New(d.log)
+		d.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		d.cfg.Update(func(c *config.Config) { c.LEDs.Animate, c.LEDs.SpeakNightLight, c.LEDs.SpeakStyle = true, true, style })
+		d.mu.Lock()
+		d.st, d.speaking = stResponding, true
+		d.mu.Unlock()
+		if s := d.ledState(); s != ledSpeaking {
+			t.Fatalf("style %q: the clock's state is %s, want speaking", style, ledStateName(s))
+		}
+		for i := 0; i < 10; i++ {
+			d.updateLEDs()
+		}
+		if lines := logLines(&buf); len(lines) == 0 || !strings.Contains(lines[0], `msg="status LEDs"`) {
+			t.Errorf("style %q: updateLEDs logged %q, want the write attempt", style, lines)
+		}
+		d.mu.Lock()
+		d.st, d.speaking = stIdle, false
+		d.mu.Unlock()
 	}
 }

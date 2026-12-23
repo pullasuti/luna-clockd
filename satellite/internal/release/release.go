@@ -29,6 +29,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -121,7 +122,7 @@ func Pack(w io.Writer, dir, version string, key ed25519.PrivateKey, notes []Note
 			return err
 		}
 		mode := uint32(0o644)
-		if fi.Mode()&0o111 != 0 {
+		if fi.Mode()&0o111 != 0 || isELF(p) { // a binary runs even when this machine's copy lost its x bit
 			mode = 0o755
 		}
 		m.Files = append(m.Files, File{Path: rel, Size: fi.Size(), SHA256: sum, Mode: mode})
@@ -140,7 +141,10 @@ func Pack(w io.Writer, dir, version string, key ed25519.PrivateKey, notes []Note
 	}
 	sig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(key, mj)) + "\n")
 
-	gz := gzip.NewWriter(w)
+	gz, err := gzip.NewWriterLevel(w, gzip.BestCompression) // 0.5 MB off the package, a second at packing
+	if err != nil {
+		return nil, err
+	}
 	tw := tar.NewWriter(gz)
 	add := func(name string, mode int64, size int64, r io.Reader) error {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: size, ModTime: time.Now(), Typeflag: tar.TypeReg}); err != nil {
@@ -363,15 +367,53 @@ func CompareVersions(a, b string) int {
 	return 0
 }
 
-// CheckELF checks that p is an arm64 Linux executable.
-func CheckELF(p string) error {
+// Arch is the running architecture as the package names spell it: "arm64" on
+// the clock (GOARCH arm64), "armv7" on the Echo Dot 2 (GOARCH arm).
+func Arch() string { return archName(runtime.GOARCH) }
+
+func archName(goarch string) string {
+	if goarch == "arm" {
+		return "armv7" // the Dot's build is GOARM=7 (the MT8163's Cortex-A53)
+	}
+	return goarch
+}
+
+// PackageName is a release package's file name for a version built for arch
+// (Arch): clockd-<version>-arm64.tar.gz, clockd-<version>-armv7.tar.gz. A
+// clock looks for its own: the online update picks the asset by this name,
+// and CheckELF refuses the other architecture's binaries.
+func PackageName(version, arch string) string { return "clockd-" + version + "-" + arch + ".tar.gz" }
+
+// CheckELF checks that p is a Linux executable for the architecture clockd
+// runs on: aarch64 (ELFCLASS64) on the clock, ARM (ELFCLASS32) on the Echo
+// Dot 2. A package built for the other one is refused before anything is
+// swapped.
+func CheckELF(p string) error { return checkELF(p, runtime.GOARCH) }
+
+// elfArch is the ELF machine and class a GOARCH's executables have, with the
+// name the error message uses (ok false: no package architecture for it).
+func elfArch(goarch string) (machine elf.Machine, class elf.Class, name string, ok bool) {
+	switch goarch {
+	case "arm64":
+		return elf.EM_AARCH64, elf.ELFCLASS64, "arm64", true
+	case "arm":
+		return elf.EM_ARM, elf.ELFCLASS32, "armv7", true
+	}
+	return 0, 0, "", false
+}
+
+func checkELF(p, goarch string) error {
 	f, err := elf.Open(p)
 	if err != nil {
 		return fmt.Errorf("%s: not an executable: %w", filepath.Base(p), err)
 	}
 	defer f.Close()
-	if f.Machine != elf.EM_AARCH64 || f.Class != elf.ELFCLASS64 {
-		return fmt.Errorf("%s: built for %v, not arm64", filepath.Base(p), f.Machine)
+	want, class, name, ok := elfArch(goarch)
+	if !ok {
+		return fmt.Errorf("%s: no package architecture for GOARCH=%s", filepath.Base(p), goarch)
+	}
+	if f.Machine != want || f.Class != class {
+		return fmt.Errorf("%s: built for %v, not %s", filepath.Base(p), f.Machine, name)
 	}
 	return nil
 }
@@ -386,6 +428,9 @@ type Options struct {
 	Keys           []ed25519.PublicKey
 	Current        string // running clockd version
 	AllowDowngrade bool
+	// Arch is the GOARCH the package's executables must be built for ("" =
+	// the one running: arm64 on the clock, arm on the Echo Dot 2; tests set both).
+	Arch string
 	// CheckClockd runs the staged clockd (e.g. "clockd -version") and must
 	// return the version it reports. Nil skips that check (tests).
 	CheckClockd func(path string) (string, error)
@@ -468,6 +513,10 @@ func Install(r io.Reader, dir string, o Options) (*Result, error) {
 		return nil, fmt.Errorf("not enough free space on the clock (%d MB free, %d MB needed)", free>>20, (need+1<<20+1<<20-1)>>20)
 	}
 	var staged []File
+	arch := o.Arch
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
 	err = eachFile(m, tr, func(f File, r io.Reader) error {
 		if installed(dir, f) {
 			res.Unchanged++
@@ -490,7 +539,7 @@ func Install(r io.Reader, dir string, o Options) (*Result, error) {
 	for _, f := range staged {
 		p := filepath.Join(stage, filepath.FromSlash(f.Path))
 		if f.Mode&0o111 != 0 && isELF(p) {
-			if err := CheckELF(p); err != nil {
+			if err := checkELF(p, arch); err != nil {
 				return nil, err
 			}
 		}

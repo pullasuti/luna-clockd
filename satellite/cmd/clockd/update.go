@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/release"
 )
 
@@ -68,7 +69,7 @@ func runVersion(path string) (string, error) {
 // the check at trialGiveUp exits clockd (exit code 3) for start.sh to retry
 // and, the third time, roll back.
 func watchUpdate(ctx context.Context, log *slog.Logger, dir string, healthy func() error) {
-	os.Remove(uploadPath(dir)) // an upload never installed before the last restart
+	dropUpload(dir) // an upload never installed before the last restart
 	st := release.ReadStatus(dir)
 	if st.Failed != "" {
 		log.Warn("update rolled back by start.sh", "update", st.Failed)
@@ -105,9 +106,53 @@ func watchUpdate(ctx context.Context, log *slog.Logger, dir string, healthy func
 
 // ---- System > Update (web.Updater) ----
 
-// uploadPath: where an uploaded package waits for confirmation (on /data:
-// /tmp is RAM).
-func uploadPath(dir string) string { return filepath.Join(dir, "update", "upload.tar.gz") }
+// An uploaded or downloaded package (~14 MB) waits for Install in RAM: beside
+// the files it installs, it took so much of the flash that a clock with its
+// alarm sound budget full could not update. A restart drops it (watchUpdate),
+// as it does one on /data, where a package goes when its size is unknown or
+// /tmp has no room for it. (Tests point uploadRAM elsewhere and sign with
+// their own key.)
+var (
+	uploadRAM  = "/tmp/clockd-upload.tar.gz"
+	updateKeys = release.Trusted
+)
+
+func uploadFlash(dir string) string { return filepath.Join(dir, "update", "upload.tar.gz") }
+
+const (
+	uploadReserveRAM = 8 << 20  // the free space an upload leaves on /tmp (the log, voice clips)
+	uploadReserve    = 16 << 20 // and on /data (config saves, the install itself)
+)
+
+func dropUpload(dir string) {
+	os.Remove(uploadRAM)
+	os.Remove(uploadFlash(dir))
+}
+
+// createUpload makes the file for a package of size bytes (-1: unknown) and
+// says how much may go into it.
+func createUpload(dir string, size int64) (*os.File, int64, error) {
+	dropUpload(dir)
+	if free, err := release.FreeBytes(filepath.Dir(uploadRAM)); err == nil && size >= 0 && size <= free-uploadReserveRAM {
+		// O_EXCL: /tmp is everyone's, never write through something put there
+		if f, err := os.OpenFile(uploadRAM, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			return f, free - uploadReserveRAM, nil
+		}
+	}
+	p := uploadFlash(dir)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return nil, 0, err
+	}
+	f, err := os.Create(p)
+	if err != nil {
+		return nil, 0, err
+	}
+	room := int64(1) << 62
+	if free, ferr := release.FreeBytes(filepath.Dir(p)); ferr == nil {
+		room = max(free-uploadReserve, 0)
+	}
+	return f, room, nil
+}
 
 func (b *webBackend) UpdateStatus() map[string]any {
 	b.updMu.Lock()
@@ -149,6 +194,9 @@ func (b *webBackend) updateStatus() map[string]any {
 	if b.online != nil {
 		m["online"] = b.online.status()
 	}
+	if b.d != nil && b.d.board == board.Biscuit {
+		m["base"] = b.baseStatus()
+	}
 	return m
 }
 
@@ -161,28 +209,21 @@ type savedNotes struct {
 	Notes []release.Note `json:"notes"`
 }
 
-// uploadReserve is the free space an upload leaves on /data.
-const uploadReserve = 16 << 20
-
-func (b *webBackend) UpdateUpload(r io.Reader) (map[string]any, error) {
+// UpdateUpload stores a package of size bytes (-1: unknown) and checks it.
+func (b *webBackend) UpdateUpload(r io.Reader, size int64) (map[string]any, error) {
 	b.updMu.Lock()
 	defer b.updMu.Unlock()
-	b.upd = nil
-	p := uploadPath(b.dir)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return nil, err
-	}
-	f, err := os.Create(p)
+	b.upd, b.base = nil, nil
+	os.Remove(baseTarPath(b.dir))
+	f, room, err := createUpload(b.dir, size)
 	if err != nil {
 		return nil, err
 	}
-	// the package is written before it can be checked: never let it take the
-	// last of the flash (config saves and logs need room too)
-	room := int64(1) << 62
-	if free, ferr := release.FreeBytes(filepath.Dir(p)); ferr == nil {
-		room = free - uploadReserve
-	}
-	n, err := io.Copy(f, io.LimitReader(r, max(room, 0)+1))
+	p := f.Name()
+	b.updFile = p
+	// the package is written before it can be checked: it never takes the
+	// last of the space, whatever its size was said to be
+	n, err := io.Copy(f, io.LimitReader(r, room+1))
 	if err == nil && n > room {
 		err = errors.New("not enough free space on the clock")
 	}
@@ -193,11 +234,14 @@ func (b *webBackend) UpdateUpload(r io.Reader) (map[string]any, error) {
 		os.Remove(p)
 		return nil, fmt.Errorf("upload: %w", err)
 	}
+	if isBaseBundle(p) {
+		return b.baseCheck(p)
+	}
 	f, err = os.Open(p)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := release.Check(f, b.dir, release.Trusted(), version)
+	plan, err := release.Check(f, b.dir, updateKeys(), version)
 	f.Close()
 	if err != nil {
 		os.Remove(p)
@@ -205,31 +249,34 @@ func (b *webBackend) UpdateUpload(r io.Reader) (map[string]any, error) {
 		return nil, err
 	}
 	b.upd = plan
-	b.d.log.Info("update package checked", "version", plan.Manifest.Version, "changes", len(plan.Changed))
+	b.d.log.Info("update package checked", "version", plan.Manifest.Version, "changes", len(plan.Changed), "file", p)
 	return b.updateStatus(), nil
 }
 
 func (b *webBackend) UpdateInstall(allowDowngrade bool) (map[string]any, error) {
 	b.updMu.Lock()
 	defer b.updMu.Unlock()
+	if b.base != nil {
+		return b.baseInstall(allowDowngrade)
+	}
 	if b.upd == nil {
 		return nil, errors.New("upload a package first")
 	}
-	f, err := os.Open(uploadPath(b.dir))
+	f, err := os.Open(b.updFile)
 	if err != nil {
 		b.upd = nil
 		return nil, err
 	}
 	notes := release.NotesSince(b.upd.Manifest.Notes, version)
 	res, err := release.Install(f, b.dir, release.Options{
-		Keys: release.Trusted(), Current: version, AllowDowngrade: allowDowngrade,
+		Keys: updateKeys(), Current: version, AllowDowngrade: allowDowngrade,
 		CheckClockd: runVersion, Log: b.d.log.Info,
 	})
 	f.Close()
 	if errors.Is(err, release.ErrDowngrade) {
 		return nil, err // keep the upload: the page asks again
 	}
-	os.Remove(uploadPath(b.dir))
+	dropUpload(b.dir)
 	b.upd = nil
 	if err != nil {
 		b.d.log.Warn("update install failed", "err", err)
@@ -256,8 +303,9 @@ func (b *webBackend) UpdateInstall(allowDowngrade bool) (map[string]any, error) 
 func (b *webBackend) UpdateCancel() {
 	b.updMu.Lock()
 	defer b.updMu.Unlock()
-	b.upd = nil
-	os.Remove(uploadPath(b.dir))
+	b.upd, b.base = nil, nil
+	dropUpload(b.dir)
+	os.Remove(baseTarPath(b.dir))
 }
 
 func (b *webBackend) UpdateDismiss() error { return release.Dismiss(b.dir) }

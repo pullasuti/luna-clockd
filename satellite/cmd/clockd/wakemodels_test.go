@@ -4,9 +4,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/wake"
 )
 
@@ -17,7 +20,11 @@ func TestInstallDeleteModel(t *testing.T) {
 		t.Skip("no models in ../../models")
 	}
 	dir := t.TempDir()
-	d := &daemon{log: slog.New(slog.DiscardHandler), modelsDir: dir}
+	cfg, err := config.Load(filepath.Join(t.TempDir(), "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{log: slog.New(slog.DiscardHandler), modelsDir: dir, cfg: cfg}
 	if err := os.WriteFile(filepath.Join(dir, "base.tflite"), tfl, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -64,8 +71,32 @@ func TestInstallDeleteModel(t *testing.T) {
 	if err := d.setActiveWakeWords([]string{"base"}); err != nil {
 		t.Fatal(err)
 	}
+	// a removed word takes its custom threshold along; a word without one
+	// leaves the config file alone
+	if err := d.cfg.Update(func(c *config.Config) {
+		c.Voice.WakeThresholds = map[string]float64{"hey_test": 0.9, "base": 0.95}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond) // a rewrite would show in the mtime
+	if d.dropWakeThreshold("hey_test_x") {
+		t.Error("a config write for a word without an entry")
+	}
+	if fi2, _ := os.Stat(cfg.Path); !fi2.ModTime().Equal(fi.ModTime()) {
+		t.Error("the config file was rewritten for a word without an entry")
+	}
 	if err := d.deleteModel("hey_test"); err != nil {
 		t.Fatal(err)
+	}
+	if got := d.cfg.Get().Voice.WakeThresholds; !reflect.DeepEqual(got, map[string]float64{"base": 0.95}) {
+		t.Errorf("thresholds after the delete: %v", got)
+	}
+	if data, _ := os.ReadFile(cfg.Path); strings.Contains(string(data), "hey_test") {
+		t.Errorf("the file still names the removed word:\n%s", data)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "hey_test*")); len(left) > 0 || len(d.models()) != 1 {
 		t.Errorf("after delete: files %v, models %d", left, len(d.models()))

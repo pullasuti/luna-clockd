@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -34,6 +35,13 @@ func FuzzApplyConfigJSON(f *testing.F) {
 	f.Add([]byte(`{"wake_words":["okay_nabu"],"voice":{"alarm_profiles":[{"name":"none"}]}}`))
 	f.Add([]byte(`{"wake_words":["okay_nabu","okay_nabu"],"voice":{"alarm_speech":"upload:0123456789abcdef"}}`))
 	f.Add([]byte(`{"wake_words":["okay_nabu"],"night":{"schedule":"sun","enabled":false,"start":"x"},"voice":{"wake_sensitivity":"very","alarm_sound":"urgent","startup_sound":"","mic_source":"local"},"radio":{"region":"japan","reception":"strong"},"chime":{"quiet":"times","quiet_start":"1:2","quiet_end":"23:59","sound":""},"display":{"ha_lost_hint":"message"},"dlna":{"server":true}}`))
+	f.Add([]byte(`{"wake_words":["okay_nabu"],"leds":{"speak_style":"mirror","responding":"#ff0000"}}`))
+	f.Add([]byte(`{"wake_words":["okay_nabu"],"leds":{"speak_style":"disco"}}`))
+	f.Add([]byte(`{"wake_words":["okay_nabu"],"leds":{"error":"#00ff00","lost":"","setup":"red","hidden_states":["thinking","disco"]}}`))
+	f.Add([]byte(`{"wake_words":["okay_nabu"],"leds":{"volume":"cyan","hidden_states":["volume","volume"]}}`))
+	f.Add([]byte(`{"wake_words":["okay_nabu"],"leds":{"hidden_states":"thinking","error":5}}`))
+	f.Add([]byte(`{"wake_words":["okay_nabu"],"voice":{"wake_custom":true,"wake_thresholds":{"okay_nabu":0.9950000000000001,"hey_jarvis":0.5,"not_installed":0.6}}}`))
+	f.Add([]byte(`{"wake_words":["okay_nabu"],"voice":{"wake_custom":false,"wake_thresholds":{"okay_nabu":0.49,"hey_jarvis":0.907,"Bad Name":0.9,"stop":0.9}}}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		// the whole round, rig included, under a time limit: a stuck input is a bug
 		fin := make(chan struct{})
@@ -107,6 +115,18 @@ func checkDocumented(t *testing.T, c config.Config) {
 			t.Errorf("LED colour %q", col)
 		}
 	}
+	oneof("LED speaking style", c.LEDs.SpeakStyle, config.SpeakStyleSteps, config.SpeakStyleDots, config.SpeakStyleVoicebox, config.SpeakStyleColumn)
+	rng("LED speaking brightness", c.LEDs.SpeakPeak, 10, 100)
+	oneof("LED thinking style", c.LEDs.ThinkStyle, config.ThinkStyleComet, config.ThinkStyleScanner)
+	oneof("line out channels", c.LineOut.Channels, config.LineOutStereo, config.LineOutMono)
+	for name, col := range map[string]string{"error": c.LEDs.Error, "lost": c.LEDs.Lost, "setup": c.LEDs.Setup, "volume": c.LEDs.Volume} {
+		if !config.ValidRingColour(col) {
+			t.Errorf("ring %s colour %q", name, col)
+		}
+	}
+	if err := config.ValidHiddenStates(c.LEDs.HiddenStates); err != nil {
+		t.Error(err)
+	}
 	if c.Night.Enabled {
 		clock("night start", c.Night.Start)
 		clock("night end", c.Night.End)
@@ -125,6 +145,14 @@ func checkDocumented(t *testing.T, c config.Config) {
 	}
 	if c.Voice.StopCutoff != 0 && (c.Voice.StopCutoff < 0.1 || c.Voice.StopCutoff > 0.9) {
 		t.Errorf("stop word threshold %v", c.Voice.StopCutoff)
+	}
+	if len(c.Voice.WakeThresholds) > config.MaxWakeThresholds {
+		t.Errorf("%d custom wake word thresholds", len(c.Voice.WakeThresholds))
+	}
+	for id, w := range c.Voice.WakeThresholds {
+		if !modelID.MatchString(id) || !(w >= config.MinWakeThreshold && w <= config.MaxWakeThreshold) || math.Abs(w-wakeFromSteps(wakeSteps(w))) > wakeNoise {
+			t.Errorf("custom wake word threshold %q = %v", id, w)
+		}
 	}
 	if _, ok := alarmSounds[c.Voice.AlarmSound]; !ok && c.Voice.AlarmSound != "" {
 		t.Errorf("alarm sound %q", c.Voice.AlarmSound)

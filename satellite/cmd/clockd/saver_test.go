@@ -143,6 +143,32 @@ func TestSaverFlush(t *testing.T) {
 	})
 }
 
+// A dropped value is never written (a settings reset), and no window is
+// opened: the next change goes out after its debounce.
+func TestSaverDrop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var rec recorded
+		s := recordingSaver(&rec)
+		s.Set(5)
+		time.Sleep(time.Second)
+		s.Drop()
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if got := rec.get(); len(got) != 0 {
+			t.Fatalf("a dropped value was written: %v", got)
+		}
+		if _, ok := s.Flush(); ok {
+			t.Error("a flush after a drop wrote")
+		}
+		s.Set(6)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if got := rec.get(); !slices.Equal(got, []int{6}) {
+			t.Fatalf("writes %v, want [6]", got)
+		}
+	})
+}
+
 // blockingWrite is a saver whose write blocks until released, so a flush or
 // a timer certainly overlaps it.
 type blockingWrite struct {

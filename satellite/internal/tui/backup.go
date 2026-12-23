@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -15,7 +17,14 @@ import (
 // file on this computer ({"clockd_backup":1, ..., "config": {...}}), and a
 // file read back with a preview of what would change before it is applied.
 // A restore takes only the settings this clock has, each in its own type
-// (the page's mergeKnown), and skips wake words not installed here.
+// (the page's mergeKnown), and skips wake words not installed here. The one
+// map setting, voice.wake_thresholds (thresholdsKey), goes as one value.
+
+// thresholdsKey is the map setting Voice.WakeThresholds: wake word model id
+// -> threshold. Flattened, the overlay below would restore only the words
+// this clock already has an entry for; restored as one value (like a list),
+// the backup's entries for the words installed here all come.
+const thresholdsKey = "voice.wake_thresholds"
 
 // Restore is a read backup waiting for Apply.
 type Restore struct {
@@ -73,6 +82,10 @@ func backupRead(ctx context.Context, c *Client, path string) (*Restore, error) {
 // restorePlan: the clock's settings with the backup's known ones on top.
 func restorePlan(cur, b map[string]any, models []WakeModel, j map[string]any) *Restore {
 	r := &Restore{Next: map[string]any{}}
+	cur = maps.Clone(cur) // the thresholds' leaves are gathered below
+	if m := oneMap(cur, thresholdsKey); m != nil {
+		cur[thresholdsKey] = m
+	}
 	for k, v := range cur {
 		r.Next[k] = v
 		bv, ok := b[k]
@@ -83,11 +96,13 @@ func restorePlan(cur, b map[string]any, models []WakeModel, j map[string]any) *R
 			r.Next[k] = bv
 		}
 	}
-	if ww, ok := r.Next["wake_words"].([]any); ok && models != nil {
-		have := map[string]bool{}
+	have := map[string]bool{}
+	if models != nil {
 		for _, m := range models {
 			have[m.ID] = true
 		}
+	}
+	if ww, ok := r.Next["wake_words"].([]any); ok && models != nil {
 		var keep []any
 		var missing []string
 		for _, w := range ww {
@@ -105,8 +120,47 @@ func restorePlan(cur, b map[string]any, models []WakeModel, j map[string]any) *R
 			r.Notes = append(r.Notes, "Not installed here, so skipped: "+strings.Join(missing, ", ")+" (add it under More wake words on the web page, then restore again).")
 		}
 	}
+	// the thresholds map: the backup's entries for the words installed here
+	// as one value, replacing the clock's (like wake_words); the other words
+	// are listed as skipped. Nothing to keep: the clock's own stay.
+	if models != nil {
+		var kept map[string]any
+		var missing []string
+		for k, v := range b {
+			w, ok := strings.CutPrefix(k, thresholdsKey+".")
+			if !ok {
+				continue
+			}
+			if t, ok := v.(float64); ok && have[w] {
+				if kept == nil {
+					kept = map[string]any{}
+				}
+				kept[w] = t
+			} else {
+				missing = append(missing, w)
+			}
+		}
+		if len(missing) > 0 {
+			sort.Strings(missing)
+			r.Notes = append(r.Notes, "Wake thresholds not installed here, so skipped: "+strings.Join(missing, ", ")+" (add the word under More wake words on the web page, then restore again).")
+		}
+		if kept != nil {
+			r.Next[thresholdsKey] = kept
+		}
+	}
 	show := func(v any) string {
 		switch x := v.(type) {
+		case nil:
+			return "(none)"
+		case map[string]any: // the thresholds: word -> value, in word order
+			p := make([]string, 0, len(x))
+			for _, k := range slices.Sorted(maps.Keys(x)) {
+				p = append(p, k+": "+formatJSON(x[k]))
+			}
+			if len(p) == 0 {
+				return "(none)"
+			}
+			return "{" + strings.Join(p, ", ") + "}"
 		case string:
 			if x == "" {
 				return "(empty)"
@@ -142,4 +196,21 @@ func restorePlan(cur, b map[string]any, models []WakeModel, j map[string]any) *R
 		}
 	}
 	return r
+}
+
+// oneMap gathers a map setting's flattened leaves (prefix.word -> value)
+// from flat into one map and drops them from flat: a map is one value, like
+// a list (the page sends the whole map too). Nil without a leaf.
+func oneMap(flat map[string]any, prefix string) map[string]any {
+	var m map[string]any
+	for k, v := range flat {
+		if w, ok := strings.CutPrefix(k, prefix+"."); ok {
+			if m == nil {
+				m = map[string]any{}
+			}
+			m[w] = v
+			delete(flat, k)
+		}
+	}
+	return m
 }

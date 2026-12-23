@@ -33,6 +33,7 @@ Python 3 stdlib only. Tests: `python3 -m unittest` in this directory (offline).
 | `goroutines`, `heap_live_mb`, `heap_goal_mb`, `go_mem_mb`, `gc_cycles` | `/api/status` (the Go runtime: `cmd/clockd/heapstats.go`). `heap_live_mb` is what the last collection kept: **a leak grows this and `goroutines`**; RSS also grows with the GC's headroom alone (GOGC=100: the heap collects at twice its live size), so RSS without these is no proof either way. Missing from an older clockd: the report says so |
 | `ha_connected`, `ha_client` | `/api/status`: `d.sat.Subscribed()`, the ESPHome native API voice subscription to Home Assistant (the HA REST API has no live state in /api/status; /api/ha only says token_set/configured) |
 | `wifi_dbm`, `bt_ha`, `bt_state`, `esphome_addr`, `mic_alive`, `time_set` | `/api/status` |
+| `mic_rms_db`, `mic_peak_db`, `mic_fresh`, `mic_muted` | GET `/api/mic`: what the microphones hear right now (left out on a clockd without it). A deaf array passes every other check: the Echo Dot 2 ran a day and a half on disconnected inputs through two soaks (2026-12-07) |
 | `adb.pids`, `adb.rss_kb` | `grep VmRSS /proc/<pid>/status`, pid = the process whose `/proc/*/comm` is `clockd` (what pidof does; the vendor toolbox sh has no pgrep that matches `./clockd`) |
 | `adb.write_bytes` | `grep ^write_bytes /proc/<pid>/io`: bytes the kernel sent (or queued for writeback) to storage for clockd; the audit's number (Engineering Notes 2026-11-29). Writes to /tmp (tmpfs) have no writeback and should not count; not verified on the clock's kernel |
 | `adb.ubi` | `/sys/class/ubi/ubi8/{max_ec,total_eraseblocks,eraseblock_size,bad_peb_count,avail_eraseblocks}`: static wear facts, no byte counter exists in UBI sysfs; max_ec start -> end is reported |
@@ -47,6 +48,9 @@ smaller than the offset: the next sample reads the new file from the start.
 ## What the report judges (constants at the top of soak.py)
 
 FAIL when:
+- **the microphones heard nothing all run**: the loudest `/api/mic` peak of the
+  run stayed under -50 dBFS (muted samples left out; judged from 6 h on, as a quiet
+  night alone may hear nothing), or the meter was stale in most samples.
 - **clockd restarted** without a version change (`clockd_uptime` went backwards).
   The exit code from the log delta tells: 0 = on purpose (button, restart.sh, a
   new time zone) and is listed but does not fail; anything else, or no adb log,

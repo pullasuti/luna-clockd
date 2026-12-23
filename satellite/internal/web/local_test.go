@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +29,32 @@ func TestLocalSession(t *testing.T) {
 	}
 	if w := do(h, "GET", "/api/auth/sessions", local); w.Code != 200 || strings.Contains(w.Body.String(), "root shell") {
 		t.Fatalf("the local session is not stored or listed: %s", w.Body)
+	}
+}
+
+// TestListenPrivate: the socket is root-only (0600) from the moment its name
+// exists, and nothing is left beside it.
+func TestListenPrivate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "clockd-tui.sock")
+	ln, err := listenPrivate(path)
+	if err != nil {
+		t.Skip("no unix sockets:", err)
+	}
+	defer ln.Close()
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&fs.ModeSocket == 0 || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("%s: %v, want a socket 0600", path, fi.Mode())
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("beside the socket: %d entries, want 1", len(entries))
+	}
+	// a second listener on the same name is refused, not silently replaced
+	if _, err := listenPrivate(path); err == nil {
+		t.Fatal("a second socket took the name")
 	}
 }
 

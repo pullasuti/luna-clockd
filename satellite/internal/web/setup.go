@@ -3,7 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
-	"io/fs"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -36,8 +36,8 @@ const setupIDHeader = "X-Setup-Id"
 
 // serveSetup is everything a device on the setup network can reach: the setup
 // page and its endpoints. No login, but scanning and sending a network need
-// the button on the clock first (SetupConfirm): joining the hotspot only takes
-// being in radio range. Anything else, including the phones' "is there
+// the button on the device first (SetupConfirm): joining the hotspot only
+// takes being in radio range. Anything else, including the phones' "is there
 // internet" checks, is sent to the page, which makes them open it.
 func (s *Server) serveSetup(w http.ResponseWriter, r *http.Request) {
 	if s.Setup == nil || !s.Setup.Active() {
@@ -61,10 +61,9 @@ func (s *Server) serveSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/setup.html"):
-		ui, _ := fs.Sub(uiFiles, "ui")
-		b, err := fs.ReadFile(ui, "setup.html")
-		if err != nil {
-			httpError(w, http.StatusInternalServerError, err)
+		b, ok := s.page("/setup.html")
+		if !ok {
+			httpError(w, http.StatusInternalServerError, errors.New("setup.html missing"))
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -87,7 +86,7 @@ func (s *Server) serveSetup(w http.ResponseWriter, r *http.Request) {
 		s.Log.Info("setup: a device asks for the button", "ip", clientIP(r))
 		writeJSON(w, map[string]any{"id": id, "code": code, "expires_in": int(setupAskTTL.Seconds())})
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/setup/") && s.setupState(r) != "confirmed":
-		httpError(w, http.StatusForbidden, errors.New("confirm with the button on the clock first"))
+		httpError(w, http.StatusForbidden, fmt.Errorf("confirm with the button on the %s first", s.Device.noun()))
 	case r.Method == http.MethodPost && r.URL.Path == "/api/setup/scan":
 		list, err := s.Wifi.Scan(r.Context())
 		if err != nil {

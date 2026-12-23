@@ -129,6 +129,17 @@ func (a *Auth) Flush() {
 	}
 }
 
+// Reset forgets every session, the pending login and the request counts
+// (a factory reset): nobody is logged in afterwards, the sessions file is
+// gone, and nothing is written back for it (clockd restarts next).
+func (a *Auth) Reset() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sessions, a.pend, a.reqs = nil, nil, nil
+	a.dirty = time.Time{}
+	os.Remove(a.Path)
+}
+
 func (a *Auth) saveLocked() error {
 	b, _ := json.MarshalIndent(a.sessions, "", "  ")
 	tmp := a.Path + ".tmp"

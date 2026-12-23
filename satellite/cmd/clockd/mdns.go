@@ -4,8 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/libp2p/zeroconf/v2"
@@ -73,23 +75,84 @@ func advertisedIPs(byIface map[string][]net.IP) []net.IP {
 // kick fires (wifiWatch: Wi-Fi connected and the address answered; true =
 // another network, advertise again even with the same address) and every 15 s
 // regardless, for changes nobody announced.
-// extraService is another mDNS service advertised next to ESPHome (Sendspin).
+// extraService is another mDNS service advertised next to ESPHome (Sendspin,
+// the clock picker's). TXT gives its records when it is registered and each
+// time Changed fires (nil: they never change): runMDNS then replaces them
+// live (zeroconf's SetText: the new records, announced at once), so the
+// picker's label follows a save without a restart.
 type extraService struct {
 	Instance, Service string
 	Port              int
-	TXT               []string
+	TXT               func() []string
+	Changed           <-chan struct{}
+}
+
+// registered is what runMDNS needs of a service zeroconf registered: its
+// Server, or a fake in tests.
+type registered interface {
+	SetText(txt []string)
+	Shutdown()
+}
+
+// extraReg is an extra service as advertised now: its server (nil: not
+// registered, there was no address) and the records it was last given, so a
+// change signal that changes nothing announces nothing.
+type extraReg struct {
+	srv registered
+	txt []string
+}
+
+// setText replaces the records live when they differ from the ones on the
+// air; it reports whether it announced.
+func (x *extraReg) setText(txt []string) bool {
+	if x.srv == nil || slices.Equal(txt, x.txt) {
+		return false
+	}
+	x.txt = txt
+	x.srv.SetText(txt)
+	return true
+}
+
+// watchTXT announces a service's records whenever changed fires, until ctx
+// ends: the label's way from a save to the air without a restart. announce
+// is the service's extraReg.setText under runMDNS's lock.
+func watchTXT(ctx context.Context, log *slog.Logger, changed <-chan struct{}, get func() []string, announce func([]string) bool, service string) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+			if announce(get()) {
+				log.Info("mDNS: TXT records changed", "service", service)
+			}
+		}
+	}
 }
 
 func runMDNS(ctx context.Context, log *slog.Logger, kick <-chan bool, base mdns.Config, extra ...extraService) {
 	var ad *mdns.Advertiser
-	var extras []*zeroconf.Server
+	regs := make([]extraReg, len(extra)) // extra[i] as advertised now
+	var mu sync.Mutex                    // regs: this loop, closeExtras and the TXT watchers
 	closeExtras := func() {
-		for _, s := range extras {
-			s.Shutdown()
+		mu.Lock()
+		for i := range regs {
+			if regs[i].srv != nil {
+				regs[i].srv.Shutdown()
+				regs[i].srv = nil
+			}
 		}
-		extras = nil
+		mu.Unlock()
 	}
 	defer closeExtras()
+	for i := range extra {
+		if extra[i].Changed != nil {
+			go watchTXT(ctx, log, extra[i].Changed, extra[i].TXT, func(txt []string) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return regs[i].setText(txt)
+			}, extra[i].Service)
+		}
+	}
 	cur := "-"
 	defer func() {
 		if ad != nil {
@@ -122,13 +185,18 @@ func runMDNS(ctx context.Context, log *slog.Logger, kick <-chan bool, base mdns.
 				} else {
 					log.Info("mDNS: advertising", "addresses", key)
 				}
-				for _, e := range extra {
-					srv, err := zeroconf.RegisterProxy(e.Instance, e.Service, "local.", e.Port, base.Name, parts, e.TXT, nil)
+				for i, e := range extra {
+					// registered under the lock: a TXT change arriving meanwhile applies to it, not to nothing
+					mu.Lock()
+					txt := e.TXT()
+					srv, err := zeroconf.RegisterProxy(e.Instance, e.Service, "local.", e.Port, base.Name, parts, txt, nil)
 					if err != nil {
+						mu.Unlock()
 						log.Warn("mDNS: advertising failed", "service", e.Service, "err", err)
 						continue
 					}
-					extras = append(extras, srv)
+					regs[i] = extraReg{srv: srv, txt: txt}
+					mu.Unlock()
 				}
 			}
 		}

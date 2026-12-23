@@ -78,6 +78,18 @@ func (s *saver[T]) sent() {
 	}
 }
 
+// Drop forgets a waiting value without writing it (a settings reset: the
+// old value must not come back), and starts no window: the next change is
+// written after its debounce.
+func (s *saver[T]) Drop() {
+	s.mu.Lock()
+	s.pending = false
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.mu.Unlock()
+}
+
 // fire is the timer: the value is due, or a later change moved the due time
 // (its Stop lost the race with this firing) and the timer is armed again.
 func (s *saver[T]) fire() {

@@ -3,7 +3,7 @@
 # PC (no clock, no sound in the room):
 #
 #	satellite/release-check.sh                 the full run
-#	satellite/release-check.sh --quick         without race and micbench
+#	satellite/release-check.sh --quick         without race, arm32 and micbench
 #	satellite/release-check.sh --only vet,js   these steps, in the order below
 #
 # One line per step as it finishes, 'PASS|FAIL|SKIP <step> (<seconds>s) <why>',
@@ -21,6 +21,14 @@
 #   test     go test -count=1 ./...
 #   race     go test -race -count=1 on the packages that keep state (RACE_PKGS;
 #            needs cgo, so CGO_ENABLED=1 is set here)
+#   arm32    go test -count=1 ./... built for armv7 (the Echo Dot 2) and run
+#            under qemu-arm: what only breaks on 32 bits (an int that
+#            overflows: the ring's scanner panicked on the Dot, 2026-12-07).
+#            About 7 min. Skipped by name (ARM32_SKIP): the tests that see
+#            the emulator, not the code (a re-exec of the test binary
+#            without binfmt, /proc of the qemu process, a timing that the
+#            slow emulation misses; each passed on the Echo Dot 2 itself).
+#            SKIP without qemu-arm.
 #   js       every inline <script> of internal/web/ui/*.html through
 #            node --check (the Go tests don't parse them; one typo blanks the
 #            web UI). SKIP without node.
@@ -35,8 +43,9 @@
 #   licenses THIRD_PARTY_LICENSES (shipped in every package) matches what
 #            tools/licenses/gen.sh writes for the current go.mod; after a
 #            dependency change, run gen.sh and commit the file
-#   build    clockd for arm64 (release.sh's build) and, if cmd/clocktui exists,
-#            clocktui for arm64 and for this PC
+#   build    clockd for arm64 (release.sh's build) and for armv7 (the Echo
+#            Dot 2's package), and, if cmd/clocktui exists, clocktui for
+#            arm64 and for this PC
 #
 # MICBENCH: as AGENTS.md 'Testing microphone changes offline'. micbench -base
 # prints per capture one row for what the clock produced live (the capture's
@@ -65,7 +74,8 @@ OUT=build/release-check
 ALLOW=release-check.allow
 UI=internal/web/ui
 RACE_PKGS="./cmd/clockd ./internal/web ./internal/tui ./internal/config ./internal/alarms"
-ALL="gofmt vet test race js ids tui micbench licenses build"
+ARM32_SKIP='^(TestReplay|TestMicHelperGain|TestLevel|TestProcesses|TestPreviewReplace|TestAlarmRingSpeechRestarts)$'
+ALL="gofmt vet test race arm32 js ids tui micbench licenses build"
 
 usage() {
 	echo "usage: release-check.sh [--quick | --only step,step...]" >&2
@@ -74,7 +84,7 @@ usage() {
 # STEPS: the wanted steps in the order of ALL; FULL is set for the whole list
 want=$ALL; FULL=1
 case ${1:-} in
---quick) want=$(for s in $ALL; do case $s in race|micbench) ;; *) echo "$s" ;; esac; done); FULL= ;;
+--quick) want=$(for s in $ALL; do case $s in race|arm32|micbench) ;; *) echo "$s" ;; esac; done); FULL= ;;
 --only)
 	want=$(echo "${2:-}" | tr ',' ' '); FULL= ;;
 '') ;;
@@ -138,6 +148,11 @@ step_test() {
 step_race() {
 	CGO_ENABLED=1 go test -race -count=1 $RACE_PKGS || { WHY="go test -race"; return 1; }
 	WHY="ok ($(echo $RACE_PKGS | wc -w | tr -d ' ') packages)"
+}
+step_arm32() {
+	command -v qemu-arm >/dev/null 2>&1 || { WHY="qemu-arm not installed"; return 2; }
+	GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go test -exec qemu-arm -count=1 -skip "$ARM32_SKIP" ./... || { WHY="go test (armv7 under qemu)"; return 1; }
+	WHY="ok ($(grep -c '^ok' "$OUT/arm32.log" | tr -d ' ') packages, armv7 under qemu)"
 }
 step_js() {
 	command -v node >/dev/null 2>&1 || { WHY="node not installed"; return 2; }
@@ -237,8 +252,11 @@ step_licenses() {
 	WHY="current ($(($(grep -c '^=====' THIRD_PARTY_LICENSES) / 2)) sections)"
 }
 step_build() {
+	# clockd for the clock (release.sh's build), then for the Echo Dot 2 (armv7)
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o build/clockd-arm64 ./cmd/clockd || { WHY="clockd arm64"; return 1; }
 	WHY="clockd-arm64 $(mb build/clockd-arm64)"
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o build/clockd-armv7 ./cmd/clockd || { WHY="$WHY; clockd armv7"; return 1; }
+	WHY="$WHY, clockd-armv7 $(mb build/clockd-armv7)"
 	[ -d cmd/clocktui ] || return 0
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o build/clocktui-arm64 ./cmd/clocktui || { WHY="$WHY; clocktui arm64"; return 1; }
 	go build -trimpath -ldflags="-s -w" -o build/clocktui ./cmd/clocktui || { WHY="$WHY; clocktui PC"; return 1; }

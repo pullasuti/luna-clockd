@@ -10,12 +10,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/display"
 )
 
 // face drives the LED clock face: time, colon, weekday, status icons and
-// short overlays (e.g. the volume level).
+// short overlays (e.g. the volume level). On a device without a display (the
+// Echo Dot 2) the loop never starts; the setters below stay harmless, and the
+// web UI hides what needs a face (state "none").
 type face struct {
 	log *slog.Logger
 	cfg *config.Store
@@ -23,19 +26,30 @@ type face struct {
 	wx  *weather
 	amb *ambient
 	nt  *nightCtl
+	// kind is the device: on a headless one (the Echo Dot 2) run returns at
+	// once and never opens the display
+	kind board.Kind
 	// mood reports what the assistant is doing (moodNone, moodListening, ...).
 	mood func() int
 	eyes *eyes
 	// haDown reports whether Home Assistant has been unreachable for a while.
 	haDown func() bool
 	// sleepLeft: the sleep timer's time left (0 = none): minutes on the small digits
-	sleepLeft   func() time.Duration
+	sleepLeft func() time.Duration
+	// timerLeft: the soonest voice timer's time left at now (ok = false: none,
+	// the setting off), shown on the small digits before the sleep timer's
+	// (smallCountdown)
+	timerLeft func(now time.Time) (time.Duration, bool)
+	// timerTotal: that timer's full length, for the weekday bar (timer_tick "bar")
+	timerTotal  func(now time.Time) time.Duration
 	lastLostMsg time.Time
 	tick        atomic.Int64 // last loop pass (unix ns): the update health check
+	running     atomic.Bool  // the loop is going (the display is open)
 
 	mu           sync.Mutex
 	overlay      string
 	overlayUntil time.Time
+	overlayBlink bool   // the overlay blinks (identify.go) while it lasts
 	code         string // web login code, shown above everything else
 	brightness   int    // current display brightness (1..16)
 	wakeUntil    time.Time
@@ -48,6 +62,7 @@ type face struct {
 	teaserStart  time.Time  // a luna teaser runs (teaser.go)
 	teaserSeed   uint64
 	teaserV      teaserTiming
+	anim         digitAnim     // the digit-change animation (digitanim.go)
 	shown        display.Frame // last frame sent to the chips, for the web UI picture
 	shownAt      time.Time
 	queue        []*message
@@ -63,6 +78,23 @@ type message struct {
 }
 
 const maxQueued = 10
+
+// faceTick is the face loop's period: one frame every 40 ms (25 a second).
+const faceTick = 40 * time.Millisecond
+
+// clockText is the time as the big digits show it: 24-hour, or 12-hour with
+// a space before a single hour (digitanim.go's preview shows a minute before
+// the same way).
+func clockText(now time.Time, h24 bool) string {
+	h := now.Hour()
+	if h24 {
+		return fmt.Sprintf("%02d%02d", h, now.Minute())
+	}
+	if h = h % 12; h == 0 {
+		h = 12
+	}
+	return fmt.Sprintf("%2d%02d", h, now.Minute())
+}
 
 // showText queues a scrolling message (repeats >= 1).
 func (f *face) showText(text string, repeats int) {
@@ -118,8 +150,27 @@ func (f *face) scrollWindow(step time.Duration) ([4]byte, bool) {
 // flash shows text on the big digits for d, then returns to the clock.
 func (f *face) flash(text string, d time.Duration) {
 	f.mu.Lock()
-	f.overlay, f.overlayUntil = text, time.Now().Add(d)
+	f.overlay, f.overlayUntil, f.overlayBlink = text, time.Now().Add(d), false
 	f.mu.Unlock()
+}
+
+// flashBlink is flash with the text blinking (half a second on, half off):
+// identify's "HI" (identify.go). Like any overlay it shows over a face that
+// is off for the night (run never blanks under an overlay), so it wakes the
+// face by itself.
+func (f *face) flashBlink(text string, d time.Duration) {
+	f.mu.Lock()
+	f.overlay, f.overlayUntil, f.overlayBlink = text, time.Now().Add(d), true
+	f.mu.Unlock()
+}
+
+// overlayShown is what the big digits draw for an overlay this frame: the
+// text, or blank digits in the off half of a blinking one.
+func overlayShown(overlay string, blink, blinkOn bool) string {
+	if overlay != "" && blink && !blinkOn {
+		return "    "
+	}
+	return overlay
 }
 
 // wake shows the face for a while when it is off for the night.
@@ -184,14 +235,40 @@ func (f *face) testPattern(d time.Duration) {
 }
 
 // snapshot returns what the display shows now; ok is false when the face is
-// not running (display disabled or unavailable).
+// not running (display disabled or unavailable, or none on this device).
 func (f *face) snapshot() (fr display.Frame, brightness int, ok bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.shown, f.brightness, time.Since(f.shownAt) < 2*time.Second
 }
 
+// The face loop's states, for the web UI (status key "face").
+const (
+	faceOff  = "off"  // not running: the display is off in the settings, or none was found
+	faceNone = "none" // this device has no display (the Echo Dot 2)
+	faceOK   = "ok"   // running
+)
+
+// state is how the face loop is doing: "ok" while it runs, "none" on a device
+// without a display, "off" otherwise.
+func (f *face) state() string {
+	switch {
+	case f.running.Load():
+		return faceOK
+	case f.kind.Headless():
+		return faceNone
+	}
+	return faceOff
+}
+
+// run is the face loop, until ctx ends. On a headless device (the Echo Dot 2)
+// it returns at once: there is no display, and whatever sits on the UARTs the
+// clock's TM1652 chips use must not get their frames.
 func (f *face) run(ctx context.Context) {
+	if f.kind.Headless() {
+		f.log.Info("clock face: none on this device (the Echo Dot 2 has no display)", "board", f.kind)
+		return
+	}
 	if !f.cfg.Get().Display.Enabled {
 		return
 	}
@@ -201,6 +278,8 @@ func (f *face) run(ctx context.Context) {
 		return
 	}
 	defer disp.Close()
+	f.running.Store(true)
+	defer f.running.Store(false)
 	f.log.Info("clock face running")
 	// the startup teaser: the original first one, unless the night schedule
 	// has the display off (a glitch show would light a dark bedroom). The
@@ -230,7 +309,7 @@ func (f *face) run(ctx context.Context) {
 	var lastOverlay [4]byte
 	var hadOverlay bool
 	var closeStart time.Time
-	t := time.NewTicker(40 * time.Millisecond)
+	t := time.NewTicker(faceTick)
 	defer t.Stop()
 	for {
 		f.tick.Store(time.Now().UnixNano())
@@ -316,18 +395,24 @@ func (f *face) run(ctx context.Context) {
 		}
 		now := f.tk.Now()
 		f.mu.Lock()
-		overlay := ""
+		overlay, blink := "", false
 		if time.Now().Before(f.overlayUntil) {
-			overlay = f.overlay
+			overlay, blink = f.overlay, f.overlayBlink
 		}
 		if f.code != "" {
-			overlay = f.code
+			overlay, blink = f.code, false
 		}
 		muted, ringing, alarmSet, av := f.muted, f.ringing, f.alarmSet, f.av
 		f.mu.Unlock()
 
 		var fr display.Frame
+		// plain: the big digits show nothing but the time (the digit
+		// change, digitanim.go, may play over that and nothing else)
+		plain := false
 		blinkOn := now.Nanosecond() < 500_000_000
+		// a blinking overlay is off half the time (identify): blank digits,
+		// while the overlay stays on (no eyes, no scrolling under it)
+		big := overlayShown(overlay, blink, blinkOn)
 		if overlay != "" {
 			var tmp display.Frame
 			tmp.Big(overlay)
@@ -363,20 +448,15 @@ func (f *face) run(ctx context.Context) {
 		} else if win, ok := f.scrollWindow(time.Duration(c.ScrollMs) * time.Millisecond); ok && overlay == "" {
 			fr.SetBig(win)
 		} else if overlay != "" {
-			fr.Big(overlay)
+			fr.Big(big)
 		} else {
-			h := now.Hour()
-			if c.Clock24h {
-				fr.Big(fmt.Sprintf("%02d%02d", h, now.Minute()))
-			} else {
-				if h = h % 12; h == 0 {
-					h = 12
-				}
-				fr.Big(fmt.Sprintf("%2d%02d", h, now.Minute()))
+			fr.Big(clockText(now, c.Clock24h))
+			if !c.Clock24h {
 				fr.Set("am", now.Hour() < 12)
 				fr.Set("pm", now.Hour() >= 12)
 			}
 			fr.Set("colon", !c.ColonBlink || blinkOn)
+			plain = f.tk == nil || f.tk.ok(now) // not while "time not set" blinks
 			if f.tk != nil && !f.tk.ok(now) && !blinkOn {
 				// the classic "time not set" blink (after a power cut, until
 				// a sync or a time set by hand; the time shown is approximate)
@@ -433,16 +513,7 @@ func (f *face) run(ctx context.Context) {
 				}
 			}
 		}
-		if f.sleepLeft != nil {
-			if left := f.sleepLeft(); left > 0 {
-				// minutes left (over the temperature and the HA hint), rounded up (1..199 with the "1" LED), no unit
-				mins := min(int((left+time.Minute-1)/time.Minute), 199)
-				fr.Set("minus", false)
-				fr.Set("celsius", false)
-				fr.Set("fahrenheit", false)
-				fr.Temperature(mins)
-			}
-		}
+		f.countdown(&fr, now, ringing, c.TimerTick)
 		if blank {
 			fr = display.Frame{}
 		}
@@ -455,6 +526,7 @@ func (f *face) run(ctx context.Context) {
 				f.teaserStart = time.Time{}
 			}
 		}
+		fr = f.animPass(fr, now, plain && !blank && !testing && f.teaserStart.IsZero())
 		f.mu.Unlock()
 		if testing {
 			for i := range fr.A {
@@ -484,6 +556,104 @@ func (f *face) lastTick() time.Time {
 		return time.Unix(0, n)
 	}
 	return time.Time{}
+}
+
+// countdown shows a timer's time left on the small digits of fr, over the
+// temperature and the HA hint: a voice timer's (the soonest; the setting off
+// or none running: none), else the sleep timer's (smallCountdown). One face
+// pass; no state of its own.
+func (f *face) countdown(fr *display.Frame, now time.Time, ringing bool, tick string) {
+	var timer, sleep time.Duration
+	if f.timerLeft != nil {
+		timer, _ = f.timerLeft(now)
+	}
+	if f.sleepLeft != nil {
+		sleep = f.sleepLeft()
+	}
+	if v, secs, ok := smallCountdown(timer, sleep, ringing); ok {
+		putCountdown(fr, v, secs)
+		// a voice timer's minute count: a sign that it runs (its seconds move
+		// by themselves; the sleep timer keeps its plain minutes)
+		if timer > 0 && !ringing && !secs {
+			var total time.Duration
+			if tick == "bar" && f.timerTotal != nil {
+				total = f.timerTotal(now)
+			}
+			timerTick(fr, tick, now, timer, total)
+		}
+	}
+}
+
+// timerTick draws display.timer_tick's sign that a timer's minutes are
+// counting: "minus" lights the sign in front of the minutes for the first
+// half of every second (no unit is lit, so it never reads as a temperature
+// below zero), "blink" puts the minutes out for a quarter of a second every
+// 2 s, "bar" lights as many of the seven weekday marks as sevenths of the
+// timer are left (rounded up: the last one goes out at the end; needs the
+// timer's length, total), "off" (or anything else) nothing.
+func timerTick(fr *display.Frame, tick string, now time.Time, left, total time.Duration) {
+	switch tick {
+	case "minus":
+		fr.Set("minus", now.Nanosecond() < 500_000_000)
+	case "blink":
+		if now.UnixMilli()%2000 < 250 {
+			fr.Small("  ")
+			fr.Set("hundred", false)
+		}
+	case "bar":
+		if total <= 0 {
+			return
+		}
+		n := min(7, max(1, int((7*left+total-1)/total)))
+		for i := 1; i <= 7; i++ {
+			fr.Set(fmt.Sprintf("W%d", i), i <= n)
+		}
+	}
+}
+
+// smallCountdown is what the small digits show in place of the temperature (and
+// over the HA hint): a voice timer's time left while one runs (timer > 0, the
+// setting on: daemon.timerLeft), else the sleep timer's (sleep > 0); none: ok
+// is false and the frame keeps what it had. Minutes rounded up, 1..199 with the
+// "1" LED, no unit, as the sleep timer has always shown; a voice timer's last
+// minute counts seconds instead (secs: 60..1 on the two digits). The face has
+// no segment that says "seconds" (its icons are the sign, the "1", the units
+// and the weather's), so the counting tells: a number that changes every
+// second is no minute count. Nothing of a voice timer while something rings:
+// the ringing view owns the face (the alarm icon blinks); the sleep timer's
+// minutes stay as they were.
+func smallCountdown(timer, sleep time.Duration, ringing bool) (value int, secs, ok bool) {
+	if timer > 0 && !ringing {
+		if s := int64((timer + time.Second - 1) / time.Second); s <= 60 {
+			return int(s), true, true
+		}
+		return minutesUp(timer), false, true
+	}
+	if sleep > 0 {
+		return minutesUp(sleep), false, true
+	}
+	return 0, false, false
+}
+
+// minutesUp is a time left in minutes rounded up, 1..199 (the "1" LED carries
+// the hundred).
+func minutesUp(left time.Duration) int {
+	return min(int((left+time.Minute-1)/time.Minute), 199)
+}
+
+// putCountdown shows value on the small digits in place of the temperature,
+// the sign and unit icons off: minutes as Temperature writes them (1..199 with
+// the "1" LED), seconds plain on the two digits.
+func putCountdown(fr *display.Frame, value int, secs bool) {
+	fr.Set("minus", false)
+	fr.Set("celsius", false)
+	fr.Set("fahrenheit", false)
+	if secs {
+		fr.Set("hundred", false)
+		fr.Small(fmt.Sprintf("%2d", value))
+		return
+	}
+	fr.Temperature(value)
 }
 
 func abs(x int) int {

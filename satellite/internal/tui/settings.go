@@ -42,7 +42,7 @@ var settingsExtra = []settingsField{
 // previewAction: the clock's action that plays an option of this setting
 // (its index without the leading Off / None, the page's play buttons).
 func previewAction(path string) string {
-	return map[string]string{"chime.sound": "chime_preview", "voice.startup_sound": "startup_preview"}[path]
+	return map[string]string{"chime.sound": "chime_preview", "voice.startup_sound": "startup_preview", "display.digit_anim": "digit_anim"}[path]
 }
 
 // ledPresets: the page's swatches (LEDPAL in index.html).
@@ -89,6 +89,8 @@ func (f *settingsField) shown(c map[string]any) bool {
 	switch f.path {
 	case "display.brightness_min":
 		return on("display.auto_brightness")
+	case "display.digit_anim_speed": // as on the page: only while a style is chosen
+		return str("display.digit_anim") != "" && str("display.digit_anim") != "off"
 	case "night.sunset_offset", "night.sunrise_offset":
 		return str("night.schedule") == "sun"
 	case "night.display_brightness", "night.dim_follow":

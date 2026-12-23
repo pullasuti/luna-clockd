@@ -52,6 +52,11 @@ type sleepBackend interface {
 	Sleep() map[string]any
 	SleepSound(id string) error
 	SleepTimer(minutes int) error
+	// CheckSleep refuses a request (POST /api/sleep) before anything starts:
+	// the sound ("" = stop) and the timer minutes (0 = cancel) as SleepSound
+	// and SleepTimer would take them, so a sound with a refused timer is
+	// not left playing.
+	CheckSleep(sound *string, timer *int) error
 }
 
 type WakeWord struct {
@@ -70,6 +75,9 @@ type Server struct {
 	Setup   SetupBackend // optional: the first-time setup hotspot
 	// SetupConfirm, when set, makes the setup page wait for the button.
 	SetupConfirm *SetupConfirm
+	// Device: what the device is called in the pages' own texts (the zero
+	// value is the Lenovo clock).
+	Device Device
 }
 
 // audioType: the Content-Type of a drive's audio file (by its extension).
@@ -93,6 +101,22 @@ func audioType(name string) string {
 // two for FLAC. A client that closes is released at once by the context.
 var radioStall = 10 * time.Second
 
+// otherMethods lists the methods the mux takes for the request's path other
+// than GET and HEAD (which reach the page's catch-all): the API registers
+// only GET, POST and DELETE. Empty when no route knows the path.
+func otherMethods(mux *http.ServeMux, r *http.Request) string {
+	var allow []string
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		ask := new(http.Request)
+		*ask = *r
+		ask.Method = m
+		if _, pattern := mux.Handler(ask); pattern != "" && pattern != "GET /" {
+			allow = append(allow, m)
+		}
+	}
+	return strings.Join(allow, ", ")
+}
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	ui, _ := fs.Sub(uiFiles, "ui")
@@ -100,7 +124,22 @@ func (s *Server) Handler() http.Handler {
 	// update nobody keeps running an old copy (the UI is small).
 	files := http.FileServerFS(ui)
 	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// a known /api path asked with GET (or HEAD) is 405 with the method it
+		// takes: this catch-all takes every GET, and its file server used to
+		// answer 404 for a POST-only route
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if allow := otherMethods(mux, r); allow != "" {
+				w.Header().Set("Allow", allow)
+				httpError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+				return
+			}
+		}
 		w.Header().Set("Cache-Control", "no-cache")
+		if b, ok := s.page(r.URL.Path); ok {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write(b)
+			return
+		}
 		files.ServeHTTP(w, r)
 	}))
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
@@ -123,7 +162,18 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, map[string]any{"config": s.Backend.Config()})
 	})
 	mux.HandleFunc("POST /api/action/{name}", func(w http.ResponseWriter, r *http.Request) {
-		v, _ := strconv.ParseFloat(r.URL.Query().Get("value"), 64)
+		// no value, or an empty one, is 0 where an action documents it
+		// (identify, reboot); a value that is not a finite number is refused
+		// here: it used to become 0, which for the volume meant mute
+		raw := r.URL.Query().Get("value")
+		v := 0.0
+		if raw != "" {
+			var err error
+			if v, err = strconv.ParseFloat(raw, 64); err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+				httpError(w, http.StatusBadRequest, fmt.Errorf("value %q: not a number", raw))
+				return
+			}
+		}
 		if err := s.Backend.Action(r.PathValue("name"), v); err != nil {
 			httpError(w, http.StatusBadRequest, err)
 			return
@@ -246,6 +296,21 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, a.Alarms())
 	})
+	// the factory reset of the settings (the Dot's button hold does the same,
+	// cmd/clockd/dotreset.go): behind the login, the page asks first
+	mux.HandleFunc("POST /api/reset", func(w http.ResponseWriter, r *http.Request) {
+		x, ok := s.Backend.(interface{ ResetSettings() error })
+		if !ok {
+			httpError(w, http.StatusNotFound, errors.New("no settings reset on this device"))
+			return
+		}
+		if err := x.ResetSettings(); err != nil {
+			httpError(w, http.StatusInternalServerError, err)
+			return
+		}
+		s.Log.Warn("web: settings reset from the page; clockd restarts", "peer", r.RemoteAddr)
+		writeJSON(w, map[string]any{"ok": true, "restarting": true})
+	})
 	mux.HandleFunc("GET /api/ha/discover", func(w http.ResponseWriter, r *http.Request) {
 		f, ok := s.Backend.(interface{ FindHomeAssistant() any })
 		if !ok {
@@ -280,7 +345,18 @@ func (s *Server) Handler() http.Handler {
 			Sound *string `json:"sound"` // "" stops the sleep sound
 			Timer *int    `json:"timer"` // minutes, 0 cancels
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&m); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&m); err != nil {
+			var over *http.MaxBytesError
+			if errors.As(err, &over) { // not a body cut short and failed as JSON
+				httpError(w, http.StatusRequestEntityTooLarge, errors.New("the body is over 4 KB"))
+				return
+			}
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
+		// the whole request first: a sound with a refused timer must not
+		// start the sound and then answer 400
+		if err := sl.CheckSleep(m.Sound, m.Timer); err != nil {
 			httpError(w, http.StatusBadRequest, err)
 			return
 		}
@@ -762,6 +838,7 @@ func (s *Server) Handler() http.Handler {
 	s.updateRoutes(mux)
 	s.soundRoutes(mux)
 	s.sshRoutes(mux)
+	s.manifestRoutes(mux)
 	mux.HandleFunc("GET /api/face", func(w http.ResponseWriter, r *http.Request) {
 		f, ok := s.Backend.(interface{ Face() map[string]any })
 		if !ok {
@@ -912,6 +989,26 @@ func (s *Server) Handler() http.Handler {
 		}
 		main.ServeHTTP(w, r)
 	})
+}
+
+// page is an HTML page of the UI with the device's words in place of its
+// placeholders (Device): "/" is index.html, "/setup.html" the setup page.
+// false for any other file.
+func (s *Server) page(path string) ([]byte, bool) {
+	name := ""
+	switch path {
+	case "/":
+		name = "index.html"
+	case "/setup.html":
+		name = "setup.html"
+	default:
+		return nil, false
+	}
+	b, err := fs.ReadFile(uiFiles, "ui/"+name)
+	if err != nil {
+		return nil, false
+	}
+	return s.Device.page(b), true
 }
 
 // Run serves until the listener fails.

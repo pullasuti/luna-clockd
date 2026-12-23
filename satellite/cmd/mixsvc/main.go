@@ -43,7 +43,7 @@ func logf(f string, a ...any) {
 func monoUs() int64 {
 	var ts unix.Timespec
 	unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
-	return ts.Sec*1e6 + ts.Nsec/1e3
+	return int64(ts.Sec)*1e6 + int64(ts.Nsec)/1e3 // the fields are int32 on 32-bit ARM
 }
 
 // ---- minimal protobuf helpers ----

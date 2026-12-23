@@ -6,13 +6,13 @@
  │  Text messages   │ │   ( ●) Blinking colon              on                 │
  │  Status LEDs     │ │   ( ●) Eyes                        on                 │
  │  Night schedule  │ │   ( ●) Startup animation           on                 │
- │  Alarms          │ │   ( ●) Follow the light sensor     on                 │
- │  Timers          │ │   Dimmest, in a dark room          1/16               │
- │  Volume          │ │   Brightness                       16/16              │
- │  Do not disturb  │ │   No Home Assistant warning        "--" instead of t~ │
- │  Hourly chime    │ │                                                       │
- │  Startup sound   │ │                                                       │
- │  DLNA            │ │                                                       │
+ │  Alarms          │ │   Digit change                     Off                │
+ │  Timers          │ │   ( ●) Follow the light sensor     on                 │
+ │  Volume          │ │   Dimmest, in a dark room          1/16               │
+ │  Do not disturb  │ │   Brightness                       16/16              │
+ │  Hourly chime    │ │   No Home Assistant warning        "--" instead of t~ │
+ │  Startup sound   │ │   ( ●) Timer time left on the face on                 │
+ │  DLNA            │ │   While it counts minutes          Ticking minus      │
  │  Music Assistant │ │                                                       │
  │  FM radio        │ │                                                       │
  │  Wake word       │ │                                                       │
