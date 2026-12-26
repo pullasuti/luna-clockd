@@ -666,7 +666,7 @@ func (o *Output) Run(ctx context.Context) error {
 		o.ampWant.Store(true)
 		go o.ampLoop(ctx)
 	}
-	ln, err := net.Listen("unix", "@/tmp/mixer-service")
+	ln, err := net.Listen("unix", mixerSocket)
 	if err != nil {
 		return fmt.Errorf("mixer-service socket: %w", err)
 	}
@@ -1167,6 +1167,9 @@ func (s *alsaPlayback) close() {
 }
 
 // ---- mixer-service loopback (AEC reference) ----
+
+// mixerSocket is the name iot_audio_capture connects to. The tests take another.
+var mixerSocket = "@/tmp/mixer-service"
 
 type lbClient struct {
 	c  net.Conn
