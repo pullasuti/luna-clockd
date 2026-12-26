@@ -6,13 +6,14 @@ Serves index.html and answers the API the way a Lenovo clock or the Echo Dot 2
 clockd's code: the status keys
 are copied from webui.go (Status; the Dot's from cmd/clockd parts.go too: no USB
 socket, no night light, no proximity, no thermal zone, "without" naming them),
-config.json is config.Defaults() printed by
-a throwaway Go program in this tree (``go run`` of a main that marshals
-it), and the ring's frames are a rough imitation of ring.go's shapes (enough
-to see the picture move).
+config.json is config.Defaults() (a test in internal/config keeps it current), and
+the ring's frames are a rough imitation of ring.go's shapes (enough to see the
+picture move).
 
-    uimock.py PORT clock|dot PATH/TO/index.html LOGFILE
-    (from satellite/: python3 -I tools/uimock/uimock.py 8791 dot internal/web/ui/index.html build/uimock.log)
+    uimock.py [PORT [clock|dot [PATH/TO/index.html [LOGFILE]]]]
+
+Without arguments: the clock, with this checkout's page, on http://localhost:8791/,
+no log. The page is read from the file for every request: edit it, then reload.
 
 The log gets one line per API call the page makes that is not a plain GET of
 the status or the login poll (config saves with their leds, actions), so a
@@ -45,7 +46,10 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-PORT, KIND, HTML, LOG = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+HERE = os.path.dirname(os.path.abspath(__file__))
+_args = dict(enumerate(sys.argv[1:]))
+PORT, KIND, LOG = int(_args.get(0, 8791)), _args.get(1, "clock"), _args.get(3)
+HTML = _args.get(2, os.path.join(HERE, "..", "..", "internal", "web", "ui", "index.html"))
 PAGE_PATH = HTML
 
 
@@ -75,7 +79,7 @@ def page(name="index.html"):
     for k, v in WORDS.items():
         b = b.replace("[[" + k + "]]", v)
     return b.encode("utf-8")
-CONFIG = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")))
+CONFIG = json.load(open(os.path.join(HERE, "config.json")))
 LOCK = threading.Lock()
 STATE = {"config": CONFIG, "preview": None, "until": 0.0, "frames": 26, "calls": [], "volume": 0.5, "mic_muted": False,
          "playing": {}, "state": os.environ.get("UIMOCK_STATE", "ready"), "volume_until": 0.0}
@@ -84,8 +88,9 @@ STATE = {"config": CONFIG, "preview": None, "until": 0.0, "frames": 26, "calls":
 def log(line):
     with LOCK:
         STATE["calls"].append(line)
-        with open(LOG, "a") as f:
-            f.write(line + "\n")
+        if LOG:
+            with open(LOG, "a") as f:
+                f.write(line + "\n")
 
 
 # ---- the ring's frames: an imitation of ring.go (0-255 per channel, after the shares) ----
@@ -283,11 +288,72 @@ def status():
             s["cpu_busy"] = 12.3
     else:
         s.update({
-            "night_light": 0, "usb_title": "", "usb_name": "", "usb_paused": False, "usb_track": 0,
+            "soc_temp": 48.5, "night_light": 0, "usb_title": "", "usb_name": "", "usb_paused": False, "usb_track": 0,
             "usb_total": 0, "usb_elapsed": 0.0, "usb_duration": 0.0, "usb_shuffle": False, "usb_repeat": "off", "usb_drive": "",
             "radio_stick": False,
         })
     return s
+
+
+# ---- the other answers: the shapes of internal/web's handlers, with made-up values. An address
+# that is neither here nor in do_GET is answered {} and logged; give it its shape when the page needs one.
+ALARMS = [{"id": "a1", "time": "06:45", "on": True, "label": "Work", "days": [1, 2, 3, 4, 5]},
+          {"id": "a2", "time": "09:00", "on": False, "days": [0, 6]}]
+
+
+def day(ahead=0):
+    return time.strftime("%Y-%m-%d", time.localtime(time.time() + ahead * 86400))
+
+
+def stamp(t, form="%Y-%m-%dT%H:%M:%S"):
+    """A time stamp as Go writes it (RFC 3339)."""
+    zone = time.strftime("%z", time.localtime(t))
+    return time.strftime(form, time.localtime(t)) + zone[:-2] + ":" + zone[-2:]
+
+
+def alarms():
+    on = sorted((a for a in ALARMS if a["on"]), key=lambda a: a["time"])  # the days are left out: the first one tomorrow
+    first = {"at": stamp(time.time() + 86400, "%Y-%m-%dT" + on[0]["time"] + ":00"), "id": on[0]["id"], "label": on[0].get("label", "")} if on else {}
+    return {"alarms": ALARMS, "all_off": False, "max": 10, "next": first,
+            "ringing": False, "snoozed_until": "", "snooze_minutes": 10, "time_known": True, "today": day(),
+            "radio_stick": False, "usb_mode": "adb", "music_copy": {}, "music_copy_bytes": {"used": 0, "max": 36700160}}
+
+
+def answer(path):
+    def at(ago):
+        return stamp(time.time() - ago)
+
+    def wake(ago, kind, score):
+        return {"at": at(ago), "kind": kind, "word": "Okay Nabu", "stop": False, "score": score, "threshold": 0.85, "level_db": -31.0}
+
+    net = {"id": 0, "ssid": "Home", "current": True}
+    return {
+        "/api/sleep": {"sound": "", "last_sound": "rain", "timer_left": 0, "timer_total": 0, "last_timer": 30, "timer_choices": [15, 30, 45, 60, 90, 120],
+                       "sounds": [{"id": "rain", "name": "Rain"}, {"id": "rain_tin", "name": "Rain on a tin roof"}, {"id": "brown", "name": "Brown noise"}]},
+        "/api/wifi": {"status": {"state": "COMPLETED", "ssid": "Home", "bssid": "02:00:00:00:00:01", "id": 0, "freq": 5180, "ip": "192.0.2.10", "signal": -55,
+                                 "job": {"state": "", "ssid": "", "message": "", "at": ""}}, "saved": [net, {"id": 1, "ssid": "Attic", "current": False}]},
+        "/api/wifi/scan": {"networks": [dict(net, saved=True, signal=-55, freq=5180, security="WPA2"), {"ssid": "Neighbour", "current": False, "saved": False, "signal": -78, "freq": 2437, "security": "WPA2"}]},
+        "/api/auth/sessions": {"sessions": [{"id": "s1", "label": "Firefox on Linux", "ip": "192.0.2.20", "method": "button", "current": True, "created": at(864000), "last_seen": at(5)},
+                                            {"id": "s2", "label": "Chrome on Android", "ip": "192.0.2.21", "method": "button", "current": False, "created": at(500000), "last_seen": at(90000)}]},
+        "/api/auth/pending": {"pending": None},
+        "/api/procs": {"cores": 4, "cpu_busy": 12.3, "interval_s": 2.0, "mem_total_mb": 480, "mem_avail_mb": 210, "procs": [
+            {"pid": 412, "name": "clockd", "desc": "this program", "cmd": "./clockd", "cpu": 9.1, "mem_mb": 46, "threads": 14, "up_s": 3600},
+            {"pid": 433, "name": "apmd", "desc": "microphone processing", "cmd": "aec/apmd", "cpu": 2.4, "mem_mb": 6, "threads": 1, "up_s": 3590},
+            {"pid": 61, "name": "kworker/0:1", "desc": "", "cmd": "", "kernel": True, "cpu": 0.1, "mem_mb": 0, "threads": 1, "up_s": 86400}]},
+        "/api/logs": {"lines": ["time=%s level=%s" % (at(ago), rest) for ago, rest in (
+            (90000, 'INFO msg="clockd running" version=1.8.0 name=lenovo-clock-5e6f'), (3600, 'INFO msg="Home Assistant connected" client="Home Assistant 2026.12.0"'),
+            (1200, 'WARN msg="an example of a warning" err="something was slow"'), (240, 'INFO msg="wake word detected" word="Okay Nabu" score=0.97'))]},
+        "/api/mic": {"rms_db": -48.0, "peak_db": -36.0, "gain_db": 0, "clipped": 0, "fresh": True, "muted": False},
+        "/api/wake/history": {"events": [wake(240, "detected", 0.97), wake(4000, "near_miss", 0.71)], "sensitivity": "slight", "custom": False, "effective": {"Okay Nabu": 0.85},
+                              "thresholds": {"Okay Nabu": {"slight": 0.85, "moderate": 0.69, "very": 0.55}}, "stop_threshold": 0.5},
+        "/api/dlna": {"running": False, "port": 0, "drive": False},
+        "/api/ha": {"configured": False, "token_set": False},
+        "/api/ha/discover": {"found": []},
+        "/api/radio": {"found": False, "stick": "", "error": "", "band": [87500000, 108000000], "stations": [], "favs": [], "last": 0, "playing": 0, "name": "", "stream": "",
+                       "searching": False, "progress": 0, "stereo": False, "speaker": False, "listeners": 0},
+        "/api/sounds": {"sounds": [], "bytes": {"used": 0, "max": 36700160}},
+        "/api/sounds/tts/engines": {"engines": []},
+    }.get(path)
 
 
 class H(BaseHTTPRequestHandler):
@@ -333,11 +399,12 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"live": True, "moving": False, "brightness": 10, "digits": "1234", "leds": [0, 0, 0, 0]})
             return self.send(200, {"live": False, "ring": ring_frame(time.time())[1]})
         if p == "/api/wake/models":
-            return self.send(200, {"models": [{"id": "okay_nabu", "name": "Okay Nabu", "phrase": "okay nabu", "installed": True, "active": True, "languages": ["en"], "cutoff": 0.3, "source": "builtin", "ha": False}], "active": ["okay_nabu"]})
+            return self.send(200, {"models": [{"id": "okay_nabu", "phrase": "Okay Nabu", "active": True, "languages": ["en"], "cutoff": 0.85, "threshold": 0.85,
+                                               "default_threshold": 0.85, "source": "builtin", "author": "ESPHome", "size": 60000, "ha": False}],
+                                   "active": ["okay_nabu"], "max_active": 2})
         if p == "/api/alarms":
-            return self.send(200, {"alarms": [], "all_off": False})
-        if p == "/api/sounds":
-            return self.send(200, {"sounds": []})
+            with LOCK:
+                return self.send(200, alarms())
         if p == "/api/clocks":
             return self.send(200, {"clocks": []})
         if p == "/api/auth/methods":
@@ -370,8 +437,8 @@ class H(BaseHTTPRequestHandler):
                                     "downgrade": False, "same": False}
                 u["base"] = b
             return self.send(200, u)
-        if p == "/api/wake/history":
-            return self.send(200, {"attempts": []})
+        if answer(p) is not None:
+            return self.send(200, answer(p))
         if p.startswith("/api/"):
             if not p.startswith("/api/auth/"):  # the login poll asks every 2 s: not worth a line
                 log(f"GET {self.path}")
@@ -393,6 +460,19 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"id": "mock", "code": "1234", "expires_in": 60})
         if p == "/api/setup/scan":
             return self.send(200, {"networks": []})
+        if p in ("/api/alarms", "/api/alarms/skip"):
+            body = json.loads(raw or b"[]")
+            log(f"POST {p}")
+            with LOCK:
+                if p == "/api/alarms":
+                    ALARMS[:] = [dict(a, id=a.get("id") or "a%d" % (time.time() * 1000 + i)) for i, a in enumerate(body)]
+                else:
+                    for a in ALARMS:
+                        if a["id"] == body.get("id"):
+                            a["skip"] = day(1) if body.get("skip") else ""
+                return self.send(200, alarms())
+        if p == "/api/wifi/scan":
+            return self.send(200, answer(p))
         if p.startswith("/api/action/"):
             name = p[len("/api/action/"):]
             v = (q.get("value") or [""])[0]
@@ -430,5 +510,12 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if LOG:
+        os.makedirs(os.path.dirname(os.path.abspath(LOG)), exist_ok=True)
     log(f"--- mock {KIND} on {PORT} serving {HTML}")
-    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    print(f"the web UI with made-up answers: http://localhost:{PORT}/ (Ctrl-C ends it)", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass

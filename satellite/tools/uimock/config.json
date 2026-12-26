@@ -17,7 +17,11 @@
     "brightness_min": 1,
     "eyes": false,
     "startup_animation": true,
-    "ha_lost_hint": "icon"
+    "digit_anim": "off",
+    "digit_anim_speed": 120,
+    "ha_lost_hint": "icon",
+    "timer_on_face": true,
+    "timer_tick": "minus"
   },
   "voice": {
     "wake_sound": true,
@@ -35,13 +39,18 @@
     "alarm_profile": "",
     "wake_sensitivity": "slight",
     "wake_easier_playing": true,
+    "wake_custom": false,
+    "wake_thresholds": null,
+    "wake_min_level_db": 0,
     "startup_sound": "arpeggio",
     "mic_source": "webrtc",
     "mic_null": false,
     "shush": false,
     "attempt_clips": true,
     "show_exchange": true,
-    "log_texts": false
+    "log_texts": false,
+    "room_level": false,
+    "sound_events": false
   },
   "leds": {
     "brightness": 100,
@@ -117,5 +126,6 @@
     "channels": "stereo"
   },
   "update_check": false,
-  "update_ha": false
+  "update_ha": false,
+  "label": ""
 }
