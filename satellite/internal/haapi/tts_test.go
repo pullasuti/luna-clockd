@@ -92,7 +92,8 @@ func (f *fakeSpeech) handler(t *testing.T) http.Handler {
 			case "slow.mp3":
 				w.Write(mp3[:1024])
 				w.(http.Flusher).Flush()
-				<-r.Context().Done() // the rest never comes
+				<-r.Context().Done()        // the rest never comes,
+				panic(http.ErrAbortHandler) // nor a proper end: a client on a busy machine could still read that
 			case "redirect.mp3":
 				http.Redirect(w, r, "http://elsewhere.invalid/api/tts_proxy/ok.mp3", http.StatusFound)
 			default:

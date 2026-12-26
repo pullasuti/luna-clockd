@@ -365,12 +365,9 @@ func TestAlarmRingSpeechRestarts(t *testing.T) {
 	waitUntil(starts[2].Add(200 * time.Millisecond))
 	r.stopLikeLimit()
 	r.silenced(time.Second)
-	if r.d.ringingAlarm() != "" {
-		t.Fatal("still ringing after the limit")
-	}
-	if r.c.snoozed().IsZero() {
-		t.Fatal("the unanswered ring did not schedule a re-ring")
-	}
+	// the ring ends a moment after its sound does
+	waitFor(t, "the ring to end after the limit", time.Second, func() bool { return r.d.ringingAlarm() == "" })
+	waitFor(t, "the re-ring of the unanswered alarm", time.Second, func() bool { return !r.c.snoozed().IsZero() })
 	r.quietFor(0, 1200*time.Millisecond)
 	// the re-ring speaks again like a first ring
 	t2 := r.ring("a")
