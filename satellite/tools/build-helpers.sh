@@ -86,10 +86,13 @@ ZIG=$(command -v "${ZIG:-zig}") || { echo "zig not found: get $NEED_ZIG from htt
 for h in $HELPERS; do
 	for t in $(needs "$h"); do
 		command -v "$t" >/dev/null || { echo "$t not found: $h needs $(needs "$h")" >&2; exit 1; }
-		[ "$t" != meson ] || [ "$(printf '%s\n' 1.6 "$(meson --version)" | sort -V | head -n 1)" = 1.6 ] ||
-			{ echo "meson is $(meson --version): $h needs 1.6 or newer (it can't ask zig for its settings before)" >&2; exit 1; }
 	done
 done
+case " $HELPERS" in *" apmd"*)
+	v=$(meson --version) || { echo "$(command -v meson) doesn't run" >&2; exit 1; }
+	[ "$(printf '%s\n' 1.6 "$v" | sort -V | head -n 1)" = 1.6 ] ||
+		{ echo "meson is $v: apmd needs 1.6 or newer (it can't ask zig for its settings before)" >&2; exit 1; }
+esac
 W=${WORK:-build/helpers}
 mkdir -p "$W" build/bin build/aec build/aec-armv7
 W=$(cd "$W" && pwd)

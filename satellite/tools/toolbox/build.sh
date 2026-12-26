@@ -43,7 +43,7 @@ ZCC=$W/zbin/cc
 unpack() {
 	get "$2" "$W"
 	rm -rf "$W/$1"; mkdir -p "$W/$1"
-	tar xf "$W/$2" -C "$W/$1" --strip-components=1
+	tar --no-same-owner -xf "$W/$2" -C "$W/$1" --strip-components=1
 }
 
 build_busybox() {

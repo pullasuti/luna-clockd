@@ -18,7 +18,7 @@ mkdir -p "$OUT"
 get iptables-$V.tar.xz "$W"
 cd "$W"
 rm -rf iptables-$V
-tar xf iptables-$V.tar.xz
+tar --no-same-owner -xf iptables-$V.tar.xz # as root in a container the owner may not exist
 for t in cc ar ranlib; do
 	case $t in cc) a='cc -target aarch64-linux-musl -mcpu=cortex_a53' ;; *) a=$t ;; esac
 	printf '#!/bin/sh\nexec %s %s "$@"\n' "$ZIG" "$a" > z$t
