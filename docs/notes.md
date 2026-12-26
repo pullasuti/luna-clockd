@@ -3,7 +3,7 @@
 Findings behind clockd's design: measurements, dead ends and why things are done the way
 they are. These are dated excerpts from the project's working notes, newest work last;
 later sections can correct earlier ones (they say so). Code comments that cite
-"Engineering Notes <date>" point to the section with that date here.
+`docs/notes.md` and a date mean the section with that date here.
 
 Three clocks were used: **clock #1** (retail firmware, daily use and the wake word test
 rig), **clock #2** (an engineering build, the test bed) and **clock #3** (also an engineering

@@ -1,5 +1,5 @@
 // Package baseupdate checks and installs a halo base image: the Echo Dot 2's
-// root filesystem (echo_dot_2 tools/halo/build-base.py), written into the
+// root filesystem, written into the
 // spare slot of techo5-dot's A/B store by its slotctl (System > Update).
 //
 // The update is one file, halo-base-<ver>-update.tar: a plain tar of

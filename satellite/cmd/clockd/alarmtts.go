@@ -1,13 +1,13 @@
 package main
 
-// Alarm speech: a text spoken once by Home Assistant and kept on the clock
-// (TODO "Alarm audio profiles", step 3). The web UI posts a text, a TTS
-// entity and an optional voice and language (POST /api/sounds/tts); clockd
-// asks Home Assistant for the clip (internal/haapi Speech) and stores it as
-// an uploaded sound (alarmsound.go: the same directory, budget, transcoder,
-// content-hash id and sidecar), so an alarm picks it like any upload
-// ("upload:<id>", played over the music by the speech layer) and it rings
-// without Home Assistant or the cloud.
+// Alarm speech: a text spoken once by Home Assistant and kept on the clock.
+// The web UI posts a text, a TTS entity and an optional voice and language
+// (POST /api/sounds/tts); clockd asks Home Assistant for the clip
+// (internal/haapi Speech) and stores it as an uploaded sound
+// (alarmsound.go: the same directory, budget, transcoder, content-hash id
+// and sidecar), so an alarm picks it like any upload ("upload:<id>", played
+// over the music by the speech layer) and it rings without Home Assistant
+// or the cloud.
 //
 // The sidecar says it is speech and what was said: kind "tts", text, engine,
 // voice, language; and its role, "message" (a spoken text; changeable like

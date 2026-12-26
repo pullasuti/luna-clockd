@@ -6,7 +6,7 @@ package output
 // it back to PREPARED with its pointers reset, and the stream starts again
 // as after an open. Nothing behind the PCM is touched: on the Echo Dot 2 the
 // speaker route and the amplifier stay as they are, where closing and
-// reopening the device re-applied the route and clicked (docs/halo-xrun.md).
+// reopening the device re-applied the route and clicked.
 
 import (
 	"errors"
@@ -122,6 +122,31 @@ func pcmIoctl(fd, cmd uintptr) error {
 	return nil
 }
 
+// iocDelay is SNDRV_PCM_IOCTL_DELAY's request number for a C long of
+// size bytes (_IOR('A', 0x21, snd_pcm_sframes_t): dir 2 is read, as
+// iocReadI). The answer is a C long, and the kernel dispatches on the
+// whole number: a 32-bit process (the Dots, the clocks) asks 0x80044121,
+// a 64-bit one 0x80084121.
+func iocDelay(size uintptr) uintptr {
+	return uintptr(2)<<30 | size<<16 | 'A'<<8 | 0x21
+}
+
+// pcmDelay is how many frames the open PCM still has to play of what was
+// written to it (SNDRV_PCM_IOCTL_DELAY): the session schedules a mix step
+// by it (Output.session), so when its first sample is heard does not
+// depend on the moment the last write returned. A driver can report
+// less than nothing (its own delay, runtime->delay); the callers check.
+func pcmDelay(f *os.File) (int, error) {
+	if f == nil {
+		return 0, errNotOpen
+	}
+	var d int // snd_pcm_sframes_t: a C long, int's size on every Linux target
+	if _, _, e := unix.Syscall(unix.SYS_IOCTL, f.Fd(), iocDelay(unsafe.Sizeof(d)), uintptr(unsafe.Pointer(&d))); e != 0 {
+		return 0, fmt.Errorf("PCM delay: %w", e)
+	}
+	return d, nil
+}
+
 // pcmFd is the open PCM's file. yobert/alsa keeps it in an unexported field
 // (Device.fh) and offers no accessor, so it is read by name: a library
 // update that moves or retypes it fails here (TestPcmFd catches it on the
@@ -151,17 +176,89 @@ func PCMStatus(d *alsa.Device) (state, availMax string) {
 	return state, availMax
 }
 
-func pcmStatus(d *alsa.Device) (state, availMax string, ok bool) {
+// negotiatedRing is the buffer the negotiation ended on, in frames, from the
+// hw params yobert/alsa keeps for Prepare: its NegotiateBufferSize hands
+// back the size asked, not the kernel's answer, and offers no accessor, so
+// it is read by name as pcmFd reads the file (Device.hwparams.Intervals at
+// the buffer size's place: the library's paramBufferSize less
+// paramFirstInterval). A library update that moves or retypes it fails
+// here, and the caller commits nothing.
+func negotiatedRing(d *alsa.Device) (lo, hi int, err error) {
 	if d == nil {
-		return "", "", false
+		return 0, 0, errNotOpen
+	}
+	iv := reflect.ValueOf(d).Elem().FieldByName("hwparams")
+	if iv.IsValid() && iv.Kind() == reflect.Struct {
+		iv = iv.FieldByName("Intervals")
+	}
+	if !iv.IsValid() || iv.Kind() != reflect.Array || iv.Len() <= hwParamBufferSize {
+		return 0, 0, errors.New("alsa: Device.hwparams.Intervals is not where it was")
+	}
+	e := iv.Index(hwParamBufferSize)
+	lov, hiv := e.FieldByName("Min"), e.FieldByName("Max")
+	if !lov.IsValid() || lov.Kind() != reflect.Uint32 || !hiv.IsValid() || hiv.Kind() != reflect.Uint32 {
+		return 0, 0, errors.New("alsa: the buffer size's interval is not where it was")
+	}
+	return int(lov.Uint()), int(hiv.Uint()), nil
+}
+
+// hwParamBufferSize is SNDRV_PCM_HW_PARAM_BUFFER_SIZE's place in yobert/
+// alsa's hwParams.Intervals (uapi/sound/asound.h: 17, less the first
+// interval parameter, 8).
+const hwParamBufferSize = 17 - 8
+
+// pcmHwParams is what the kernel committed to the stream, from its
+// hw_params file: "format=S16_LE rate=96000 ...", "" when it cannot be read.
+func pcmHwParams(d *alsa.Device) string {
+	dir := procSub(d)
+	if dir == "" {
+		return ""
+	}
+	b, err := os.ReadFile(dir + "hw_params")
+	if err != nil {
+		return ""
+	}
+	return hwParamsText(b)
+}
+
+// hwParamsText picks the stream's format, rate, channels, period and buffer
+// out of the hw_params file's text, whatever its layout: each of these names
+// is followed by its value.
+func hwParamsText(b []byte) string {
+	var s []string
+	f := strings.Fields(string(b))
+	for i := 0; i+1 < len(f); i++ {
+		k := strings.TrimSuffix(f[i], ":")
+		switch k {
+		case "format", "rate", "channels", "period_size", "periods", "buffer_size":
+			s = append(s, k+"="+strings.TrimSuffix(f[i+1], ","))
+		}
+	}
+	return strings.Join(s, " ")
+}
+
+// procSub is the stream's directory under /proc/asound (its status,
+// hw_params...), "" without a PCM's path: /dev/snd/pcmC0D23p is
+// /proc/asound/card0/pcm23p/sub0/.
+func procSub(d *alsa.Device) string {
+	if d == nil {
+		return ""
 	}
 	// /dev/snd/pcmC0D23p -> /proc/asound/card0/pcm23p/sub0/status
 	name := strings.TrimPrefix(d.Path, "/dev/snd/")
 	card, rest, has := strings.Cut(strings.TrimPrefix(name, "pcmC"), "D")
 	if !has || card == name || rest == "" {
+		return ""
+	}
+	return "/proc/asound/card" + card + "/pcm" + rest + "/sub0/"
+}
+
+func pcmStatus(d *alsa.Device) (state, availMax string, ok bool) {
+	dir := procSub(d)
+	if dir == "" {
 		return "", "", false
 	}
-	b, err := os.ReadFile("/proc/asound/card" + card + "/pcm" + rest + "/sub0/status")
+	b, err := os.ReadFile(dir + "status")
 	if err != nil {
 		return "", "", false
 	}

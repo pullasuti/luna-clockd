@@ -7,7 +7,7 @@
 //	0x18 ctrl     bit0 = 1 (6x7 mode), bits1-3 segment current (bit-reversed),
 //	              bits4-7 duty cycle (bit-reversed)
 //
-// Segment map (from sniffing lenovo_alarm and a visual walk, see notes):
+// Segment map (from sniffing lenovo_alarm and a visual walk):
 //
 //	chip A (ttyS2) grids 0-3  big digits, standard glyphs (bit0 = a ... bit6 = g)
 //	chip B (ttyS3) grid 0     small digit 5 (standard glyph)

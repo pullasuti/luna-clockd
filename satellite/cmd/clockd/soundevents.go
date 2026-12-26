@@ -12,7 +12,7 @@ package main
 // at a lower priority than clockd.
 //
 // The rule (soundRule), measured on 6 h of evening TV, a bedroom night and
-// labelled clips (Engineering Notes 2026-12-22, tools/soundbench/groups_eval.py):
+// labelled clips (tools/soundbench/groups_eval.py):
 // a group's score in a window is the highest of its classes (a far tap scores
 // as Spray/Liquid, not as Water tap); a group at soundThresh or over in at
 // least its need of the last soundOf windows (10 s) is an event, then the group

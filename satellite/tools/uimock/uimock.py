@@ -2,9 +2,8 @@
 """A mock clockd for browser checks of the web UI.
 
 Serves index.html and answers the API the way a Lenovo clock or the Echo Dot 2
-("halo") would, so the page can be checked without a device (as echo_dot_2's docs/halo-m1m2.md
-and docs/halo-ring-ui.md did it). It lived in echo_dot_2 (tools/uimock, history
-there) until 2026-12-08; it tests this tree's web UI, so it lives beside it. Nothing here is clockd's code: the status keys
+("halo") would, so the page can be checked without a device. Nothing here is
+clockd's code: the status keys
 are copied from webui.go (Status; the Dot's from cmd/clockd parts.go too: no USB
 socket, no night light, no proximity, no thermal zone, "without" naming them),
 config.json is config.Defaults() printed by
@@ -24,7 +23,7 @@ clockd serves them (web.Device): the device's words in place of the [[...]]
 placeholders, for the kind given. ``/setup.html`` is the setup page; its API
 answers a waiting button (UIMOCK_SETUP=confirmed skips that).
 
-The Dot's front page hero (echo_dot_2 docs/halo-hero.md): UIMOCK_STATE picks the state the
+The Dot's front page hero: UIMOCK_STATE picks the state the
 status and the ring show at start, and ``GET /__mock?state=<name>`` changes it
 while the page runs (both logged): ready (chips and an exchange as the mockup
 had them), bare (nothing extra), timer (a running timer), listening, thinking,
@@ -34,8 +33,8 @@ volume (the volume cue, steady, at the mock's volume). The remote's actions
 are answered as the Dot would: volume_up / volume_down step the volume, mute
 toggles the mute switch, action_button starts or stops a turn or stops what
 plays, stop_playing stops it. Every volume change (volume_up, volume_down, the
-slider's volume) shows the volume cue on the ring for 1.5 s, as clockd does
-(echo_dot_2 docs/halo-ring-ui.md, "Volume on the ring"); led_preview 12 previews it.
+slider's volume) shows the volume cue on the ring for 1.5 s, as clockd does;
+led_preview 12 previews it.
 """
 import json
 import math

@@ -39,7 +39,7 @@ func TestPeerList(t *testing.T) {
 		e.Port = port
 		return e
 	}
-	p.add(entry(80, "10.0.0.9", "app=clockd", "id=lenovo-clock-d202", "name=Lenovo Smart Clock D202", "ver=0.53.0"), now.Add(-4*time.Minute))
+	p.add(entry(80, "10.0.0.9", "app=clockd", "id=lenovo-clock-4e5f", "name=Lenovo Smart Clock 4E5F", "ver=0.53.0"), now.Add(-4*time.Minute))
 	p.add(entry(8080, "10.0.0.7", "app=clockd", "id=kitchen"), now)
 	p.add(entry(80, "10.0.0.8", "app=clockd", "id=lenovo-clock"), now) // this clock
 	p.add(entry(80, "10.0.0.3", "id=printer"), now)                    // not a clock
@@ -52,8 +52,8 @@ func TestPeerList(t *testing.T) {
 	if got[0].Name != "kitchen" || got[0].URL != "http://10.0.0.7:8080/" || !got[0].Online {
 		t.Errorf("kitchen: %+v", got[0])
 	}
-	if got[1].Name != "Lenovo Smart Clock D202" || got[1].URL != "http://10.0.0.9/" || got[1].Online || got[1].Version != "0.53.0" {
-		t.Errorf("d202: %+v", got[1])
+	if got[1].Name != "Lenovo Smart Clock 4E5F" || got[1].URL != "http://10.0.0.9/" || got[1].Online || got[1].Version != "0.53.0" {
+		t.Errorf("4e5f: %+v", got[1])
 	}
 }
 
@@ -65,8 +65,10 @@ func TestPeerTXT(t *testing.T) {
 		t.Errorf("the clock without a label: %v, want %v", clock, want)
 	}
 	dot := peerTXT("halo-7a8b", "Echo Dot 7A8B", "Living room", board.Biscuit)
-	if want := []string{"app=clockd", "id=halo-7a8b", "name=Echo Dot 7A8B", "ver=" + version, "path=/", "kind=dot", "label=Living room"}; !slices.Equal(dot, want) {
-		t.Errorf("the Dot with a label: %v, want %v", dot, want)
+	dot3 := peerTXT("halo-7a8b", "Echo Dot 7A8B", "Living room", board.Donut)
+	want := []string{"app=clockd", "id=halo-7a8b", "name=Echo Dot 7A8B", "ver=" + version, "path=/", "kind=dot", "label=Living room"}
+	if !slices.Equal(dot, want) || !slices.Equal(dot3, want) {
+		t.Errorf("the Dots with a label: %v and %v, want %v", dot, dot3, want)
 	}
 	for _, txt := range [][]string{clock, dot} {
 		for _, s := range txt {
@@ -259,10 +261,12 @@ func TestValidLabel(t *testing.T) {
 // self, online, label and kind; self's label is the saved one and its kind
 // the board's. DeviceName is the label, else the friendly name.
 func TestClocksJSON(t *testing.T) {
-	for _, k := range []board.Kind{board.Luna, board.Biscuit} {
+	for _, k := range []board.Kind{board.Luna, board.Biscuit, board.Donut} {
 		d := statusDaemon(t, k)
+		kind := kindClock
 		d.name, d.friendly = "lenovo-clock-1a2b", "Lenovo Smart Clock 1A2B"
-		if k == board.Biscuit {
+		if k != board.Luna {
+			kind = kindDot
 			d.name, d.friendly = "halo-7a8b", "Echo Dot 7A8B"
 		}
 		d.peers = newPeers(d.name)
@@ -287,7 +291,7 @@ func TestClocksJSON(t *testing.T) {
 			t.Fatalf("%v: %s", k, data)
 		}
 		want := []map[string]any{
-			{"id": d.name, "name": d.friendly, "version": version, "url": "", "self": true, "online": true, "label": "Living room", "kind": peerKind(k)},
+			{"id": d.name, "name": d.friendly, "version": version, "url": "", "self": true, "online": true, "label": "Living room", "kind": kind},
 			{"id": "halo-1a2b", "name": "Echo Dot 1A2B", "version": "1.8.1", "url": "http://10.0.0.11/", "self": false, "online": true, "label": "", "kind": kindDot},
 		}
 		for i := range want {

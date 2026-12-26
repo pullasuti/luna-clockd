@@ -75,7 +75,7 @@ searched for this audit:
   comments say it follows "librtlsdr's register layout" and mark a block "librtlsdr
   init_baseband (start)". No source was downloaded or opened: the model wrote it **from
   memory** of librtlsdr. The tuner-ID table (I2C address, check register and value for
-  R820T, R828D, E4000, FC0012/13, FC2580) is librtlsdr's probe list. The TODO plan of the
+  R820T, R828D, E4000, FC0012/13, FC2580) is librtlsdr's probe list. The plan of the
   same day even described the tuner work as a "translation of librtlsdr's tuner_r82xx",
   a plan that was later **not** followed (see r820t.go).
 - **2026-11-20/21, v1.2.0, the driver:**
@@ -219,12 +219,11 @@ anymore.
 Effort, roughly: steps 2 and 4 take about 6–8 % of a day (the stick on clock #2, silent
 I/Q captures). Step 3 takes about 3–4 %. Steps 1 and 5 are small.
 
-If this is not done, the radio stays out of the public release (TODO, release 1.7.0,
-step 5).
+If this is not done, the radio stays out of the public release.
 
 ## 8. Rules for radio code (since 2026-11-27, GPL-3.0-or-later)
 
-These carry over into the contributor guide for new tuners (TODO, modular radio).
+They hold for contributed code too, such as a new tuner.
 
 - **What may be used:**
   - datasheets and register descriptions

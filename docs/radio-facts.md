@@ -30,8 +30,8 @@ is anyone's code.
   - station band power at −250 kHz and at the mirror +250 kHz, both over noise
   - the 19 kHz stereo pilot after FM demodulation, over the 17–18 kHz band
   The pilot varies with the programme: 8–18 dB across runs with nothing changed.
-- **Tools:** `rtlfm facts-*` (`satellite/tools/rtlfm/facts.go`). The raw captures are
-  kept in the private repo's git-ignored `test/radio-facts/`.
+- **Tools:** `rtlfm facts-*` (`satellite/tools/rtlfm/facts.go`). The raw captures
+  (2 MB each) are not in the repository.
 
 ## A. Access to the chip (confirmed working on this stick)
 
@@ -127,8 +127,8 @@ these is a design decision for the rewrite, and it must give its own reason.
     (300 kHz and 800 kHz designs against 3 MHz) match the response predicted from the
     taps within 0.5 dB up to 700 kHz. Nearer the band edge, noise folds in from beyond
     ±0.96 MHz, as expected. A wrong layout would give a different shape.
-  - The filter matters against stations outside ±0.96 MHz folding in (the ghost
-    stations: Engineering Notes 2026-11-21).
+  - The filter matters against stations outside ±0.96 MHz folding in: they show up as
+    ghost stations.
 
 ## D. R820T (step 4): the three values the Rafael document does not give
 

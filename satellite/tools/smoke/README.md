@@ -1,4 +1,4 @@
-# clockd smoke test (W23, release testing T2)
+# clockd smoke test
 
 One near-silent run over a clock's web API that checks what a release could
 break and puts everything back, also when a check fails halfway. Python 3

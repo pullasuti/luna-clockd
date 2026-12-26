@@ -229,7 +229,7 @@ func statusDaemon(t *testing.T, k board.Kind) *daemon {
 // not have: a face that never ran passes, a face that stalled fails as before,
 // and no face at all passes.
 func TestHealthyFace(t *testing.T) {
-	for _, k := range []board.Kind{board.Luna, board.Biscuit} {
+	for _, k := range []board.Kind{board.Luna, board.Biscuit, board.Donut} {
 		f := newFace(t, &bytes.Buffer{}, k)
 		d := &daemon{log: f.log, cfg: f.cfg, face: f, board: k}
 		if started := runFace(t, f, true); started {

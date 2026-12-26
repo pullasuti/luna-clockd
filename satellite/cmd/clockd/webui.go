@@ -20,7 +20,6 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"lenovo-satellite/internal/alarms"
-	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/haapi"
 	"lenovo-satellite/internal/output"
@@ -657,20 +656,22 @@ func (b *webBackend) Status() map[string]any {
 		}
 		s["webrtc_installed"] = d.mic.installed("webrtc")
 	}
-	if d.board == board.Biscuit {
-		// the Dot recovers xruns on the open PCM (docs/halo-xrun.md): how
-		// many since the playback, and this run of the capture, started
+	if d.board.Dot() {
+		// a Dot recovers xruns on the open PCM: how many since the
+		// playback, and this run of the capture, started
 		s["out_xruns"] = d.out.Xruns()
-		// where the sound goes: the speaker, or the 3.5 mm jack (line out)
-		// while something is plugged in
-		s["audio_output"] = "speaker"
-		if d.out.OnJack() {
-			s["audio_output"] = "jack"
-		}
 		if d.mic != nil {
 			if l := d.mic.tapTarget(); l != nil {
 				s["mic_xruns"] = l.Xruns()
 			}
+		}
+	}
+	if d.board.Dot() {
+		// where the sound goes: the speaker, or the 3.5 mm jack (line out)
+		// while something is plugged in. Both Dots have one.
+		s["audio_output"] = "speaker"
+		if d.out.OnJack() {
+			s["audio_output"] = "jack"
 		}
 	}
 	nActive, nDark := d.night.State()
@@ -1184,11 +1185,11 @@ func (b *webBackend) Action(name string, v float64) error {
 
 // ResetSettings is the settings reset from the page (POST /api/reset): the
 // same as the Dot's action + volume down hold (dotreset.go); clockd
-// restarts into the defaults a moment later. The Echo Dot 2 only: the clock
+// restarts into the defaults a moment later. The Echo Dots only: the clock
 // has its own full reset (back to stock), and its page has no such button.
 func (b *webBackend) ResetSettings() error {
-	if b.d.board != board.Biscuit {
-		return errors.New("settings reset is the Echo Dot 2's; the clock has its own reset")
+	if !b.d.board.Dot() {
+		return errors.New("settings reset is for the Echo Dot; the clock has its own reset")
 	}
 	if err := b.d.resetNow(); err != nil {
 		return err
@@ -1200,11 +1201,11 @@ func (b *webBackend) ResetSettings() error {
 // lineOutTest plays the line out's channel test (output.ChannelTest) through
 // the jack as the Channels setting plays everything: in Stereo a left-only
 // dock gets the one beep, in Mono all three, so the test both finds the
-// dock's wiring and proves the setting. The Echo Dot 2 only, and only with
+// dock's wiring and proves the setting. The Dots only, and only with
 // something plugged in.
 func (d *daemon) lineOutTest() error {
-	if d.board != board.Biscuit {
-		return errors.New("the line out is the Echo Dot 2's; the clock has none")
+	if !d.board.Dot() {
+		return errors.New("the line out is the Echo Dot 2's or the Echo Dot 3's; the clock has none")
 	}
 	if !d.out.OnJack() {
 		return errors.New("nothing is plugged into the line out")

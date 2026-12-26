@@ -232,13 +232,13 @@ t_boot() {
 	stop
 }
 
-# with halo's base (M7b): the mark goes through its halo-mark-good, which
+# with halo's base: the mark goes through its halo-mark-good, which
 # leaves /run/halo/healthy for that base's boot.sh to complete
 t_markgood() {
 	setup
 	cat > "$T/bin/halo-mark-good" <<EOF
 #!/bin/sh
-# the base's mark script, as M7b's (a fake): slotctl commit, then the mark boot.sh watches
+# the base's mark script (a fake): slotctl commit, then the mark boot.sh watches
 echo "halo-mark-good \$*" >> "$T/markgood.log"
 echo "slotctl commit" >> "$T/slotctl.log"
 mkdir -p "\$HALO_RUN" && : > "\$HALO_RUN/healthy"
@@ -249,7 +249,7 @@ EOF
 	check markgood "the mark went through the base's script" file "$T/run/healthy" 4
 	n=$(grep -c halo-mark-good "$T/markgood.log" 2>/dev/null)
 	check markgood "the script was run once (got $n)" test "$n" = 1
-	check markgood "the script did the commit (as M7b's does)" has "$T/slotctl.log" "commit"
+	check markgood "the script did the commit (as the base's does)" has "$T/slotctl.log" "commit"
 	check markgood "the count is back to 0" is "$T/data/boot/count" 0
 	check markgood "boot.sh's part (MISC) is left to boot.sh" sh -c "! grep -q 'TECHO5-TRIES 0 healthy' '$T/misc'"
 	stop

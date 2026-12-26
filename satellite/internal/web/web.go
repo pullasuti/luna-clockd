@@ -1,6 +1,7 @@
 // Package web serves clockd's management UI: one embedded page and a small
-// JSON API. Access control is deliberately absent for now (LAN, during
-// development); see the notes' security TODO.
+// JSON API. The page is open, the API needs a login (auth.go): approved with
+// the button on the clock, by a browser that is logged in or by Home
+// Assistant, or an optional password (password.go).
 package web
 
 import (

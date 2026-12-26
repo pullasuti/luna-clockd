@@ -4,7 +4,7 @@
 //	apmd [--ns 0-3|-1] [--no-aec] [--no-agc] [--aec-always]
 //	     [--delay-ms N] [--aec-linear] [--aec-mask F] [--filter-blocks N]
 //
-// Experiments (off by default, see Engineering Notes):
+// Experiments (off by default; docs/notes.md, 2026-11-10):
 //	--delay-ms N       the echo's delay behind the reference is known: AEC3 uses it
 //	                   instead of searching for it
 //	--aec-linear       AEC3's linear filter only (its suppressor passes everything:

@@ -169,7 +169,7 @@ func TestDotXrunOnCard(t *testing.T) {
 	for _, size := range [][2]int{{1024, 4096}, {2048, 8192}, {2048, 4096}, {3072, 12288}, {4096, 16384}} {
 		p := biscuit
 		p.period, p.buffer = size[0], size[1]
-		dev, cards, err := openPlayback(p)
+		dev, cards, err := openDevice(p, p.devFormat())
 		if err != nil {
 			t.Logf("period %d x buffer %d: %v", size[0], size[1], err)
 			continue
@@ -181,7 +181,7 @@ func TestDotXrunOnCard(t *testing.T) {
 	}
 
 	p := biscuit
-	dev, cards, err := openPlayback(p)
+	dev, cards, err := openDevice(p, p.devFormat())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,6 +311,40 @@ func TestXferFits(t *testing.T) {
 	}
 	if err := ReadFrames(r, buf[:8], 2, 4); !errors.Is(err, unix.ENOTTY) || !strings.Contains(err.Error(), "PCM read: ") {
 		t.Errorf("a pipe: %v, want PCM read: inappropriate ioctl for device", err)
+	}
+}
+
+// SNDRV_PCM_IOCTL_DELAY's request number carries the size of a C long,
+// which the kernel dispatches on: a 32-bit process asks another one than
+// a 64-bit build, and gets back that many bytes. pcmDelay asks with the
+// size of what it reads the answer into, which must be the target's.
+func TestDelayRequest(t *testing.T) {
+	if got := iocDelay(4); got != 0x80044121 {
+		t.Errorf("a 4-byte long: %#x, want 0x80044121", got)
+	}
+	if got := iocDelay(8); got != 0x80084121 {
+		t.Errorf("an 8-byte long: %#x, want 0x80084121", got)
+	}
+	long := uintptr(8)
+	switch runtime.GOARCH {
+	case "arm", "386", "mips", "mipsle":
+		long = 4
+	}
+	if got := iocDelay(unsafe.Sizeof(int(0))); got != iocDelay(long) {
+		t.Errorf("%s: the request pcmDelay sends is for a %d-byte long, want %d", runtime.GOARCH, unsafe.Sizeof(int(0)), long)
+	}
+
+	if _, err := pcmDelay(nil); !errors.Is(err, errNotOpen) {
+		t.Errorf("no file: %v, want %v", err, errNotOpen)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	if _, err := pcmDelay(r); !errors.Is(err, unix.ENOTTY) || !strings.Contains(err.Error(), "PCM delay: ") {
+		t.Errorf("a pipe: %v, want PCM delay: inappropriate ioctl for device", err)
 	}
 }
 

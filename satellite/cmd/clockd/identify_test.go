@@ -131,11 +131,17 @@ func TestIdentifyOnTheClock(t *testing.T) {
 	}
 }
 
-// The Echo Dot 2 has no face: identify touches only the ring, with its
+// The Echo Dots have no face: identify touches only the ring, with its
 // start-up sweep for the time, and the preview lasts as long (not the web
 // UI's 3 s).
-func TestIdentifyOnTheDot(t *testing.T) {
-	d := statusDaemon(t, board.Biscuit)
+func TestIdentifyOnTheDots(t *testing.T) {
+	for _, k := range []board.Kind{board.Biscuit, board.Donut} {
+		t.Run(k.Product(), func(t *testing.T) { identifyOnDot(t, k) })
+	}
+}
+
+func identifyOnDot(t *testing.T, k board.Kind) {
+	d := statusDaemon(t, k)
 	var buf bytes.Buffer
 	d.log = slog.New(slog.NewTextHandler(&buf, nil))
 	b := &webBackend{d: d}

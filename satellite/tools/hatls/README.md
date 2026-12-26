@@ -1,4 +1,4 @@
-# fakeha: a fake Home Assistant over HTTPS (W38)
+# fakeha: a fake Home Assistant over HTTPS
 
 A small HTTPS server that answers the Home Assistant REST calls clockd makes
 (satellite/internal/haapi), for a live test of the connection from a clock on

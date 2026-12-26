@@ -576,14 +576,17 @@ func TestCtrlReattaches(t *testing.T) {
 }
 
 // Each board dials its own wpa_supplicant's control socket: the clock's that
-// init made for the vendor service, the Dot's techo5-dot's (ctrl_interface
-// /run/wpa, interface wlan0).
+// init made for the vendor service, the Dots' techo5's (ctrl_interface
+// /run/wpa, interface wlan0; the same on the Echo Dot 3).
 func TestSocketPerBoard(t *testing.T) {
 	if got := socket(board.Luna); got != CtrlSocket {
 		t.Errorf("the clock: %q, want %q", got, CtrlSocket)
 	}
 	if got := socket(board.Biscuit); got != DotCtrlSocket || DotCtrlSocket == CtrlSocket {
 		t.Errorf("the Dot: %q, want %q", got, DotCtrlSocket)
+	}
+	if got := socket(board.Donut); got != DotCtrlSocket {
+		t.Errorf("the Dot 3: %q, want %q", got, DotCtrlSocket)
 	}
 }
 
@@ -593,7 +596,7 @@ func TestDialUsesTheBoardSocket(t *testing.T) {
 	for _, c := range []struct {
 		kind board.Kind
 		want string
-	}{{board.Luna, CtrlSocket}, {board.Biscuit, DotCtrlSocket}} {
+	}{{board.Luna, CtrlSocket}, {board.Biscuit, DotCtrlSocket}, {board.Donut, DotCtrlSocket}} {
 		if _, err := os.Stat(c.want); err == nil {
 			t.Skipf("%s exists here: a supplicant would answer", c.want)
 		}

@@ -14,7 +14,7 @@ blueprint:
       name: Clocks
       description: >-
         The clocks this script handles. The first one is used when the request names no
-        clock; the others are picked by their name or area ("bedroom", "D202").
+        clock; the others are picked by their name or area ("bedroom", "4E5F").
       selector:
         device:
           multiple: true

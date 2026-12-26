@@ -11,7 +11,7 @@ then that group rests 60 s.
 
 --soundd scores with the clock's own helper instead of the PC's TFLite: the
 aarch64 binary runs under qemu-aarch64 as a Cortex-A53, which gives the same
-bytes as the clock (Engineering Notes 2026-12-22). Two builds are also compared
+bytes as the clock. Two builds are also compared
 window by window. JOBS files at a time (default: the cores less 4), ~60 ms per
 window and core; cached as <file>.soundd-<hash of the build and model>.npz.
 """

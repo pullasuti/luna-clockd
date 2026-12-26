@@ -28,6 +28,7 @@ import (
 	"github.com/ygelfand/go-esphome-device/api"
 	"golang.org/x/sys/unix"
 
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
 )
 
@@ -108,8 +109,22 @@ func newBluetooth(d *daemon) *bluetoothCtl {
 }
 
 // setConfig starts or stops the session to match the setting (no-op when it
-// already matches: every settings save runs ApplyConfig in full).
+// already matches: every settings save runs ApplyConfig in full). Not on the
+// Echo Dot 3: the setting only shows as refused there.
 func (b *bluetoothCtl) setConfig(on bool) {
+	if b.d.board == board.Donut {
+		// The session brings up the clock's radio: its rfkill switch, its
+		// UART and its firmware. Nothing of that is known on the Echo Dot
+		// 3, so it is not touched there; the setting says why while it is on.
+		b.mu.Lock()
+		b.want = on
+		b.state, b.err = "off", ""
+		if on {
+			b.state, b.err = "failed", "the Bluetooth proxy is not yet on the Echo Dot 3"
+		}
+		b.mu.Unlock()
+		return
+	}
 	b.mu.Lock()
 	b.want = on
 	if on && b.session == nil {
@@ -246,6 +261,8 @@ func (s *btSession) desire(d btDesire) {
 	s.ctrlMu.Unlock()
 }
 
+// run brings the radio up and runs the scanning loop on it until it is
+// stopped.
 func (s *btSession) run() {
 	defer close(s.done)
 	defer func() {
@@ -255,7 +272,7 @@ func (s *btSession) run() {
 		}
 	}()
 	for try := 0; try < btMaxRetries; try++ {
-		err := s.bringUp()
+		err := btBringUp(s)
 		if err == nil || s.ctx.Err() != nil {
 			return
 		}
@@ -268,6 +285,10 @@ func (s *btSession) run() {
 		}
 	}
 }
+
+// btBringUp is the radio's bring-up; a variable for the tests, which must
+// not touch the rfkill switch and the UART of the machine they run on.
+var btBringUp = (*btSession).bringUp
 
 // bringUp runs one full bring-up and then the scanning loop. Returns nil when
 // the session was stopped cleanly.
@@ -528,7 +549,7 @@ func btOpenUART() (*os.File, error) {
 // caps the wait, and the answer comes back the moment it arrives. It goes
 // around os.File.Read on purpose: Go turns a 0-byte read into io.EOF, and
 // treating that as a closed port is what made the chip look dead for a week
-// (Engineering Notes 2026-11-12). An earlier version looped here until its
+// (docs/notes.md, 2026-11-12). An earlier version looped here until its
 // own deadline; that turned every firmware record into a full 2 s wait and a
 // bring-up into ~10 minutes.
 func btUARTRead(f *os.File, d time.Duration) []byte {

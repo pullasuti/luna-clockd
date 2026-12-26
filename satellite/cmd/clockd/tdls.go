@@ -13,9 +13,9 @@ import (
 // (TDLS, a shortcut past the router). The clock's Wi-Fi chip answers that
 // itself, and its firmware crashes while it works out the link's key: the
 // dongle traps, Wi-Fi is gone and the clock restarts a few minutes later
-// (seen on clocks #2, #3 and #4, Engineering Notes 2026-12-22 and
-// clocks/clock4/tdls-findings.md). The clock loses nothing without TDLS: its
-// traffic is small and goes through the router like any other device's.
+// (seen on three clocks; docs/notes.md, 2026-12-23). The clock loses nothing
+// without TDLS: its traffic is small and goes through the router like any
+// other device's.
 //
 // It takes two switches; each alone lets it come back:
 //   - the chip's own, set with the vendor's wl tool. The driver switches TDLS on
@@ -32,7 +32,7 @@ import (
 // restarted chip or wpa_supplicant has forgotten them), reading the chip's first
 // and writing only when it is on. Nothing goes to flash. Nothing else switches
 // TDLS on: read in the driver's code, the same in the retail and the engineering
-// firmware, and tried on clock #2 (Engineering Notes 2026-12-23). The driver's
+// firmware, and tried on a clock (docs/notes.md, 2026-12-23). The driver's
 // config.txt has a hook for the chip's start (wl_preinit=), but it is on /system,
 // which clockd leaves alone, and it would not stop a phone's question.
 //

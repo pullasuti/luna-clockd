@@ -173,6 +173,27 @@ class RepoTests(unittest.TestCase):
         finally:
             self.git("checkout", "-q", "--", "CHANGELOG.md")
 
+    def test_release_point_is_the_newest_tag(self):
+        self.assertEqual(checklist.collect(self.dir)["sha"], self.v110)  # no tags: by the commit's title
+        try:
+            self.git("tag", "v1.0.0", self.v100)
+            self.git("tag", "backup-2", self.v111)
+            self.git("tag", "v1.0.1", self.v101)
+            res = checklist.collect(self.dir)
+            self.assertEqual(res["release"][:2], ((1, 0, 1), self.v101))
+            self.assertEqual(len(res["warnings"]), 1)  # the CHANGELOG is at 1.1.0
+            self.git("tag", "-a", "-m", "annotated", "v1.1.1", self.v111)
+            self.git("tag", "v1.1.0", self.v110)
+            res = checklist.collect(self.dir)
+            self.assertEqual(res["release"][:2], ((1, 1, 1), self.v111))
+            self.assertEqual((res["commits"], res["warnings"]), (0, []))  # a patch release has no X.Y.0 heading
+            self.assertEqual(checklist.resolve_since(self.dir, "1.1.1"), self.v111)
+            self.git("tag", "v3.0.0", self.v100)
+            self.assertEqual(checklist.resolve_since(self.dir, "3.0.0"), self.v100)  # known by its tag only
+        finally:
+            for t in self.git("tag").split():
+                self.git("tag", "-d", t)
+
     def test_collect_since_release(self):
         res = checklist.collect(self.dir)
         self.assertEqual(res["sha"], self.v110)
@@ -186,7 +207,7 @@ class RepoTests(unittest.TestCase):
         self.assertEqual(checklist.resolve_since(self.dir, self.v101), self.v101)
         self.assertEqual(checklist.resolve_since(self.dir, "v1.0.1"), self.v101)
         self.assertEqual(checklist.resolve_since(self.dir, "HEAD~1"), self.v110)
-        with self.assertRaisesRegex(RuntimeError, "no commit titled"):
+        with self.assertRaisesRegex(RuntimeError, "no tag v9.9.9 and no commit titled"):
             checklist.resolve_since(self.dir, "9.9.9")
         with self.assertRaisesRegex(RuntimeError, "not a commit"):
             checklist.resolve_since(self.dir, "nope")

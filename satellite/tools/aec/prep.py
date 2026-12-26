@@ -43,7 +43,7 @@ env = lambda x: np.sqrt(np.convolve(x ** 2, np.ones(160) / 160, mode='same'))
 em, er = env(m), env(r)
 xc = np.correlate(em - em.mean(), er - er.mean(), mode='full')
 lag = xc.argmax() - (len(er) - 1)  # mic index = ref index + lag
-# continuous music fools the envelope match: LAG_MS (from GCC-PHAT, see gcc.py) overrides it
+# continuous music fools the envelope match: LAG_MS (e.g. from GCC-PHAT) overrides it
 if os.environ.get('LAG_MS'):
     lag = int(round(float(os.environ['LAG_MS']) * 16))
 print(f'reference starts {lag / 16000:+.3f} s into the mic recording (incl. speaker/air delay)')

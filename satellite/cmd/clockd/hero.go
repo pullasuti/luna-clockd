@@ -11,7 +11,7 @@ import (
 	"lenovo-satellite/internal/hw"
 )
 
-// The Echo Dot 2's front page, the "hero" (docs/halo-hero.md): the Dot seen
+// The Echo Dots' front page, the "hero": the Dot seen
 // from above with its light ring and buttons that work as a remote, the "now"
 // line, chips (the timers, the next alarm, what plays) and the last voice
 // exchange. This file is clockd's side of it: the button presses of the page

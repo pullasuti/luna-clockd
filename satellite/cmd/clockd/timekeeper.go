@@ -30,7 +30,7 @@ import (
 //   - none: leave the clock alone
 //
 // Whether the time is set (alarms ring only then): a real sync or a time set
-// by hand. The clock has no battery RTC, so (Engineering Notes 2026-11-30):
+// by hand. The clock has no battery RTC, so:
 //   - a clockd restart keeps the kernel clock; "set" is kept in timeSetPath
 //     (RAM), with the last source;
 //   - a soft reboot keeps aml_vrtc's count, which clockd writes at every set,

@@ -1,19 +1,22 @@
 // Package output owns the speaker (hw:0,2 on the Lenovo clock, hw:0,23 on the
-// Echo Dot 2). It mixes any number of sources, writes continuously (silence
-// when idle, so the AEC reference never stops) and serves the Cast
-// mixer-service loopback that iot_audio_capture uses as its echo-cancellation
-// reference (abstract socket @/tmp/mixer-service). What differs between the
-// two devices is in one profile per board (profile, dot.go).
+// Echo Dot 2, hw:0,6 on the Echo Dot 3). It mixes any number of sources,
+// writes continuously (silence when idle, so the AEC reference never stops)
+// and serves the Cast mixer-service loopback that iot_audio_capture uses as
+// its echo-cancellation reference (abstract socket @/tmp/mixer-service). What
+// differs between the devices is in one profile per board (profile, dot.go,
+// donut.go); a profile with no device opens nothing at all.
 package output
 
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"net"
+	"os"
 	"os/exec"
 	"runtime"
 	"slices"
@@ -37,7 +40,7 @@ const (
 
 	// The amp hisses quietly whenever it is powered, so it is switched off
 	// after ampIdle of digital silence and back on with the first sound.
-	// Switching is pop-free (Engineering Notes 2026-11-12e). The sound that
+	// Switching is pop-free (docs/notes.md, 2026-11-12e). The sound that
 	// wakes it is still a full buffer (80 ms) away from the speaker; ampWarm
 	// periods of extra silence can be put in front of it if the amp turns
 	// out to need longer than that.
@@ -54,17 +57,33 @@ type profile struct {
 	device int    // the playback device on card 0
 	format alsa.FormatType
 	sample int // bytes per sample
-	period int // frames per mix step
+	period int // frames the device takes a write (a mix step: mix if set)
 	buffer int // frames the device buffers
+	// rate is the device's sample rate where it is not Rate (the Dot 3's
+	// speaker: 2*Rate, the mix upsampled); the mix is Rate on every board.
+	// ring is the floor under which its ring in bytes is not opened (the
+	// Dot 3's, donut.go); 0: neither.
+	rate, ring int
+	// mix is the frames a mix step where they are not the device's period
+	// (the Dot 3 mixes the same time on both its routes); 0: period
+	mix int
 	// mono: one speaker; left and right are averaged into both channels
 	mono bool
 	// curve maps the master volume (0-1) to a gain
 	curve func(float32) float32
 	// gate: the amp is switched off after ampIdle of silence (ampLoop)
 	gate bool
+	// routeFirst puts the board's route on before every open and says the
+	// device format of the output in use (the Dot 3: its two routes differ
+	// in rate, format and ring, donut.go). nil: the device opens in the
+	// profile's format (devFormat).
+	routeFirst func(o *Output) (devFormat, error)
 	// setup prepares the path once the device is open (the Dot's mixer); it
 	// runs once per Run, not again on a reopen (see keepOpen)
 	setup func(o *Output) error
+	// upsample: the device runs at 2*Rate and the speaker's encode goes
+	// through the upsampler, whose state lives in the Output (donut.go)
+	upsample bool
 	// keepOpen: an xrun is recovered on the open PCM (RecoverPCM) and the
 	// stream goes on; the device is closed and reopened only when that
 	// fails, without the route again. false (the clock): a write error ends
@@ -72,7 +91,8 @@ type profile struct {
 	keepOpen bool
 	// encode clips the mix to [-1,1] in place and writes it to out in the
 	// device's format and to lb as float32; it says whether anything above
-	// ampSilent is in it
+	// ampSilent is in it. nil where the speaker encodes through the
+	// upsampler (Output.encode).
 	encode func(mix []float32, out, lb []byte) bool
 	// jack: the board's headphone jack (the Dot's line out), nil without
 	// one. While the route is the jack (Output.onJack), its curve and
@@ -80,11 +100,60 @@ type profile struct {
 	jack *jackRoute
 }
 
+// devFormat is the PCM's format: what the device is negotiated as and
+// written in. The clock's and the Dot 2's is their profile's own (profile.
+// devFormat); the Dot 3's two routes each have theirs (donut.go).
+type devFormat struct {
+	rate   int // samples a second
+	format alsa.FormatType
+	sample int // bytes per sample
+	period int // frames a write
+	buffer int // frames in the ring
+	// ring: the ring must be over this many bytes (the Dot 3: 36 KB or less
+	// is SRAM the kernel crashes clearing). 0: not checked.
+	ring int
+}
+
+// devFormat is the device format of the profile's own route (at Rate unless
+// the profile says another rate).
+func (p profile) devFormat() devFormat {
+	rate := p.rate
+	if rate == 0 {
+		rate = Rate
+	}
+	return devFormat{rate: rate, format: p.format, sample: p.sample, period: p.period, buffer: p.buffer, ring: p.ring}
+}
+
+// mixPeriod is the frames a mix step: the device's period, or the board's
+// own where the device runs at another rate.
+func (p profile) mixPeriod() int {
+	if p.mix != 0 {
+		return p.mix
+	}
+	return p.period
+}
+
+// latency is how long the ring is: the device's frames at the device's rate.
+func (f devFormat) latency() time.Duration {
+	return time.Duration(f.buffer) * time.Second / time.Duration(f.rate)
+}
+
 // jackRoute is what changes while a board plays through its jack.
 type jackRoute struct {
 	curve  func(float32) float32
 	encode func(mix []float32, out, lb []byte) bool
 	watch  func(o *Output, ctx context.Context)
+	// mono is the mono mix for the jack where its format is not the
+	// speaker's (the Dot 3's S24_LE jack); nil: the speaker's own encode
+	// plays it, as on the Dot 2.
+	mono func(mix []float32, out, lb []byte) bool
+	// dev is the jack's device format where it differs from the speaker's
+	// (zero: the speaker's). reopen: the routes cannot share a stream (the
+	// Dot 3: the jack's codec refuses 96 kHz, the speaker's amplifier
+	// 48 kHz), so a plug change closes the PCM before a write of the other
+	// route and opens it again in that route's format.
+	dev    devFormat
+	reopen bool
 }
 
 // luna is the Lenovo Smart Clock's device: S32_LE, hw:0,2, the amp gated
@@ -117,16 +186,26 @@ var luna = profile{
 	},
 }
 
-// latency is how long a sample handed to the mixer takes to reach the speaker.
-func (p profile) latency() time.Duration { return time.Duration(p.buffer) * time.Second / Rate }
+// latency is how long a sample handed to the mixer takes to reach the
+// speaker: the device's ring at the device's rate (on the Dot 3 both routes'
+// rings are as long, donut_test.go).
+func (p profile) latency() time.Duration { return p.devFormat().latency() }
 
-// profileFor is the playback hardware of a board.
+// profileFor is the playback hardware of a board: the Dot 2's, the Dot 3's,
+// else the clock's.
 func profileFor(k board.Kind) profile {
-	if k == board.Biscuit {
+	switch k {
+	case board.Biscuit:
 		return biscuit
+	case board.Donut:
+		return donut
 	}
 	return luna
 }
+
+// none reports a board without a playback device: the name is what a
+// session logs for its device, so a device has one.
+func (p profile) none() bool { return p.name == "" }
 
 // Latency is how long a sample handed to the mixer takes to reach the
 // speaker (the ALSA buffer), for scheduling synchronised playback.
@@ -137,6 +216,13 @@ func Latency() time.Duration { return profileFor(board.Current()).latency() }
 // silence), and ok=false once the source is finished.
 type Source interface {
 	Read(dst []float32) (n int, ok bool)
+}
+
+// TimedSource is a Source that schedules its samples itself: ReadAt gets
+// the time dst[0] will be heard, measured from the device's queue.
+type TimedSource interface {
+	Source
+	ReadAt(dst []float32, audible time.Time) (n int, ok bool)
 }
 
 // Voice is one playing source.
@@ -203,6 +289,12 @@ type Output struct {
 	onJack atomic.Bool
 	// jackMono: the jack plays the mono mix (the line out's Mono setting)
 	jackMono atomic.Bool
+	// The Dot 3 (donut.go): up is the speaker's upsampler, made per PCM
+	// by the playback thread; reroute is the jack's switch asking for the
+	// other output, which ends the session so that the PCM is closed before
+	// the other route is written (set under pathMu, read by the loop).
+	up      *up2
+	reroute atomic.Bool
 }
 
 // SetJackMono chooses the mono mix (both channels mixed into each side) or
@@ -233,13 +325,29 @@ func (o *Output) curve() func(float32) float32 {
 	return o.prof.curve
 }
 
-// encoder is the encode of the route in use: on the jack its own (stereo),
-// or the speaker's mono one where the line out is set to mono.
-func (o *Output) encoder() func(mix []float32, out, lb []byte) bool {
-	if o.prof.jack != nil && o.onJack.Load() && !o.jackMono.Load() {
-		return o.prof.jack.encode
+// encode writes this period's mix to out in the route's device format and
+// to lb as float32 at Rate, clipping the mix in place, and says whether
+// anything above ampSilent is in it: on the jack the jack's own (stereo),
+// or the mono mix where the line out is set to mono; on the speaker the
+// speaker's, through the upsampler where the board has one (the Dot 3).
+// Called by the playback thread.
+func (o *Output) encode(mix []float32, out, lb []byte) bool {
+	if o.prof.jack != nil && o.onJack.Load() {
+		if !o.jackMono.Load() {
+			return o.prof.jack.encode(mix, out, lb)
+		}
+		if o.prof.jack.mono != nil {
+			return o.prof.jack.mono(mix, out, lb)
+		}
+		// the Dot 2: the speaker's own encode plays the mono mix
 	}
-	return o.prof.encode
+	if o.prof.upsample {
+		if o.up == nil { // before the first PCM: the session makes one
+			o.up = newUp2(len(mix) / Channels)
+		}
+		return o.up.encode(mix, out, lb)
+	}
+	return o.prof.encode(mix, out, lb)
 }
 
 // Open reports whether the playback stream is open right now (a session
@@ -376,7 +484,8 @@ func (o *Output) Level(group string, from, to time.Time) float32 {
 }
 
 // mixPeriod mixes one period of every voice into mix and records each group's
-// level as audible at the given time.
+// level as audible at the given time: that is also when a voice that
+// schedules itself (TimedSource) plays dst[0].
 func (o *Output) mixPeriod(mix, tmp []float32, audible time.Time) {
 	for i := range mix {
 		mix[i] = 0
@@ -391,7 +500,14 @@ func (o *Output) mixPeriod(mix, tmp []float32, audible time.Time) {
 	vol := o.curve()(o.volume)
 	o.mixVoices = append(o.mixVoices[:0], o.voices...)
 	for _, v := range o.mixVoices {
-		n, ok := v.src.Read(tmp)
+		var n int
+		var ok bool
+		switch src := v.src.(type) {
+		case TimedSource:
+			n, ok = src.ReadAt(tmp, audible)
+		default:
+			n, ok = src.Read(tmp)
+		}
 		g := v.gain * vol
 		if gg, has := o.groupGain[v.group]; has {
 			g *= gg
@@ -444,8 +560,20 @@ func (o *Output) SetGroupGain(group string, g float32) {
 }
 
 // Play starts a source in the given group ("media", "voice", "alert"...).
+// On a board without a playback device the voice ends at once: nothing
+// would ever mix it. A stream fed into it (a Buffer: TTS, an announcement)
+// is aborted too, so its writer returns at once instead of blocking on a
+// full buffer until its own timeout.
 func (o *Output) Play(src Source, gain float32, group string) *Voice {
 	v := &Voice{src: src, gain: gain, group: group, done: make(chan struct{})}
+	if o.prof.none() {
+		if b, ok := src.(*Buffer); ok {
+			b.Abort()
+		}
+		v.stopped = true
+		close(v.done)
+		return v
+	}
 	o.mu.Lock()
 	o.voices = append(o.voices, v)
 	o.mu.Unlock()
@@ -522,8 +650,15 @@ func (o *Output) remove(v *Voice) {
 	}
 }
 
-// Run opens the device and plays until ctx is done.
+// Run opens the device and plays until ctx is done. On a board without a
+// playback device it opens nothing, says so once and waits: no session to
+// fail, so no reopen loop.
 func (o *Output) Run(ctx context.Context) error {
+	if o.prof.none() {
+		o.Log.Info("speaker: this board has no playback device")
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if o.prof.gate {
 		if err := exec.Command("amixer", "-c0", "cset", "name=Dummy Power", "on").Run(); err != nil {
 			o.Log.Warn("amp power on failed", "err", err)
@@ -557,7 +692,8 @@ func (o *Output) Run(ctx context.Context) error {
 	// The device is reopened after any write error a session could not
 	// recover from (the clock's: an underrun leaves it in a state
 	// yobert/alsa cannot re-prepare), so playback problems never stop the
-	// daemon.
+	// daemon. Every reopen waits reopenWait: never a tight loop, whatever
+	// ended the session (the Dot 3's ring guard included, donut.go).
 	for ctx.Err() == nil {
 		err := o.session(ctx, func(at time.Time, msg []byte) {
 			select {
@@ -568,14 +704,27 @@ func (o *Output) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		o.Log.Warn("playback session ended, reopening", "err", err)
+		if errors.Is(err, errReroute) {
+			o.Log.Info("playback: the output changed, opening the device again in its format")
+		} else {
+			o.Log.Warn("playback session ended, reopening", "err", err)
+		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(reopenWait):
 		}
 	}
 	return ctx.Err()
 }
+
+// reopenWait is how long Run waits between a session's end and the next
+// open.
+const reopenWait = 200 * time.Millisecond
+
+// errReroute ends a session because the board's jack switch asked for the
+// other output (the Dot 3): the next session writes that route after this
+// one's PCM is closed, and opens the device in its format (donut.go).
+var errReroute = errors.New("the jack's switch moved: the device opens again for the other output")
 
 func (o *Output) session(ctx context.Context, loopback func(time.Time, []byte)) error {
 	// Keep the real-time loop on its own OS thread with a raised priority so
@@ -593,46 +742,51 @@ func (o *Output) session(ctx context.Context, loopback func(time.Time, []byte)) 
 	}
 
 	p := o.prof
-	dev, cards, err := openPlayback(p)
+	// f is the device format of the route in use: the profile's own, or,
+	// where a board's routes differ (the Dot 3), the one its route step
+	// picks once it has put that route on, before anything is opened.
+	f := p.devFormat()
+	if p.routeFirst != nil {
+		var err error
+		if f, err = p.routeFirst(o); err != nil {
+			return err
+		}
+	}
+	s, err := openStream(o, p, f)
 	if err != nil {
 		return err
 	}
-	defer alsa.CloseCards(cards)
-	defer dev.Close()
-	// The route is set up once per Run: a device reopened after a failed
-	// recovery keeps it (on the Dot the sequence switches the amplifier
-	// off and on: a loud pop).
-	if err := o.route(); err != nil {
-		return err
-	}
+	defer s.close()
 	defer o.open.Store(false)
 	o.open.Store(true)
-	o.Log.Info("playback open", "device", p.name, "format", p.format.String(), "rate", Rate,
-		"channels", Channels, "period", p.period, "buffer", p.buffer, "latency_ms", p.latency().Milliseconds())
+	o.Log.Info("playback open", "device", p.name, "format", f.format.String(), "rate", f.rate,
+		"channels", Channels, "period", f.period, "buffer", f.buffer, "latency_ms", f.latency().Milliseconds())
 
-	latency := p.latency()
-	mix := make([]float32, p.period*Channels)
-	tmp := make([]float32, p.period*Channels)
-	out := make([]byte, p.period*Channels*p.sample)
-	lb := make([]byte, p.period*Channels*4)
-	// every period goes to the device through pcm.go (the library's Write
-	// lets a collection free its request under the blocking ioctl)
-	pcm, err := PCMFile(dev)
-	if err != nil {
-		return err
+	latency := f.latency()
+	// frames is what a mix step mixes (Rate); the device takes f.period
+	// frames a write: the same time, more where the device runs faster
+	frames := p.mixPeriod()
+	mix := make([]float32, frames*Channels)
+	tmp := make([]float32, frames*Channels)
+	out := make([]byte, f.period*Channels*f.sample)
+	lb := make([]byte, frames*Channels*4)
+	// the Dot 3's speaker: its upsampler is made for this PCM, so no filter
+	// state of the stream before is heard at the reopen (donut.go)
+	o.up = nil
+	if p.upsample {
+		o.up = newUp2(frames)
 	}
-	frameBytes := dev.BytesPerFrame()
 	// write hands one period to the device; an xrun on a board that keeps
 	// its PCM is recovered on the open device and the period written again
 	write := func(out []byte) error {
-		err := WriteFrames(pcm, out, p.period, frameBytes)
+		err := s.write(out, f.period)
 		if err == nil || ctx.Err() != nil {
 			return err
 		}
-		if err := o.recoverXrun(dev, err); err != nil {
+		if err := s.xrun(err); err != nil {
 			return err
 		}
-		return WriteFrames(pcm, out, p.period, frameBytes)
+		return s.write(out, f.period)
 	}
 	// everything that follows the speaker (tap, echo reference, loopback) gets
 	// every period written, silence included, so their timing never shifts
@@ -652,15 +806,29 @@ func (o *Output) session(ctx context.Context, loopback func(time.Time, []byte)) 
 	var zmix []float32
 	var zout []byte
 	if ampWarm > 0 && p.gate {
-		zmix, zout = make([]float32, p.period*Channels), make([]byte, p.period*Channels*p.sample)
+		zmix, zout = make([]float32, frames*Channels), make([]byte, f.period*Channels*f.sample)
 	}
 	o.setAmp(true) // a session that failed may have left it off
 	ampOn, quiet := true, 0
-	idlePeriods := int(ampIdle / (time.Second * time.Duration(p.period) / Rate))
+	idlePeriods := int(ampIdle / (time.Second * time.Duration(frames) / Rate))
+	// Each mix step is scheduled by the device's queue: when its first
+	// sample is heard is measured before the step, not the ring taken as
+	// full. Reported once, ~2 s in, by steps counted: no timer on this loop.
+	q := &queueMeter{o: o, dev: s, rate: f.rate, limit: f.buffer + f.period, latency: latency}
+	queueReport := int(2 * time.Second / (time.Second * time.Duration(frames) / Rate))
+	steps := 0
 	for ctx.Err() == nil {
-		o.mixPeriod(mix, tmp, time.Now().Add(latency))
+		now := time.Now()
+		o.mixPeriod(mix, tmp, q.audible(now))
+		if steps++; steps == queueReport {
+			queue := -1 // nothing measured
+			if q.measured {
+				queue = int(q.last / time.Millisecond)
+			}
+			o.Log.Info("playback queue", "queue_ms", queue, "latency_ms", latency.Milliseconds(), "fallbacks", q.fallbacks)
+		}
 
-		sound := o.encoder()(mix, out, lb)
+		sound := o.encode(mix, out, lb)
 		if p.gate {
 			switch {
 			case sound && !ampOn:
@@ -683,8 +851,54 @@ func (o *Output) session(ctx context.Context, loopback func(time.Time, []byte)) 
 		if err := emit(mix, out, lb); err != nil {
 			return err
 		}
+		// the Dot 3: the jack's switch asked for the other output. Ending
+		// here closes this PCM before a write of the other route, which
+		// opens the device again in that route's format (donut.go).
+		if p.jack != nil && p.jack.reopen && o.reroute.Load() {
+			return errReroute
+		}
 	}
 	return ctx.Err()
+}
+
+// queueMeter tells a session when the mix step it is about to mix is
+// heard: now plus the frames the device still has queued (playback.
+// delay, SNDRV_PCM_IOCTL_DELAY on the open PCM). The ring is not always
+// full when a write returns: one that returns late (two periods went by)
+// is followed by another at once, and the step mixed between them is
+// heard a period sooner than "the full ring from now" says. A source that
+// schedules by the clock alone then plays silence and skips (Sendspin on
+// the Dot 3, 2026-12-13). Without a measurement, an error or a value that
+// is not the queue, the ring is taken as full (latency), as every board
+// was before: the first fallback of a session is logged with what the
+// device said, the rest are counted.
+type queueMeter struct {
+	o         *Output
+	dev       playback
+	rate      int           // the device's frames a second
+	limit     int           // frames over which a value is not the queue: the ring and a period
+	latency   time.Duration // the fallback: the ring taken as full
+	last      time.Duration // the last queue measured (measured)
+	measured  bool
+	fallbacks int
+}
+
+func (m *queueMeter) audible(now time.Time) time.Time {
+	d, err := m.dev.delay()
+	if err == nil && d >= 0 && d <= m.limit {
+		m.last = time.Duration(d) * time.Second / time.Duration(m.rate) // as a Duration first: int is 32 bits on the Dots
+		m.measured = true
+		return now.Add(m.last)
+	}
+	m.fallbacks++
+	if m.fallbacks == 1 {
+		if err != nil {
+			m.o.Log.Warn("playback queue not read: the ring is taken as full", "err", err, "latency_ms", m.latency.Milliseconds())
+		} else {
+			m.o.Log.Warn("playback queue out of the ring: the ring is taken as full", "frames", d, "limit", m.limit, "latency_ms", m.latency.Milliseconds())
+		}
+	}
+	return now.Add(m.latency)
 }
 
 // route runs the board's setup (the Dot's speaker path) once the device is
@@ -757,21 +971,18 @@ func RealtimeThread(prio int) error {
 	return unix.SchedSetAttr(0, &unix.SchedAttr{Size: unix.SizeofSchedAttr, Policy: unix.SCHED_FIFO, Priority: uint32(prio)}, 0)
 }
 
-// openPlayback finds the profile's playback device on card 0 and negotiates
-// its format, rate, period and buffer.
-func openPlayback(p profile) (*alsa.Device, []*alsa.Card, error) {
-	cards, err := alsa.OpenCards()
+// openCards is the ALSA cards openDevice looks the device up in; a
+// variable for the tests (no machine here has either board's card).
+var openCards = alsa.OpenCards
+
+// openDevice finds the profile's playback device on card 0, opens it and
+// commits f to it (commit). A step that fails hands the cards and the
+// device back: Run opens the device again every time a session ends, and a
+// failure here that left them open would run the clock out of file
+// descriptors in minutes.
+func openDevice(p profile, f devFormat) (*alsa.Device, []*alsa.Card, error) {
+	cards, err := openCards()
 	if err != nil {
-		return nil, nil, err
-	}
-	// a step that fails hands the cards and the device back: Run opens the
-	// device again every time a session ends, and a failure here that left
-	// them open would run the clock out of file descriptors in minutes
-	fail := func(d *alsa.Device, err error) (*alsa.Device, []*alsa.Card, error) {
-		if d != nil {
-			d.Close()
-		}
-		alsa.CloseCards(cards)
 		return nil, nil, err
 	}
 	for _, c := range cards {
@@ -787,29 +998,172 @@ func openPlayback(p profile) (*alsa.Device, []*alsa.Card, error) {
 				alsa.CloseCards(cards)
 				return nil, nil, err
 			}
-			if _, err := d.NegotiateChannels(Channels); err != nil {
-				return fail(d, err)
-			}
-			if _, err := d.NegotiateRate(Rate); err != nil {
-				return fail(d, err)
-			}
-			if _, err := d.NegotiateFormat(p.format); err != nil {
-				return fail(d, err)
-			}
-			if _, err := d.NegotiatePeriodSize(p.period); err != nil {
-				return fail(d, err)
-			}
-			if _, err := d.NegotiateBufferSize(p.buffer); err != nil {
-				return fail(d, err)
-			}
-			if err := d.Prepare(); err != nil {
-				return fail(d, err)
+			if err := commit(alsaDev{d}, f); err != nil {
+				alsa.CloseCards(cards) // commit closed the device
+				return nil, nil, err
 			}
 			return d, cards, nil
 		}
 	}
 	alsa.CloseCards(cards)
 	return nil, nil, fmt.Errorf("%s playback not found", p.name)
+}
+
+// pcmDev is an open PCM as commit needs it: yobert/alsa's Device (alsaDev),
+// or a test's fake.
+type pcmDev interface {
+	NegotiateChannels(channels ...int) (int, error)
+	NegotiateRate(rates ...int) (int, error)
+	NegotiateFormat(formats ...alsa.FormatType) (alsa.FormatType, error)
+	NegotiatePeriodSize(period_sizes ...int) (int, error)
+	NegotiateBufferSize(buffer_sizes ...int) (int, error)
+	Prepare() error
+	Close()
+	BytesPerFrame() int
+	// ring is the buffer the negotiation ended on, in frames
+	ring() (lo, hi int, err error)
+}
+
+// alsaDev is the library's device as pcmDev: its ring is where the library
+// keeps the negotiated parameters (negotiatedRing, pcm.go).
+type alsaDev struct{ *alsa.Device }
+
+func (a alsaDev) ring() (int, int, error) { return negotiatedRing(a.Device) }
+
+// commit asks the open device for f and commits the parameters to it: each
+// negotiation pins its value (the library sets it and hands the set to the
+// kernel's refine, which takes it or refuses it), and Prepare is the one
+// call that applies them (SNDRV_PCM_IOCTL_HW_PARAMS; on the Dot 3 that is
+// where the DL1 ring is allocated). So the ring is proved between the two
+// (devFormat.checkRing), and a device that is refused is closed here,
+// whatever refused it.
+func commit(d pcmDev, f devFormat) error {
+	fail := func(err error) error {
+		d.Close()
+		return err
+	}
+	if _, err := d.NegotiateChannels(Channels); err != nil {
+		return fail(err)
+	}
+	if _, err := d.NegotiateRate(f.rate); err != nil {
+		return fail(err)
+	}
+	if _, err := d.NegotiateFormat(f.format); err != nil {
+		return fail(err)
+	}
+	if _, err := d.NegotiatePeriodSize(f.period); err != nil {
+		return fail(err)
+	}
+	if _, err := d.NegotiateBufferSize(f.buffer); err != nil {
+		return fail(err)
+	}
+	if err := f.checkRing(d); err != nil {
+		return fail(err)
+	}
+	if err := d.Prepare(); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// checkRing is the guard before the parameters are committed, on a board
+// whose ring has a floor (ring, the Dot 3): the buffer the negotiation ended
+// on must be the frames asked for, exactly, and over the floor in bytes at
+// the device's frame size. Nothing is left to "nearest": a device that
+// ends elsewhere is not committed to.
+func (f devFormat) checkRing(d pcmDev) error {
+	if f.ring <= 0 {
+		return nil
+	}
+	lo, hi, err := d.ring()
+	if err != nil {
+		return fmt.Errorf("%s at %d Hz: the ring cannot be read back, parameters not committed: %w", f.format, f.rate, err)
+	}
+	if lo != f.buffer || hi != f.buffer {
+		return fmt.Errorf("%s at %d Hz: the device's ring is %d-%d frames, not %d: parameters not committed", f.format, f.rate, lo, hi, f.buffer)
+	}
+	if b := f.buffer * d.BytesPerFrame(); b <= f.ring {
+		return fmt.Errorf("%s at %d Hz: the ring would be %d bytes, %d or less is not opened: parameters not committed", f.format, f.rate, b, f.ring)
+	}
+	return nil
+}
+
+// playback is the session's open device: what the loop does on it between
+// the open and the close. The real one is yobert/alsa's device behind the
+// file the loop writes through (Output.openPlayback); a test fakes it.
+type playback interface {
+	// write hands frames of out, in the device's format, to the device
+	write(out []byte, frames int) error
+	// delay is how many frames the device still has to play of what was
+	// written: the next write's first frame is heard after them
+	delay() (frames int, err error)
+	// xrun brings the stream back after a failed write, or hands the error
+	// back (recoverXrun)
+	xrun(err error) error
+	close()
+}
+
+// openStream opens the device for a session and readies it for the loop; a
+// variable for the tests (no machine here has the boards' cards).
+var openStream = (*Output).openPlayback
+
+// openPlayback is the real openStream: the device opened and committed in
+// f, then the board's route once the device is open (the Dot's mixer
+// sequence: Output.route), then the file the loop writes through (pcm.go:
+// the library's Write lets a collection free its request under the blocking
+// ioctl). Everything that was opened is closed when a step fails.
+func (o *Output) openPlayback(p profile, f devFormat) (playback, error) {
+	dev, cards, err := openDevice(p, f)
+	if err != nil {
+		return nil, err
+	}
+	s := &alsaPlayback{o: o, dev: dev, cards: cards, frame: dev.BytesPerFrame()}
+	if f.ring > 0 {
+		// what the kernel says it committed, for the log (the first runs
+		// on the Dot 3 read it: the ring must be the 48 KB asked for)
+		o.Log.Info("playback: hardware parameters committed", "hw_params", pcmHwParams(dev))
+	}
+	open := false
+	defer func() {
+		if !open {
+			s.close()
+		}
+	}()
+	// The route is set up once per Run: a device reopened after a failed
+	// recovery keeps it (on the Dot the sequence switches the amplifier
+	// off and on: a loud pop).
+	if err := o.route(); err != nil {
+		return nil, err
+	}
+	if s.pcm, err = PCMFile(dev); err != nil {
+		return nil, err
+	}
+	open = true
+	return s, nil
+}
+
+// alsaPlayback is the open device as the loop's playback.
+type alsaPlayback struct {
+	o     *Output
+	dev   *alsa.Device
+	cards []*alsa.Card
+	pcm   *os.File // the device's file, written through
+	frame int      // bytes a frame
+}
+
+func (s *alsaPlayback) write(out []byte, frames int) error {
+	return WriteFrames(s.pcm, out, frames, s.frame)
+}
+
+// delay asks the kernel on the open PCM's file (pcm.go), as the writes go
+// through it.
+func (s *alsaPlayback) delay() (int, error) { return pcmDelay(s.pcm) }
+
+func (s *alsaPlayback) xrun(err error) error { return s.o.recoverXrun(s.dev, err) }
+
+func (s *alsaPlayback) close() {
+	s.dev.Close()
+	alsa.CloseCards(s.cards)
 }
 
 // ---- mixer-service loopback (AEC reference) ----

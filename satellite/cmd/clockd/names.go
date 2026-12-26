@@ -11,7 +11,7 @@ import (
 // Device names. Two devices must not share a name (Home Assistant and mDNS
 // tell them apart by it), so a new install takes the end of its MAC address:
 // the Lenovo clock becomes "lenovo-clock-1a2b" / "Lenovo Smart Clock 1A2B",
-// the Echo Dot 2 "halo-1a2b" / "Echo Dot 1A2B". A clock that was set up
+// either Echo Dot "halo-1a2b" / "Echo Dot 1A2B". A clock that was set up
 // before names were unique keeps "lenovo-clock", so Home Assistant doesn't lose
 // it. The choice is stored in state.json and never changes by itself, on
 // either device; -name and -friendly on the command line still win.
@@ -40,11 +40,11 @@ func chooseNames(st config.State, existing bool, mac string, kind board.Kind) (n
 	if st.DeviceName != "" {
 		return st.DeviceName, friendlyFor(st), false
 	}
-	if existing && kind != board.Biscuit {
+	if existing && !kind.Dot() {
 		return legacyName, legacyFriendly, true
 	}
 	sfx := macSuffix(mac)
-	if kind == board.Biscuit {
+	if kind.Dot() {
 		return dotName + "-" + sfx, dotFriendly + " " + strings.ToUpper(sfx), true
 	}
 	return legacyName + "-" + sfx, legacyFriendly + " " + strings.ToUpper(sfx), true
@@ -70,12 +70,15 @@ func hotspotName(mac string, kind board.Kind) string {
 }
 
 // deviceMaker is what the ESPHome API reports as the device's maker and model:
-// the Dot is an Amazon Echo Dot 2, whatever name the user gave it. (Home
-// Assistant's device page shows the project name's two halves instead, see
-// deviceProduct.project.)
+// a Dot is an Amazon Echo Dot (the 2 or the 3), whatever name the user gave
+// it. (Home Assistant's device page shows the project name's two halves
+// instead, see deviceProduct.project.)
 func deviceMaker(kind board.Kind) (manufacturer, model string) {
-	if kind == board.Biscuit {
+	switch kind {
+	case board.Biscuit:
 		return "Amazon", "Echo Dot 2 (clockd)"
+	case board.Donut:
+		return "Amazon", "Echo Dot 3 (clockd)"
 	}
 	return "Lenovo", "Smart Clock (clockd)"
 }
@@ -87,23 +90,33 @@ func deviceMaker(kind board.Kind) (manufacturer, model string) {
 type deviceProduct struct {
 	product string // as its maker names it, without the device name's suffix: "Lenovo Smart Clock", "Echo Dot"
 	hotspot string // the setup network's name before its suffix: "LenovoClock", "EchoDot"
-	model   string // what DLNA apps and Music Assistant see: "Lenovo Smart Clock Essential", "Echo Dot 2"
+	model   string // what DLNA apps and Music Assistant see: "Lenovo Smart Clock Essential", "Echo Dot 2", "Echo Dot 3"
 	// project is the ESPHome project name. Home Assistant splits it at its dot
 	// into the maker and the model of its device page (it shows those, not
 	// deviceMaker's); the device's name, its MAC and every entity id come
 	// from elsewhere, so changing it only changes that line there.
-	project string // "lenovo.smart_clock", "amazon.echo_dot_2"
+	project string // "lenovo.smart_clock", "amazon.echo_dot_2", "amazon.echo_dot_3"
 	vendor  string // its maker, whose cloud clockd does not use: "Lenovo or Google", "Amazon"
 	noun    string // how the web UI's sentences name it: "clock", "speaker"
 	speaker string // its own output in the Player: "Clock speaker", "Speaker"
 }
 
+// dotProduct is the Echo Dot's deviceProduct: both generations are "the Echo
+// Dot" to their users; only the model, and the project with it, names which.
+var dotProduct = deviceProduct{product: dotFriendly, hotspot: "EchoDot", vendor: "Amazon", noun: "speaker", speaker: "Speaker"}
+
 // productOf is the deviceProduct of a device; anything not recognised is the
 // clock.
 func productOf(kind board.Kind) deviceProduct {
-	if kind == board.Biscuit {
-		return deviceProduct{product: dotFriendly, hotspot: "EchoDot", model: "Echo Dot 2", project: "amazon.echo_dot_2",
-			vendor: "Amazon", noun: "speaker", speaker: "Speaker"}
+	switch kind {
+	case board.Biscuit:
+		dot := dotProduct
+		dot.model, dot.project = "Echo Dot 2", "amazon.echo_dot_2"
+		return dot
+	case board.Donut:
+		dot := dotProduct
+		dot.model, dot.project = "Echo Dot 3", "amazon.echo_dot_3"
+		return dot
 	}
 	return deviceProduct{product: legacyFriendly, hotspot: "LenovoClock", model: "Lenovo Smart Clock Essential",
 		project: "lenovo.smart_clock", vendor: "Lenovo or Google", noun: "clock", speaker: "Clock speaker"}

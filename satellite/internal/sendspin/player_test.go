@@ -115,6 +115,152 @@ func TestContinuousUnderJitter(t *testing.T) {
 	}
 }
 
+// mixStep is the frames a mix step hands the source: the Dot 3's, 1024.
+const mixStep = 1024
+
+// counterQueue fills s with a sample-counter stream: chunks of 20 ms from
+// base on, every frame numbered from first on, both channels.
+func counterQueue(s *schedSource, base time.Time, chunks, first int) {
+	n := first
+	for i := 0; i < chunks; i++ {
+		c := make([]float32, (rate/50)*channels)
+		for k := 0; k < len(c); k += channels {
+			c[k], c[k+1] = float32(n), float32(n)
+			n++
+		}
+		s.push(base.Add(time.Duration(i)*20*time.Millisecond), c)
+	}
+}
+
+// counterFrom checks dst is the counter from want on, every frame exactly
+// once in order, and hands back the number of the frame after it.
+func counterFrom(t *testing.T, dst []float32, want int) int {
+	t.Helper()
+	for k := 0; k < len(dst); k += channels {
+		if int(dst[k]) != want {
+			t.Fatalf("frame %d: sample %v, want %d (silence, skip or repeat)", k/channels, dst[k], want)
+		}
+		want++
+	}
+	return want
+}
+
+// The Dot 3's writes return twice back to back, then wait two periods, and
+// the mixer's reads follow: paired on the wall clock (1 ms apart, every
+// two steps), while every step is heard one step after the one before.
+// Scheduled by the device's queue (ReadAt), the stream is continuous: by
+// the wall clock (Read, as before), the second read of a pair is told its
+// samples are heard 1 ms after the first one's, finds the next chunk not
+// due yet, and the read after it finds chunks late: silence and skips.
+func TestPairedReadsStayContinuous(t *testing.T) {
+	const first, reads = 1000, 100        // 2.13 s
+	chunks := reads*mixStep/(rate/50) + 2 // the stream runs past the last read
+	base := time.Now()
+	dur := time.Duration(mixStep) * time.Second / rate
+	now := base
+	s := &schedSource{gain: 1, ahead: 128 * time.Millisecond, now: func() time.Time { return now }}
+	counterQueue(s, base, chunks, first)
+	dst := make([]float32, mixStep*channels)
+	wall := func(r int) time.Time { // the pairs: 1 ms apart, every two steps
+		return base.Add(time.Duration(r/2)*2*dur + time.Duration(r%2)*time.Millisecond)
+	}
+
+	for r := 0; r < reads; r++ {
+		now = wall(r)
+		s.ReadAt(dst, base.Add(time.Duration(r)*dur)) // heard one step after the one before
+		counterFrom(t, dst, first+r*mixStep)
+	}
+	if s.bunched != reads/2 || !s.timed || s.late != 0 {
+		t.Fatalf("by the queue: bunched %d (want %d: the pairs), timed %v, late %d", s.bunched, reads/2, s.timed, s.late)
+	}
+
+	// the same calls by the clock alone
+	now = base
+	s = &schedSource{gain: 1, ahead: 128 * time.Millisecond, now: func() time.Time { return now }}
+	counterQueue(s, base, chunks, first)
+	silent, skipped, prev := 0, 0, -1
+	for r := 0; r < reads; r++ {
+		now = wall(r)
+		s.Read(dst)
+		for k := 0; k < len(dst); k += channels {
+			v := int(dst[k])
+			if v == 0 {
+				silent++
+				continue
+			}
+			if prev >= 0 && v > prev+1 {
+				skipped += v - prev - 1
+			}
+			prev = v
+		}
+	}
+	if silent == 0 || skipped == 0 || s.late == 0 {
+		t.Fatalf("by the clock: silent frames %d, skipped samples %d, late %d: the pairs must lose audio", silent, skipped, s.late)
+	}
+	if s.bunched != 0 || s.timed {
+		t.Fatalf("by the clock: bunched %d, timed %v: only ReadAt is counted", s.bunched, s.timed)
+	}
+}
+
+// ReadAt adds the static delay alone to the time the mixer gives: a chunk
+// due at T plays from its first sample when told T - static, where Read at
+// that moment, the ring ahead of now, finds it late. Beyond lockTolerance
+// the queue's time re-aligns as Read does: 40 ms ahead skips 40 ms (two
+// chunks late), 40 ms back is silence until the audio is due again, and it
+// continues from where it was.
+func TestReadAtStaticDelayAndRealign(t *testing.T) {
+	now := time.Now()
+	const static = 50 * time.Millisecond
+	due := now.Add(100 * time.Millisecond) // when the chunk's first sample is heard
+	fresh := func() *schedSource {
+		s := &schedSource{gain: 1, ahead: 128 * time.Millisecond, static: static, now: func() time.Time { return now }}
+		s.push(due, ramp(rate/50, 0.5))
+		return s
+	}
+	dst := make([]float32, (rate/100)*channels) // 10 ms
+
+	s := fresh()
+	s.Read(dst)
+	if s.late != 1 || dst[0] != 0 {
+		t.Fatalf("by Read: late %d, first %v: the chunk due 100 ms out, 128 ms ahead of now, must be late", s.late, dst[0])
+	}
+	s = fresh()
+	s.ReadAt(dst, due.Add(-static))
+	if dst[0] != 0.5 || dst[len(dst)-1] != 0.5 {
+		t.Fatalf("by ReadAt at T - static: first %v, last %v, want the chunk from its first sample", dst[0], dst[len(dst)-1])
+	}
+	s = fresh()
+	s.ReadAt(dst, due.Add(-static-5*time.Millisecond))
+	if dst[0] != 0 || dst[240*channels] != 0.5 || dst[239*channels] != 0 {
+		t.Fatalf("told 5 ms early: %v ... %v %v, want 5 ms of silence, then the chunk's first sample",
+			dst[0], dst[239*channels], dst[240*channels])
+	}
+
+	// continuous in step, then the queue's time jumps
+	s = &schedSource{gain: 1, now: func() time.Time { return now }}
+	counterQueue(s, now, 40, 1000) // 800 ms
+	want := 1000
+	for k := 0; k < 10; k++ { // 100 ms
+		s.ReadAt(dst, now.Add(time.Duration(k)*10*time.Millisecond))
+		want = counterFrom(t, dst, want)
+	}
+	s.ReadAt(dst, now.Add(140*time.Millisecond))
+	if first := int(dst[0]); first != want+1920 || s.late != 2 {
+		t.Fatalf("40 ms ahead: from sample %d, want %d; late %d, want 2", first, want+1920, s.late)
+	}
+	want = counterFrom(t, dst, want+1920)
+	s.ReadAt(dst, now.Add(150*time.Millisecond))
+	want = counterFrom(t, dst, want)
+	for k := 0; k < 4; k++ { // 40 ms back: not due yet
+		s.ReadAt(dst, now.Add(time.Duration(120+k*10)*time.Millisecond))
+		if dst[0] != 0 || dst[len(dst)-1] != 0 {
+			t.Fatalf("40 ms back, %d ms in: %v, want silence until the audio is due again", 10*k, dst[0])
+		}
+	}
+	s.ReadAt(dst, now.Add(160*time.Millisecond))
+	counterFrom(t, dst, want)
+}
+
 // Time stamps come from the other end: chunks that all claim the same far-off
 // moment are never due and never out of the time window, so size bounds them.
 func TestQueueBoundedBySize(t *testing.T) {

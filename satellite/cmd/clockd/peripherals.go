@@ -242,12 +242,28 @@ func (d *daemon) buildPeripherals() []esphome.Entity {
 	return ents
 }
 
-// runButtons reads the keypad until ctx ends (retrying if the device goes away).
+// The two key readers runButtons picks between; variables for the tests
+// (the clock's keypad is never read on a Dot).
+var (
+	dotButtons   = (*daemon).runDotButtons
+	clockButtons = (*daemon).runClockButtons
+)
+
+// runButtons reads the keys until ctx ends (retrying if the device goes
+// away); the board says which: both Echo Dots read theirs with the Dot's
+// reader (the same key codes, each its own mute file; dotbuttons.go).
 func (d *daemon) runButtons(ctx context.Context) {
-	if d.board == board.Biscuit { // other keys on other devices (dotbuttons.go)
-		d.runDotButtons(ctx)
-		return
+	switch d.board {
+	case board.Biscuit, board.Donut:
+		dotButtons(d, ctx) // other keys on other devices (dotbuttons.go)
+	default:
+		clockButtons(d, ctx)
 	}
+}
+
+// runClockButtons is runButtons on the clock: the keypad's mute switch once,
+// then its keys.
+func (d *daemon) runClockButtons(ctx context.Context) {
 	if down, err := hw.KeyDown(keypad, hw.KeyMute); err != nil {
 		d.log.Warn("read mute switch", "err", err)
 	} else {
@@ -968,7 +984,7 @@ func (e *speechEnv) step(rms float32) [4]float64 {
 		e.peakDB, e.active = max(db, -45), true
 	}
 	e.peakDB = max(db, e.peakDB-0.1, -45) // falls ~2.5 dB/s; never below -45 dBFS (hiss stays dark)
-	// Tuned offline against a speech-like track (scratch envtune.py): middle
+	// Tuned offline against a speech-like track: middle
 	// LEDs well below full most of the time, brighter on strong syllables.
 	v := max(0, min(1, (db-(e.peakDB-45))/45))
 	v = math.Pow(v, 3.5) // only the stronger syllables come close to full

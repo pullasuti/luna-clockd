@@ -467,7 +467,7 @@ func TestRemoteButtons(t *testing.T) {
 
 // The spoken texts stay out of the Info log on both devices: their length stands in.
 func TestPipelineLogDataHidesTexts(t *testing.T) {
-	for _, k := range []board.Kind{board.Luna, board.Biscuit} {
+	for _, k := range []board.Kind{board.Luna, board.Biscuit, board.Donut} {
 		d := &daemon{board: k, log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))}
 		got := d.pipelineLogData(esphome.PipelineEvent{Type: api.VoiceAssistantEvent_VOICE_ASSISTANT_STT_END,
 			Data: map[string]string{"text": "turn off the kitchen lights"}})

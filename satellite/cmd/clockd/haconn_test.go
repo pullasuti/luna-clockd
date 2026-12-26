@@ -450,10 +450,10 @@ func startTurnGoesTo(t *testing.T, sat *esphome.VoiceSatellite, newClient, oldCl
 	newClient.send(&api.VoiceAssistantEventResponse{EventType: api.VoiceAssistantEvent_VOICE_ASSISTANT_RUN_END})
 }
 
-// The network cut as seen on the Dot (echo_dot_2/docs/halo-m5.md): Home Assistant's old
-// connection still holds the voice assistant when its new connection subscribes, and the
-// library refuses the new one. The new subscription takes the hold over and gets the turns;
-// the old connection keeps everything else.
+// The network cut as seen on the Echo Dot 2: Home Assistant's old connection still holds
+// the voice assistant when its new connection subscribes, and the library refuses the new
+// one. The new subscription takes the hold over and gets the turns; the old connection
+// keeps everything else.
 func TestVoiceHoldMovesToNewConnection(t *testing.T) {
 	events := &subEvents{}
 	sat := &esphome.VoiceSatellite{OnSubscribed: events.add}

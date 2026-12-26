@@ -52,7 +52,7 @@ import (
 	"lenovo-satellite/internal/wifi"
 )
 
-const version = "1.9.0"
+const version = "1.9.2"
 
 type state int
 
@@ -273,6 +273,12 @@ func main() {
 	if *showVer {
 		fmt.Println(version)
 		return
+	}
+	if board.Current() == board.Unsupported {
+		// an Echo board clockd has no support for (the Echo Input, another
+		// MT8167 box): nothing here may guess at its hardware (board.go)
+		fmt.Fprintln(os.Stderr, "clockd: this Echo device is not supported (clockd runs on the Lenovo Smart Clock Essential and the Echo Dot 2 and 3)")
+		os.Exit(1)
 	}
 	if *rescueRun && !board.Current().Headless() {
 		// the clock's rescue mode (rescue.go); the Dot's is run() with

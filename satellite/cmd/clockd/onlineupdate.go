@@ -205,7 +205,7 @@ const releaseNotesMax = 4096
 
 // releaseNotes is the release's whole note (its CHANGELOG section, Markdown)
 // for Home Assistant's update dialog, which renders it in full. The install
-// footer publish/release.sh adds after a "---" line is dropped (it is about
+// footer our releases have after a "---" line is dropped (it is about
 // the web UI and adb, not HA). Over n bytes it is cut at the last line break
 // before n (mid-line if there is none) and ends with "…"; the dialog's
 // release link has the rest.

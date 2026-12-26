@@ -1,4 +1,4 @@
-# soak: the pre-release soak monitor (T5)
+# soak: the pre-release soak monitor
 
 Watches clockd test clocks for 24-48 h before a release and prints a PASS/FAIL
 per clock: restarts, memory growth, flash writes, HA disconnects, errors, gaps.
@@ -33,9 +33,9 @@ Python 3 stdlib only. Tests: `python3 -m unittest` in this directory (offline).
 | `goroutines`, `heap_live_mb`, `heap_goal_mb`, `go_mem_mb`, `gc_cycles` | `/api/status` (the Go runtime: `cmd/clockd/heapstats.go`). `heap_live_mb` is what the last collection kept: **a leak grows this and `goroutines`**; RSS also grows with the GC's headroom alone (GOGC=100: the heap collects at twice its live size), so RSS without these is no proof either way. Missing from an older clockd: the report says so |
 | `ha_connected`, `ha_client` | `/api/status`: `d.sat.Subscribed()`, the ESPHome native API voice subscription to Home Assistant (the HA REST API has no live state in /api/status; /api/ha only says token_set/configured) |
 | `wifi_dbm`, `bt_ha`, `bt_state`, `esphome_addr`, `mic_alive`, `time_set` | `/api/status` |
-| `mic_rms_db`, `mic_peak_db`, `mic_fresh`, `mic_muted` | GET `/api/mic`: what the microphones hear right now (left out on a clockd without it). A deaf array passes every other check: the Echo Dot 2 ran a day and a half on disconnected inputs through two soaks (2026-12-07) |
+| `mic_rms_db`, `mic_peak_db`, `mic_fresh`, `mic_muted` | GET `/api/mic`: what the microphones hear right now (left out on a clockd without it). A microphone array that hears nothing passes every other check: one ran a day and a half on disconnected inputs through two soaks (2026-12-07) |
 | `adb.pids`, `adb.rss_kb` | `grep VmRSS /proc/<pid>/status`, pid = the process whose `/proc/*/comm` is `clockd` (what pidof does; the vendor toolbox sh has no pgrep that matches `./clockd`) |
-| `adb.write_bytes` | `grep ^write_bytes /proc/<pid>/io`: bytes the kernel sent (or queued for writeback) to storage for clockd; the audit's number (Engineering Notes 2026-11-29). Writes to /tmp (tmpfs) have no writeback and should not count; not verified on the clock's kernel |
+| `adb.write_bytes` | `grep ^write_bytes /proc/<pid>/io`: bytes the kernel sent (or queued for writeback) to storage for clockd; the number the flash budget is about. Writes to /tmp (tmpfs) have no writeback and should not count; not verified on the clock's kernel |
 | `adb.ubi` | `/sys/class/ubi/ubi8/{max_ec,total_eraseblocks,eraseblock_size,bad_peb_count,avail_eraseblocks}`: static wear facts, no byte counter exists in UBI sysfs; max_ec start -> end is reported |
 | `adb.log_offset`, `log_size`, `log_capped` | `/tmp/clockd.log` byte offset the next sample continues from (1 MiB per sample at most) |
 | `adb.error_lines`, `adb.warn_lines`, `adb.errors`, `adb.warns` | the log lines new since the last sample: count of `level=ERROR` / `level=WARN`, messages deduplicated by `msg=` (attributes stripped), 40 kinds per sample |

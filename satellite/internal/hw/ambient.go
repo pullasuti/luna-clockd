@@ -28,6 +28,11 @@ import (
 //     at 0 in low light), while ch0 read 185 (lit) and stays above 0 in dim
 //     light. The scale (step, full below) is an estimate until the dark, dim
 //     and lit readings are compared with the room.
+//   - The Echo Dot 3's tsl2572 (IIO, read off its unit 2026-12-12): the same
+//     kind of files (its lux in in_illuminance0_input, its raw visible
+//     channel in in_intensity0_raw), read the same way and on the Dot 2's
+//     scale: the channel first. Nothing is written to it either (its gain
+//     and power state are the driver's).
 type AmbientLight struct {
 	dir  string  // the iio:deviceN directory
 	file string  // the file Raw reads
@@ -46,8 +51,9 @@ const (
 	stkScale        = "0.1" // most sensitive gain
 )
 
-// tslNames: the Echo Dot 2's light sensors, by IIO device name.
-var tslNames = map[string]bool{"tsl2584tsv": true, "tsl2540": true}
+// tslNames: the Echo Dots' light sensors, by IIO device name: the Dot 2's
+// two and the Dot 3's tsl2572.
+var tslNames = map[string]bool{"tsl2584tsv": true, "tsl2540": true, "tsl2572": true}
 
 // tslFiles: the tsl sensors' illuminance file (the driver's lux), as the
 // drivers name it (the Dot's staging tsl2x7x driver: iio:device0/
@@ -56,8 +62,10 @@ var tslFiles = []string{"illuminance0_input", "in_illuminance0_input", "in_illum
 
 // tslRawFiles: the tsl sensors' raw visible channel (ch0: visible + IR), as
 // Dot #1's driver names it (channel_1_raw; channel_2_raw is the IR channel),
-// then the upstream IIO spellings of such a channel.
-var tslRawFiles = []string{"channel_1_raw", "intensity_channel_1_raw", "in_intensity_channel_1_raw"}
+// then the upstream IIO spellings of such a channel. in_intensity0_raw is
+// how the Echo Dot 3's tsl2572 names it (after the Dot 2's names: a Dot 2
+// sensor that offers both keeps its own).
+var tslRawFiles = []string{"channel_1_raw", "intensity_channel_1_raw", "in_intensity_channel_1_raw", "in_intensity0_raw"}
 
 // iioDevices is where the IIO devices are; a variable for the tests.
 var iioDevices = "/sys/bus/iio/devices"
@@ -96,10 +104,10 @@ func openAmbientLight(root string) (*AmbientLight, error) {
 				n, d, strings.Join(tslRawFiles, ", "), strings.Join(tslFiles, ", "))
 		}
 	}
-	return nil, errors.New("no light sensor found (stk3310, tsl2584tsv or tsl2540)")
+	return nil, errors.New("no light sensor found (stk3310, tsl2584tsv, tsl2540 or tsl2572)")
 }
 
-// Name is the IIO device's name ("stk3310", "tsl2584tsv", "tsl2540").
+// Name is the IIO device's name ("stk3310", "tsl2584tsv", "tsl2540", "tsl2572").
 func (a *AmbientLight) Name() string { return a.name }
 
 // Describe names the sensor's device and file for the log: the Dot's; "" for

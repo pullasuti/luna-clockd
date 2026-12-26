@@ -233,10 +233,11 @@ func (p *Player) serve(ctx context.Context, ws *websocket.Conn, peer string) {
 					lastDiag = time.Now()
 					rtt, q := cs.GetStats()
 					src.mu.Lock()
-					queued, late := len(src.q), src.late
+					queued, late, bunched, timed := len(src.q), src.late, src.bunched, src.timed
 					src.mu.Unlock()
 					p.Log.Info("sendspin diag", "chunk_in", time.Until(at).Round(time.Millisecond), "server_ts", ch.Timestamp,
-						"bytes", len(ch.Data), "queued", queued, "late", late, "sync_rtt_us", rtt, "sync_quality", q, "gain", src.gain)
+						"bytes", len(ch.Data), "queued", queued, "late", late, "bunched", bunched, "timed", timed,
+						"sync_rtt_us", rtt, "sync_quality", q, "gain", src.gain)
 				}
 			}
 		case cmd := <-c.ControlMsgs:
@@ -311,7 +312,7 @@ func (p *Player) startStream(codec string) {
 		p.mu.Unlock()
 		return
 	}
-	p.src = &schedSource{ahead: output.Latency() + p.StaticDelay, gain: p.gain()}
+	p.src = &schedSource{ahead: output.Latency() + p.StaticDelay, static: p.StaticDelay, gain: p.gain()}
 	p.voice = p.Out.Play(p.src, 1, "media")
 	p.mu.Unlock()
 	p.Log.Info("sendspin stream started", "codec", codec)
@@ -411,20 +412,34 @@ type chunk struct {
 
 // schedSource plays chunks at their (server-synchronised) local time. ahead is
 // how far the speaker lags the moment Read is called (the ALSA buffer), so a
-// frame is handed to the mixer that long before it is due.
+// frame is handed to the mixer that long before it is due; static is the
+// player's StaticDelay alone, for ReadAt, where the mixer's time has the
+// speaker's lag in it already.
 type schedSource struct {
-	mu    stdsync.Mutex
-	q     []chunk
-	ahead time.Duration
-	gain  float32
-	late  int // chunks dropped because they arrived too late
+	mu     stdsync.Mutex
+	q      []chunk
+	ahead  time.Duration
+	static time.Duration
+	gain   float32
+	late   int // chunks dropped because they arrived too late
 	// locked: playing continuously. Small timing errors (mixer wake-up
 	// jitter, clock drift) are then ignored instead of corrected sample by
 	// sample, which clicked at every chunk boundary; only errors beyond
 	// lockTolerance re-align.
 	locked bool
 	now    func() time.Time // clock (tests); nil = time.Now
+	// timed: ReadAt has been used (the mixer knows the device's queue).
+	// bunched counts the ReadAt calls that came under half a read after
+	// the one before, as the mixer's reads pair up when the device's
+	// writes return back to back: the fault the queue's time ends. For the
+	// diag line; lastAt and lastDur are the previous ReadAt's.
+	bunched int
+	timed   bool
+	lastAt  time.Time
+	lastDur time.Duration
 }
+
+var _ output.TimedSource = (*schedSource)(nil)
 
 // maxQueue must exceed how far ahead the server sends: it fills the advertised
 // buffer_capacity (1 MB). That is ~5.4 s of 48 kHz/16-bit stereo PCM but
@@ -466,15 +481,51 @@ func (s *schedSource) setGain(g float32) {
 func frames(d time.Duration) int { return int(d.Seconds() * rate) }
 
 // Read fills dst (interleaved stereo) with what should be heard when dst
-// reaches the speaker: silence before the next chunk is due, late audio dropped.
+// reaches the speaker, for a caller without the device's time: the ring's
+// latency from now. Silence before the next chunk is due, late audio dropped.
 func (s *schedSource) Read(dst []float32) (int, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	clock := time.Now
-	if s.now != nil {
-		clock = s.now
+	s.fill(dst, s.clock().Add(s.ahead)) // when dst[0] will be heard
+	return len(dst), true
+}
+
+// ReadAt is Read for a mixer that knows when dst[0] is heard (output.
+// TimedSource): the device's queue says so, whenever the mixer comes to
+// read. By the clock alone, the second read of a pair is told its samples
+// are heard a millisecond after the first one's, though that one took a
+// period of the stream: the chunk due there is not due yet, the one after
+// it late, and half the audio goes, silence and skips (the Dot 3,
+// 2026-12-13). Here only the static delay is added: the speaker's lag is
+// in audible already.
+func (s *schedSource) ReadAt(dst []float32, audible time.Time) (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.noteReadAt(s.clock(), len(dst)/channels)
+	s.fill(dst, audible.Add(s.static))
+	return len(dst), true
+}
+
+// noteReadAt counts a ReadAt called at now for frames frames, bunched
+// when it came under half of the previous call's duration after it.
+func (s *schedSource) noteReadAt(now time.Time, frames int) {
+	dur := time.Duration(frames) * time.Second / rate
+	if s.timed && now.Sub(s.lastAt) < s.lastDur/2 {
+		s.bunched++
 	}
-	start := clock().Add(s.ahead) // when dst[0] will be heard
+	s.timed, s.lastAt, s.lastDur = true, now, dur
+}
+
+func (s *schedSource) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// fill is what Read and ReadAt fill dst with: what should be heard from
+// start, the local time of dst[0], on. Called under mu.
+func (s *schedSource) fill(dst []float32, start time.Time) {
 	i := 0
 	for i < len(dst) {
 		if len(s.q) == 0 {
@@ -507,13 +558,12 @@ func (s *schedSource) Read(dst []float32) (int, bool) {
 			if off+n >= len(c.s) {
 				s.q = s.q[1:]
 			} else {
-				// keep the rest; re-anchor so the next Read continues seamlessly
+				// keep the rest; re-anchor so the next read continues seamlessly
 				c.at = c.at.Add(time.Duration((off+n)/channels) * time.Second / rate)
 				c.s = c.s[off+n:]
 			}
 		}
 	}
-	return len(dst), true
 }
 
 func abs(x int) int {

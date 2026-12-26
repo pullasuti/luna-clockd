@@ -12,23 +12,31 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The Echo Dot 2's buttons and microphone cut. They are not the clock's:
-// three input devices share four buttons, the mute is a momentary button the
-// keypad driver acts on itself, and the codes are others. Key codes and the
-// mute line are techo5-dot's findings (docs/hardware.md, MIT) and
-// EchoLocal's (internal/hardware/buttons, internal/hardware/privacy, MIT).
+// The Echo Dots' buttons and microphone cut. They are not the clock's:
+// three or four input devices share four buttons, the mute is a momentary
+// button the hardware acts on itself, and the codes are others. The Echo Dot
+// 2 and the Echo Dot 3 have the same codes on other devices, and each its
+// own mute driver: the board says which file reports the cut (PrivacyState
+// for the Dot 2, DonutPrivacyState for the Dot 3). Key codes and the Dot
+// 2's mute line are techo5-dot's findings (docs/hardware.md, MIT) and
+// EchoLocal's (internal/hardware/buttons, internal/hardware/privacy, MIT);
+// the Dot 3's were read off its unit.
 const (
-	// Linux key codes of the Dot's buttons. On Dot #1 under techo5 Linux the
-	// key capability bits read: mtk-kpd (event1) carries 113, 114 and 138;
-	// gpio-keys "keys" (event2) carries 114 and 115; ACCDET (event0) none.
-	KeyDotMute       = 113 // KEY_MUTE: the microphone mute button (the driver cuts the line; see PrivacyState)
+	// Linux key codes of the Dots' buttons. On Dot #1 under techo5 Linux
+	// (the Echo Dot 2) the key capability bits read: mtk-kpd (event1)
+	// carries 113, 114 and 138; gpio-keys "keys" (event2) carries 114 and
+	// 115; ACCDET (event0) none. On the Echo Dot 3 (2026-12-12): gpio-privacy
+	// (event1) carries 113, gpio-keys (event3) 114, 115 and 138; ACCDET and
+	// hwmdata none. KeyDevices goes by these bits, so the devices' order
+	// and names do not matter.
+	KeyDotMute       = 113 // KEY_MUTE: the microphone mute button (the hardware cuts the line; see PrivacyState)
 	KeyDotVolumeDown = 114
 	KeyDotVolumeUp   = 115
 	KeyDotAction     = 138 // KEY_HELP: the action button, the clock's play button
 
 )
 
-// DotKeys: every code the Dot's buttons come as.
+// DotKeys: every code the Dots' buttons come as.
 var DotKeys = []uint16{KeyDotMute, KeyDotVolumeDown, KeyDotVolumeUp, KeyDotAction}
 
 // privacyState is the only file in the amz_privacy directory that is ever
@@ -42,6 +50,28 @@ const privacyState = "/sys/devices/soc/10010000.keypad/amz_privacy/privacy_state
 // release at once.
 func PrivacyState() (bool, error) {
 	b, err := os.ReadFile(privacyState)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(b)) == "1", nil
+}
+
+// donutPrivacyState is the Echo Dot 3's microphone cut, the only file in
+// Amazon's gpio-privacy directory (/sys/devices/platform/gpio-privacy)
+// that is ever opened. The mute button toggles a hardware latch that cuts
+// the microphones; state reads it ("1" = cut, "0" = live). enable next to
+// it (write-only) can set the latch but never clears it (only the button
+// does), so nothing is ever written there: a software mute is clockd's own
+// (setSoftMuted). The Echo Dot 2's amz_privacy does not exist on the Dot 3,
+// nor this on the Dot 2. A variable for the tests, which point it at a fake.
+var donutPrivacyState = "/sys/devices/platform/gpio-privacy/state"
+
+// DonutPrivacyState reports whether the Echo Dot 3's microphones are cut by
+// the hardware mute latch (gpio-privacy's state, "1" = cut). The latch acts
+// on the button's press by itself, before the key event or up to 500 ms
+// after it (techo5's figure), so it is read, never believed from the key.
+func DonutPrivacyState() (bool, error) {
+	b, err := os.ReadFile(donutPrivacyState)
 	if err != nil {
 		return false, err
 	}

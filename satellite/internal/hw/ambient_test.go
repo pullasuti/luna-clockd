@@ -1,6 +1,7 @@
 package hw
 
 import (
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -134,6 +135,89 @@ func TestAmbientLightDot(t *testing.T) {
 			t.Errorf("%q: the sensor's gain was touched (%q, %v)", name, b, err)
 		}
 	}
+}
+
+// The Echo Dot 3's tsl2572, with the files read off its unit: found by name,
+// its raw visible channel (in_intensity0_raw) is the light level, ahead of
+// its lux file, on the Dot 2's scale; nothing in its directory is written
+// (its gain and power state are the driver's). Without the channel it falls
+// back to its lux like any tsl. The Dot 2's sensors keep their own names
+// first: one that also offers in_intensity0_raw still reads its own channel.
+func TestAmbientLightDonut(t *testing.T) {
+	files := map[string]string{"name": "tsl2572", "in_illuminance0_input": "0.000000\n", "in_intensity0_raw": "185\n",
+		"ch0_data": "185\n", "ch1_data": "25\n", "als_auto_gain_enable": "1\n", "power_state": "on\n"}
+	root := iio(t, map[string]map[string]string{"dev0": files})
+	dir := filepath.Join(root, "iio:device0")
+	before := dirFiles(t, dir)
+	a, err := openAmbientLight(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Name() != "tsl2572" || !strings.Contains(a.Describe(), "tsl2572 at ") || !strings.HasSuffix(a.Describe(), "(in_intensity0_raw)") {
+		t.Errorf("name %q, description %q", a.Name(), a.Describe())
+	}
+	if v, err := a.Raw(); err != nil || v != 185 { // the channel, not the driver's lux
+		t.Errorf("raw %d, %v, want 185", v, err)
+	}
+	pct := func(raw int) int { return int(math.Round(a.LightLevel(float64(raw)) * 100)) }
+	if lit := pct(185); lit < 75 || lit > 85 {
+		t.Errorf("a lit room (185) reads %d %%, want the Dot 2's 80", lit)
+	}
+	if pct(0) != 0 || pct(300) != 100 || pct(5000) != 100 {
+		t.Errorf("the scale: 0 -> %d %%, 300 -> %d %%, 5000 -> %d %%", pct(0), pct(300), pct(5000))
+	}
+	if n := a.Note(); !strings.Contains(n, "visible channel") {
+		t.Errorf("note %q", n)
+	}
+	if _, err := a.Proximity(); err == nil {
+		t.Error("the tsl2572 answered a proximity reading: it has no such channel")
+	}
+	if after := dirFiles(t, dir); !maps.Equal(before, after) {
+		t.Errorf("the sensor's files were touched: before %v, after %v", before, after)
+	}
+
+	// without its channel file: the lux, on the clock's scale
+	root = iio(t, map[string]map[string]string{"dev0": {"name": "tsl2572", "in_illuminance0_input": "213\n"}})
+	a, err = openAmbientLight(root)
+	if err != nil {
+		t.Fatalf("tsl2572 without its channel file: %v", err)
+	}
+	if !strings.HasSuffix(a.Describe(), "(in_illuminance0_input)") {
+		t.Errorf("tsl2572 fell back to %q", a.Describe())
+	}
+	if v, err := a.Raw(); err != nil || v != 213 || a.LightLevel(213) != LightLevel(213) {
+		t.Errorf("the lux fallback: raw %d, %v, 213 -> %v", v, err, a.LightLevel(213))
+	}
+
+	// the Dot 2's sensors: their own channel's name comes first
+	for name, own := range map[string]string{"tsl2584tsv": "channel_1_raw", "tsl2540": "intensity_channel_1_raw", "tsl2540 ": "in_intensity_channel_1_raw"} {
+		root := iio(t, map[string]map[string]string{"dev0": {"name": name, own: "100\n", "in_intensity0_raw": "999\n"}})
+		a, err := openAmbientLight(root)
+		if err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		if v, err := a.Raw(); err != nil || v != 100 || !strings.HasSuffix(a.Describe(), "("+own+")") {
+			t.Errorf("%q: reads %d (%v) from %q, want 100 from its own %s", name, v, err, a.Describe(), own)
+		}
+	}
+}
+
+// dirFiles is a directory's files and their contents.
+func dirFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[e.Name()] = string(b)
+	}
+	return out
 }
 
 // Without a sensor of either device, or with one that has no file to read:

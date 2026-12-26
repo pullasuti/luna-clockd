@@ -236,6 +236,17 @@ func TestDotHostName(t *testing.T) {
 	if !dotHostName(board.Biscuit, "halo-2a2b", log) {
 		t.Fatal("a refusal made it look like the Dot was skipped")
 	}
+	// the Echo Dot 3 is a Dot too: both; nothing on a rig naming it
+	// (CLOCKD_BOARD=donut)
+	r.fail = nil
+	if !dotHostName(board.Donut, "halo-3a2b", log) || r.kernel != "halo-3a2b" || r.file() != "halo-3a2b\n" {
+		t.Fatalf("the Dot 3: kernel %q, file %q", r.kernel, r.file())
+	}
+	t.Setenv("CLOCKD_BOARD", "donut")
+	if dotHostName(board.Donut, "halo-3a2b", log) || r.kernel != "halo-3a2b" {
+		t.Fatalf("the rig naming the Dot 3: kernel %q", r.kernel)
+	}
+	t.Setenv("CLOCKD_BOARD", "")
 	// the daemon's method follows its own name: the start's call and the rename's
 	r.fail = nil
 	d := &daemon{board: board.Biscuit, name: "Echo Dot 5E6F", log: log}

@@ -25,7 +25,7 @@ import (
 // rig (tools/wwtest compares the two) and as the manual way back.
 //
 // A third one, LocalVQE (vqed), is disabled since v0.84.3: behind the two-mic
-// null it measured no better than WebRTC (Engineering Notes, 2026-11-10), so it
+// null it measured no better than WebRTC (docs/notes.md, 2026-11-10), so it
 // left the web UI and the package. The code path stays: with the flag file
 // <state>/use-localvqe, and <state>/aec/vqed + model.gguf on the clock, the
 // "webrtc" setting runs LocalVQE instead. An old "local" setting means webrtc.
@@ -43,6 +43,11 @@ import (
 // gain when the package brought it (<state>/aec/apmd, the armv7 build; see
 // arrayHelper), else our gain, and the wake word and Home Assistant after
 // that as on the clock. The mic_source setting is not consulted there.
+//
+// The Echo Dot 3 (board.Donut) runs the same loop (runArray) on its own
+// capture: the four TDM microphones averaged, with no echo canceller until
+// its playback reference is clockd's (localmic tdm.go), then apmd
+// as on the Dot 2.
 type micSource struct {
 	d        *daemon
 	aecDir   string
@@ -65,7 +70,7 @@ type micSource struct {
 // measured (-30 dBFS) keeps 18 dB of headroom. AGC2 does the rest of the
 // gain: on synthetic speech in room noise it kept the speech at our gain's
 // level (distant, 1 m and close) where our gain behind the suppressor lost
-// 3-7 dB (Engineering Notes, 2026-12-10).
+// 3-7 dB (measured 2026-12-10).
 var arrayAPMArgs = []string{"--no-aec"}
 
 const arrayAPMGainDB = 12
@@ -121,12 +126,28 @@ func (ms *micSource) useLocalVQE() bool {
 	return err == nil && ms.installed("local")
 }
 
+// The two sources run() picks between; variables for the tests.
+var (
+	dotMics   = (*micSource).runArray
+	clockMics = (*micSource).runClock
+)
+
+// run is the microphone source until ctx ends; the board says which: both
+// Echo Dots run theirs (runArray: runLocal's "array" is the Dot 2's array
+// or the Dot 3's TDM), the clock its own sources.
 func (ms *micSource) run(ctx context.Context) {
-	log := ms.d.log
-	if ms.d.board == board.Biscuit {
-		ms.runArray(ctx) // the Dot's one source (below); no vendor service there
-		return
+	switch ms.d.board {
+	case board.Donut, board.Biscuit:
+		dotMics(ms, ctx) // the Dots' one source (below); no vendor service there
+	default:
+		clockMics(ms, ctx)
 	}
+}
+
+// runClock is run() on the clock: iot_audio_capture (the vendor service) as
+// the source and the fallback, clockd's own capture in front of it.
+func (ms *micSource) runClock(ctx context.Context) {
+	log := ms.d.log
 	ms.vendorOn = false // "start" it once anyway: a hard crash on local may have left it stopped
 	defer func() {
 		if !ms.vendorOn {
@@ -193,9 +214,10 @@ func (ms *micSource) run(ctx context.Context) {
 	}
 }
 
-// runArray is run() on the Echo Dot 2: the microphone array for as long as
-// nothing mutes it, restarted after a failure (there is nothing to fall back
-// to). Muted, the capture does not run at all, as on the clock.
+// runArray is run() on the Echo Dots: their own microphone capture (the Dot
+// 2's array, the Dot 3's TDM: runLocal's "array") for as long as nothing
+// mutes it, restarted after a failure (there is nothing to fall back to).
+// Muted, the capture does not run at all, as on the clock.
 func (ms *micSource) runArray(ctx context.Context) {
 	log := ms.d.log
 	if err := os.MkdirAll(ms.aecDir, 0o755); err != nil { // the echo canceller keeps what it learned there
@@ -286,24 +308,33 @@ func (ms *micSource) apmdFailedNow(err error) bool {
 	return true
 }
 
-func (ms *micSource) runLocal(ctx context.Context, src string) error {
+// localMic is the Mic runLocal runs for src, set up for it: the same hooks
+// on every source, then the source's own.
+func (ms *micSource) localMic(src string) *localmic.Mic {
 	l := &localmic.Mic{Log: ms.d.log, SetReference: ms.d.out.SetReference,
 		NullOn:   func() bool { return ms.d.cfg.Get().Voice.MicNull },
 		NullHold: ms.d.nullHold.Load,
 		NullPath: filepath.Join(ms.aecDir, "null.bin"),
 		Level:    ms.d.feedRaw} // the vote's level: before any processing, on every source
-	if ms.useLocalVQE() {
-		src = "local"
-	}
 	switch src {
 	case "array":
-		// The Dot: the null with the hardware loopback as its reference is
-		// the echo canceller, so it is always on. The array comes at the top
-		// 16 bits of 24 (+6 dB in captureArray); speech at 1 m peaks around
-		// -38 dBFS there. Then apmd (noise suppression, AGC2) or, without
-		// it, +12 dB and up to +12 dB more for distant speech: arrayHelper.
-		l.Array = true
-		l.NullOn = func() bool { return true }
+		if ms.d.board == board.Donut {
+			// The Dot 3: its four TDM microphones averaged (the Dot 2's
+			// pre-gain, tdm.go), no echo canceller: there is no reference
+			// yet, so the null stays off whatever the setting says. The
+			// level into the helper is the Dot 2's, so it is arrayHelper's.
+			l.TDM = true
+			l.NullOn = nil
+		} else {
+			// The Dot 2: the null with the hardware loopback as its
+			// reference is the echo canceller, so it is always on. The
+			// array comes at the top 16 bits of 24 (+6 dB in
+			// captureArray); speech at 1 m peaks around -38 dBFS there.
+			l.Array = true
+			l.NullOn = func() bool { return true }
+		}
+		// Then apmd (noise suppression, AGC2) or, without it, +12 dB and up
+		// to +12 dB more for distant speech: arrayHelper.
 		ms.arrayHelper(l)
 	case "webrtc":
 		// raw PDM -> +40 dB -> WebRTC (it brings its own AGC); runs on every block
@@ -318,6 +349,14 @@ func (ms *micSource) runLocal(ctx context.Context, src string) error {
 		l.Helper, l.Model = filepath.Join(ms.aecDir, "vqed"), filepath.Join(ms.aecDir, "model.gguf")
 		l.PreGainDB, l.PostGainDB, l.AGCMaxDB = 6, 18, 12
 	}
+	return l
+}
+
+func (ms *micSource) runLocal(ctx context.Context, src string) error {
+	if ms.useLocalVQE() {
+		src = "local"
+	}
+	l := ms.localMic(src)
 	for _, p := range []string{l.Helper, l.Model} {
 		if p == "" {
 			continue

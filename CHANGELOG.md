@@ -5,7 +5,17 @@ What changed in each clockd version, newest first.
 Each version gets a `## X.Y.Z (YYYY-MM-DD)` heading. Its first paragraph (or first list item)
 is the line the clock's System > Update page shows for that version: one plain sentence,
 at most 140 characters. Anything below it is detail for readers of this file.
-`release.sh` refuses to build a package without an entry for its version.
+`release.sh` refuses to build a package without an entry for its version. Not every version
+is released: the changes of a development version come with the next release.
+
+## 1.9.2 (2026-12-26)
+
+Music played in sync with other speakers is timed by what the speaker still has to play, so a busy moment no longer shifts it.
+
+- Synchronised playback from Music Assistant (Sendspin): clockd asks the sound driver how much
+  is still waiting to be heard before it places the next piece. It used to assume a full
+  buffer, which could drop a little of the music after a late moment.
+- Licences: one licence text was missing from the package; it is included now.
 
 ## 1.9.0 (2026-12-23)
 

@@ -1,9 +1,8 @@
 package main
 
-// Base updates on the Echo Dot 2 (System > Update, M7h of echo_dot_2's
-// halo-m7-design.md): the same file picker takes a halo base update
-// (halo-base-<ver>-update.tar, echo_dot_2 tools/halo/build-base.py), told
-// from a clockd package by its first bytes. clockd checks it
+// Base updates on the Echo Dot 2 (System > Update): the same file picker
+// takes a halo base update (halo-base-<ver>-update.tar), told from a clockd
+// package by its first bytes. clockd checks it
 // (internal/baseupdate: a clockd release key's signature, the tarball's
 // sha256, the files a halo base needs), then on Install hands the tarball to
 // techo5-dot's slotctl, which writes it into the slot that is not running and
@@ -60,10 +59,16 @@ func isBaseBundle(p string) bool {
 	return baseupdate.IsBundle(head[:n])
 }
 
-// baseCheck checks an uploaded bundle (the lock held). Not on the clock.
+// baseCheck checks an uploaded bundle (the lock held). Not on the clock, and
+// not on the Echo Dot 3 yet: a bundle doesn't say which board it is for, and
+// one for the Echo Dot 2 would break its boot.
 func (b *webBackend) baseCheck(upload string) (map[string]any, error) {
 	defer os.Remove(upload) // the tarball is taken out; the bundle is not needed again
-	if b.d.board != board.Biscuit {
+	switch b.d.board {
+	case board.Donut:
+		return nil, errors.New("base updates are not supported on the Echo Dot 3 yet; one for the Echo Dot 2 would break its boot")
+	case board.Biscuit:
+	default:
 		return nil, errors.New("this is a base image for the Echo Dot 2, not a clockd package")
 	}
 	if err := baseupdate.ReadSlots(baseStore, baseBootedFile).Ready(); err != nil {

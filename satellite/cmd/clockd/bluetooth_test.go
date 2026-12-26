@@ -87,9 +87,9 @@ func TestCCParsing(t *testing.T) {
 // no RSSI (127) and must be dropped. Data shaped like a Ruuvi tag
 // (service data 0x9904).
 func TestAdvReports(t *testing.T) {
-	// report 1: connectable, random address FE:08:CE:9D:B0:37 (little-endian
+	// report 1: connectable, random address C0:11:22:33:44:55 (little-endian
 	// on the wire), flags + service data 0x9904, RSSI -62 (0xc2 as int8)
-	r1 := append([]byte{0x00, 0x01, 0x37, 0xb0, 0x9d, 0xce, 0x08, 0xfe, 11},
+	r1 := append([]byte{0x00, 0x01, 0x55, 0x44, 0x33, 0x22, 0x11, 0xc0, 11},
 		0x02, 0x01, 0x06, // flags
 		0x08, 0x16, 0x99, 0x04, 0x00, 0x03, 0xe2, 0xb8, // service data 0x9904 + payload
 		0xc2) // rssi -62
@@ -105,7 +105,7 @@ func TestAdvReports(t *testing.T) {
 		t.Fatalf("got %d ads, want 1 (the RSSI-less one is dropped)", len(ads))
 	}
 	a := ads[0]
-	if want := uint64(0xfe08ce9db037); a.Address != want { // little-endian value of the 6 bytes
+	if want := uint64(0xc01122334455); a.Address != want { // little-endian value of the 6 bytes
 		t.Errorf("address = %#x, want %#x", a.Address, want)
 	}
 	if a.AddressType != 1 {

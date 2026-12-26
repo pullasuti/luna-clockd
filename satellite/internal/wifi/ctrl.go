@@ -20,11 +20,11 @@ import (
 // so nothing is ever created under /data/wifi. Same on retail 1.52 and eng 1.56.
 const CtrlSocket = "/dev/socket/wpa_wlan0"
 
-// DotCtrlSocket is the Echo Dot 2's: techo5-dot starts its own wpa_supplicant
-// (Alpine's) on wlan0 with ctrl_interface=/run/wpa (its techo5-net), so the
-// socket is /run/wpa/wlan0. The clock's does not exist there: the status
-// poller dialed it every 30 s and wrapped the dial error each time, which is
-// where the Dot's 2026-12-04 crash was (docs/halo-crash.md in the halo repo).
+// DotCtrlSocket is the Echo Dots' (the 2 and the 3): techo5 starts its own
+// wpa_supplicant (Alpine's) on wlan0 with ctrl_interface=/run/wpa (its
+// techo5-net), so the socket is /run/wpa/wlan0. The clock's does not exist
+// there: the status poller dialed it every 30 s and wrapped the dial error
+// each time, which is where a crash on the Dot came from (2026-12-04).
 const DotCtrlSocket = "/run/wpa/wlan0"
 
 // current is the board (tests stand in for it).
@@ -32,7 +32,7 @@ var current = board.Current
 
 // socket is this board's control socket.
 func socket(k board.Kind) string {
-	if k == board.Biscuit {
+	if k.Dot() {
 		return DotCtrlSocket
 	}
 	return CtrlSocket

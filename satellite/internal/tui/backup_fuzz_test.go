@@ -21,7 +21,7 @@ func FuzzRestorePlan(f *testing.F) {
 	f.Add([]byte(`{"wake_words":["hey_jarvis","okay_nabu"],"display":{"eyes":"true","brightness":16}}`),
 		[]byte(`{"clockd_backup":1,"saved":"x","config":{"display":{"eyes":true,"brightness":"16","brightness_min":1.5},"wake_words":["stop","okay_nabu"]}}`))
 	// the backup has no wake words: the plan still drops the clock's word
-	// that is not installed (reported, W30)
+	// that is not installed (known)
 	f.Add([]byte(`{"wake_words":["hey_jarvis","okay_nabu"],"display":{"eyes":"true","brightness":16}}`), []byte(`{}`))
 	f.Add([]byte(`null`), []byte(`{"saved":123,"version":["1"]}`))
 	f.Fuzz(func(t *testing.T, curData, bakData []byte) {

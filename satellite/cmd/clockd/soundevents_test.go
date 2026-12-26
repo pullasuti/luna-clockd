@@ -169,9 +169,10 @@ func TestCheckSoundModel(t *testing.T) {
 	if err := checkSoundModel(writeModel(t, labels[:30])); err == nil {
 		t.Fatal("a short label list passed")
 	}
-	// the real model, when the test data is there
-	if _, err := os.Stat("../../../test/soundevents/dl/yamnet.tflite"); err == nil {
-		if err := checkSoundModel("../../../test/soundevents/dl/yamnet.tflite"); err != nil {
+	// the real model, when tools/soundd/fetch-model.sh has fetched it
+	const yamnet = "../../build/aec/yamnet.tflite"
+	if _, err := os.Stat(yamnet); err == nil {
+		if err := checkSoundModel(yamnet); err != nil {
 			t.Fatalf("the real YAMNet: %v", err)
 		}
 	}

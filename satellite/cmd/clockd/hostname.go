@@ -80,7 +80,7 @@ func hostNameOf(name string) string {
 // Nothing on the clock, and nothing on a PC rig (CLOCKD_BOARD names the
 // device for the tests; a rig keeps its host's name). False: not done here.
 func dotHostName(kind board.Kind, name string, log *slog.Logger) bool {
-	if kind != board.Biscuit || os.Getenv("CLOCKD_BOARD") != "" {
+	if !kind.Dot() || os.Getenv("CLOCKD_BOARD") != "" {
 		return false
 	}
 	if err := applyHostName(name, log); err != nil {

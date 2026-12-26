@@ -166,13 +166,17 @@ func ReadMicCal(dir string) (MicCal, error) {
 }
 
 // String is the calibration as a log line: the gain per mic in dB.
-func (c MicCal) String() string {
+func (c MicCal) String() string { return gainsDB(c[:]) }
+
+// gainsDB is a per-mic gain as a log line, in dB (MicCal.String; the Dot 3's
+// four, tdm.go).
+func gainsDB(g []float64) string {
 	var b strings.Builder
-	for i, g := range c {
+	for i, v := range g {
 		if i > 0 {
 			b.WriteByte(' ')
 		}
-		fmt.Fprintf(&b, "%+.1f", 20*math.Log10(g))
+		fmt.Fprintf(&b, "%+.1f", 20*math.Log10(v))
 	}
 	return b.String()
 }

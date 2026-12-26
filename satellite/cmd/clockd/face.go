@@ -261,12 +261,13 @@ func (f *face) state() string {
 	return faceOff
 }
 
-// run is the face loop, until ctx ends. On a headless device (the Echo Dot 2)
+// run is the face loop, until ctx ends. On a headless device (the Echo Dots)
 // it returns at once: there is no display, and whatever sits on the UARTs the
-// clock's TM1652 chips use must not get their frames.
+// clock's TM1652 chips use must not get their frames. The log line names the
+// product (board.Kind.Product): "the Echo Dot 3 has no display" there.
 func (f *face) run(ctx context.Context) {
 	if f.kind.Headless() {
-		f.log.Info("clock face: none on this device (the Echo Dot 2 has no display)", "board", f.kind)
+		f.log.Info("clock face: none on this device (the "+f.kind.Product()+" has no display)", "board", f.kind)
 		return
 	}
 	if !f.cfg.Get().Display.Enabled {

@@ -47,28 +47,30 @@
 #            Dot 2's package), and, if cmd/clocktui exists, clocktui for
 #            arm64 and for this PC
 #
-# MICBENCH: as AGENTS.md 'Testing microphone changes offline'. micbench -base
-# prints per capture one row for what the clock produced live (the capture's
-# own output channel: it changes when the models change) and one for the
-# replay through the chain (it changes when localmic/apmd/gain change). A row
-# whose output hash differs from the baseline ends in 'CHANGED: scores <sum> in
-# sum', the per-clip peak scores added up, new minus base. Rule: a row with a
-# negative sum FAILs (the wake word scored lower than on the accepted
-# baseline; -0.00 is a move within the rounding and passes); anything else
-# passes, with the changed captures in the log. The replay is deterministic,
-# so a CHANGED row is a change in the code or the models since the baseline
-# was saved: the baseline is the state verified on the clock, so after a
-# change you accepted re-save it (cd test/wwtest &&
-# ../../satellite/build/micbench -save bench.json run_*.json).
-# Needs $WWTEST (default ../test/wwtest) with run_*.json and bench.json, the
-# models in models/, and a PC apmd: $APMD, else what tools/aec/build-apmd.sh
-# --host makes under ~/.cache/lenovo-aec (bhost/, bx86/) or build/aec.
+# MICBENCH: recordings replayed through the microphone chain (cmd/micbench).
+# micbench -base prints per capture one row for what the clock produced live
+# (the capture's own output channel: it changes when the models change) and
+# one for the replay through the chain (it changes when localmic/apmd/gain
+# change). A row whose output hash differs from the baseline ends in 'CHANGED:
+# scores <sum> in sum', the per-clip peak scores added up, new minus base.
+# Rule: a row with a negative sum FAILs (the wake word scored lower than on
+# the accepted baseline; -0.00 is a move within the rounding and passes);
+# anything else passes, with the changed captures in the log. The replay is
+# deterministic, so a CHANGED row is a change in the code or the models since
+# the baseline was saved: the baseline is the state verified on the clock, so
+# after a change you accepted re-save it (in the folder with the recordings:
+# build/micbench -save bench.json run_*.json). Needs that folder, $WWTEST
+# (default ../test/wwtest), with run_*.json (made with tools/wwtest/run.py
+# --record; ours hold voices, so they are not in the repository) and
+# bench.json, the models in models/, and a PC apmd: $APMD, else what
+# tools/aec/build-apmd.sh --host makes under ~/.cache/lenovo-aec (bhost/,
+# bx86/) or build/aec.
 #
 # The pass file: 'head <commit>' and 'clean yes|no' (git status --porcelain
 # empty), so a check of a tree with uncommitted changes never releases.
 set -u
 LC_ALL=C; export LC_ALL
-S=$(cd "$(dirname "$0")" && pwd)
+S=$(cd "$(dirname "$0")" && pwd -P) # the real folder, as in release.sh
 cd "$S" || exit 2
 OUT=build/release-check
 ALLOW=release-check.allow

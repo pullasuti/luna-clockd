@@ -1,9 +1,8 @@
 # Features: what to check by hand at a release
 
-> Drafted by GLM; Claude reviews the rows before a release relies on them. One row per
-> feature; `satellite/tools/checklist/checklist.py` maps the commits since the last public
-> release to these rows by the **Code** globs and prints what needs eyes and ears. A new
-> feature adds a row; a feature that moves adds its new paths.
+> One row per feature; `satellite/tools/checklist/checklist.py` maps the commits since the
+> last public release to these rows by the **Code** globs and prints what needs eyes and
+> ears. A new feature adds a row; a feature that moves adds its new paths.
 
 How to read the columns:
 

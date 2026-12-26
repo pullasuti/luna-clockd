@@ -13,7 +13,7 @@ import (
 // the web UI does (alSave); the clock answers with what it kept.
 //
 // A ringing alarm is stopped or snoozed with the clock's own buttons: the
-// API has no stop/snooze for it (reported in the plan's Progress).
+// web API has no stop/snooze for it.
 
 // AlarmsUI is the list's and the editor's state.
 type AlarmsUI struct {

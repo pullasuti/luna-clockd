@@ -1,7 +1,7 @@
 // Package capture reads microphone audio from iot_audio_capture's Cast capture
 // service (abstract unix socket @/tmp/capture-service).
 //
-// Wire format on this firmware (see notes): every message is a uint16 BE size
+// Wire format on this firmware: every message is a uint16 BE size
 // followed by the body. The client sends a 14-byte handshake; the server then
 // streams PCM bodies of type(1) stream(1) format(1) channels(1) rate(u16 LE)
 // timestamp(i64 LE) followed by samples.

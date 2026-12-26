@@ -31,7 +31,7 @@ func TestPartsPerDevice(t *testing.T) {
 	for _, c := range []struct {
 		kind    board.Kind
 		without []string
-	}{{board.Luna, nil}, {board.Biscuit, []string{"usb", "proximity", "soc_temp"}}} {
+	}{{board.Luna, nil}, {board.Biscuit, []string{"usb", "proximity", "soc_temp"}}, {board.Donut, []string{"usb", "proximity", "soc_temp"}}} {
 		d := statusDaemon(t, c.kind)
 		if got := d.without(); !slices.Equal(got, c.without) {
 			t.Errorf("%v: without %v, want %v", c.kind, got, c.without)
@@ -61,7 +61,7 @@ func TestEntitiesPerDevice(t *testing.T) {
 	for _, c := range []struct {
 		kind board.Kind
 		dot  bool
-	}{{board.Luna, false}, {board.Biscuit, true}} {
+	}{{board.Luna, false}, {board.Biscuit, true}, {board.Donut, true}} {
 		d := statusDaemon(t, c.kind)
 		var ids []string
 		for _, e := range d.buildPeripherals() {
@@ -106,7 +106,7 @@ func TestStatusParts(t *testing.T) {
 	for _, c := range []struct {
 		kind   board.Kind
 		socket bool
-	}{{board.Luna, true}, {board.Biscuit, false}} {
+	}{{board.Luna, true}, {board.Biscuit, false}, {board.Donut, false}} {
 		whichUSB(t, c.socket, func() {
 			d := statusDaemon(t, c.kind)
 			ctx, cancel := context.WithCancel(context.Background()) // the Dot's CPU meter (cpu.go) runs until then

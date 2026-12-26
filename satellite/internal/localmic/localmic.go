@@ -109,13 +109,22 @@ type Mic struct {
 	Array bool
 	cal   MicCal
 
-	// xruns counts the array's overruns (captureArray), recovered on the
-	// open device or not.
+	// TDM: the Echo Dot 3's microphones (tdm.go) instead of the clock's
+	// PDM pair: hw:0,1, 4 channels S32_LE, the four mics averaged. There
+	// is no echo canceller: the playback reference is a second capture
+	// device that is not clockd's yet, so the speaker mix is
+	// not hooked (no SetReference) and the null never runs, whatever
+	// NullOn says (NullWanted); a helper, if set, runs after the average
+	// (apmd's noise suppression).
+	TDM bool
+
+	// xruns counts the Echo Dots' overruns (captureArray, captureTDM),
+	// recovered on the open device or not.
 	xruns atomic.Uint64
 }
 
-// Xruns is how many capture overruns (read errors) the microphone array has
-// seen this Run, recovered on the open device or not.
+// Xruns is how many capture overruns (read errors) the Echo Dots' capture
+// has seen this Run, recovered on the open device or not.
 func (m *Mic) Xruns() uint64 { return m.xruns.Load() }
 
 // TapFunc gets every block while set (16 kHz, hop samples each): the mono mic
@@ -132,8 +141,9 @@ func (m *Mic) SetTap(fn TapFunc) {
 }
 
 // block is one hop of capture: the mixed mono and the two mics. ref is set
-// by the microphone array only (array.go): the playback loopback of the same
-// frames, so the reference needs no queue.
+// by the Echo Dots' captures (array.go, tdm.go): the Dot 2's playback
+// loopback of the same frames, so the reference needs no queue; the Dot 3's
+// zeros, as it has no reference yet.
 type block struct{ mono, left, right, ref []int16 }
 
 // headroomDB is how far the automatic headroom may lower PreGainDB.
@@ -164,8 +174,9 @@ func (m *Mic) NullStats() NullStats {
 }
 
 // NullWanted reports whether the null is switched on for this source (the
-// Dot's array always runs it: its reference is the hardware loopback).
-func (m *Mic) NullWanted() bool { return m.NullOn != nil && m.NullOn() }
+// Dot 2's array always runs it: its reference is the hardware loopback; the
+// Dot 3's TDM never does: it has no reference yet).
+func (m *Mic) NullWanted() bool { return !m.TDM && m.NullOn != nil && m.NullOn() }
 
 // Stats reports whether the canceller is running now and block counts.
 func (m *Mic) Stats() (filtering bool, filtered, passed uint64) {
@@ -397,7 +408,7 @@ func (m *Mic) Run(ctx context.Context, fn func([]int16)) error {
 	defer cancel()
 
 	// helper first: no point taking the microphones if it can't start (the
-	// microphone array runs without one: Helper empty)
+	// Echo Dots' captures run without one: Helper empty)
 	var (
 		h     *helper
 		dev   *alsa.Device
@@ -409,7 +420,7 @@ func (m *Mic) Run(ctx context.Context, fn func([]int16)) error {
 			return err
 		}
 		defer func() { cancel(); h.close() }()
-	} else if !m.Array {
+	} else if !m.Array && !m.TDM {
 		return errors.New("localmic: no canceller helper") // the clock's sources always have one
 	}
 
@@ -429,6 +440,21 @@ func (m *Mic) Run(ctx context.Context, fn func([]int16)) error {
 		log.Info("microphone array running", "device", fmt.Sprintf("hw:0,%d", dotDevice), "format", "S24_3LE", "rate", Rate,
 			"channels", dotChannel, "period", dotPeriod, "buffer", dotBuffer, "mics", dotMics,
 			"miccal_db", cal.String(), "pre_gain_db", arrayPreGainDB, "hop", m.hop)
+	} else if m.TDM {
+		if h == nil {
+			m.hop = plainHop
+		}
+		cal, err := ReadMicCal(micCalDir) // logged, not applied: the mapping is unknown (tdm.go)
+		if err != nil {
+			log.Warn("microphone calibration", "err", err)
+		}
+		RouteTDM(log) // the AIF, the AFE and the converters: off until written (tdm.go)
+		if dev, cards, err = openTDM(); err != nil {
+			return err
+		}
+		log.Info("microphones running", "device", fmt.Sprintf("hw:0,%d", tdmDevice), "format", "S32_LE", "rate", Rate,
+			"channels", tdmChannel, "period", tdmPeriod, "buffer", tdmBuffer, "mics", tdmMics,
+			"pre_gain_db", tdmPreGainDB, "hop", m.hop, "miccal_db", gainsDB(cal[:tdmMics]))
 	} else {
 		dev, cards, err = openCapture()
 		if err != nil {
@@ -539,10 +565,10 @@ const NullDelay = nullN
 
 // captureLoop runs capture on a real-time thread and reopens the device after
 // an error (the clock's overrun: EPIPE, yobert/alsa can't re-prepare it; the
-// array's overrun comes back here only when its recovery on the open device
-// failed, array.go), so a stall elsewhere costs a few blocks, not the
-// microphone source. More than 5 in a minute is given up (the caller falls
-// back).
+// Echo Dots' overruns come back here only when their recovery on the open
+// device failed, array.go and tdm.go), so a stall elsewhere costs a few
+// blocks, not the microphone source. More than 5 in a minute is given up
+// (the caller falls back).
 func (m *Mic) captureLoop(ctx context.Context, dev *alsa.Device, cards []*alsa.Card, blocks chan<- block, log *slog.Logger) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -553,6 +579,8 @@ func (m *Mic) captureLoop(ctx context.Context, dev *alsa.Device, cards []*alsa.C
 	read, reopen := m.capture, openCapture
 	if m.Array {
 		read, reopen = m.captureArray, OpenArray
+	} else if m.TDM {
+		read, reopen = m.captureTDM, openTDM
 	}
 	for {
 		err := read(ctx, dev, blocks, log)

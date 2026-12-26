@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Sound-events spike (TODO "Sound events"): how well YAMNet (Apache-2.0,
-AudioSet's 521 classes) tells the household sounds we care about, on labelled
-clips (ESC-50, test use only: CC BY-NC) and how often it raises them on real
-room audio (test/fa/rec: 6 h of an evening's detector input on clock #3).
+"""Sound events: how well YAMNet (Apache-2.0, AudioSet's 521 classes) tells
+the household sounds we care about, on labelled clips (ESC-50, test use only:
+CC BY-NC) and how often it raises them on real room audio (ours: 6 h of an
+evening's detector input, not in the repository).
 
     python3 -I yamnet_eval.py MODEL clips DIR      # labelled: CLASS--file.wav
     python3 -I yamnet_eval.py MODEL room FILE...   # false alarms per hour

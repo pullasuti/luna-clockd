@@ -5,7 +5,7 @@ package main
 // canceller sees it) and in the second after it stopped (the leftover echo
 // and the room tail). Purpose: watch how much echo survives the canceller in
 // daily use, per sound, without running the offline comparison — the numbers
-// that decided the music-vs-wake work (see the notes, 2026-11-04). The mic
+// that decided the work on hearing the wake word through music. The mic
 // signal here is post-gain, i.e. what the wake word detector hears. Mic
 // goroutine only.
 

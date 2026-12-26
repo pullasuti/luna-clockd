@@ -1,6 +1,7 @@
 # Two-mic echo null with K frames of memory per frequency (learned on the first half of
-# test/wwtest/music_stream0.wav, tested on the second half and on quiet_stream0.wav).
-# usage (in test/wwtest): nullmic_k.py [K]
+# music_stream0.wav, tested on the second half and on quiet_stream0.wav: 2-channel, 16 kHz
+# recordings of the raw microphones, not in the repository; see nullmic.py).
+# usage (in the folder with the recordings): nullmic_k.py [K]
 import sys, wave, numpy as np
 K = int(sys.argv[1]) if len(sys.argv) > 1 else 4  # frames of memory per bin
 sys.argv = ['x', 'music_stream0.wav']

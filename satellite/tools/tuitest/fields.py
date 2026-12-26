@@ -127,7 +127,7 @@ fix = {
 }
 
 # selects the page fills in JavaScript (the clock's own sounds, profiles): not a
-# fixed list of options, so they are not in the table (TUI Plan: W5 gaps)
+# fixed list of options, so they are not in the table
 skip = {"voice.alarm_speech", "voice.alarm_profile"}
 
 if "--go" in sys.argv:

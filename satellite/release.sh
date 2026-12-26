@@ -26,7 +26,7 @@
 # Install the package with: install-clock.sh -s SERIAL --release FILE
 # (or on the clock: clockd -install FILE, then restart.sh).
 set -e
-S=$(cd "$(dirname "$0")" && pwd)
+S=$(cd "$(dirname "$0")" && pwd -P) # the real folder: go stamps the revision of the repo it finds by path
 cd "$S"
 V=$(sed -n 's/^const version = "\(.*\)"$/\1/p' cmd/clockd/main.go)
 [ -n "$V" ] || { echo "no version in cmd/clockd/main.go"; exit 1; }

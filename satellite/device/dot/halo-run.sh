@@ -28,7 +28,7 @@
 #     good (/run/halo/boot-good: written by clockd after 3 minutes with its
 #     lock free, the web UI answering, the API listening, the audio streams
 #     open; cmd/clockd/bootgood.go). Then techo5's slot logic is told the
-#     same: with halo's base (M7b) through its script halo-mark-good
+#     same: with halo's base through its script halo-mark-good
 #     (slotctl commit and /run/halo/healthy, which that base's boot.sh
 #     completes); otherwise the two lines techo5-dot's boot.sh runs once
 #     its pidof echod check passes (tools/linux/rootfs/etc/techo5/
@@ -74,7 +74,7 @@ ARGS=${HALO_ARGS:-}                 # more arguments for clockd
 WEB=${HALO_WEB:-:80}                # the web UI's address
 SLOTCTL=${HALO_SLOTCTL:-/usr/local/sbin/slotctl}
 SLOTCTL_ON=${HALO_SLOTCTL_ON-1}
-MARKGOOD=${HALO_MARKGOOD:-/usr/local/sbin/halo-mark-good} # halo's base's mark script (M7b), when there
+MARKGOOD=${HALO_MARKGOOD:-/usr/local/sbin/halo-mark-good} # halo's base's mark script, when there
 STORE=${HALO_STORE:-/store/techo5}  # where slotctl keeps slots/<x>.state
 SLOTF=${HALO_SLOT_FILE:-/run/techo5/slot} # the slot booted from
 MISC=${HALO_MISC:-/dev/mmcblk0p8}   # the bootloader message and the try counter (block 14)
@@ -234,7 +234,7 @@ boot_count() {
 }
 
 # check_good acts on clockd's mark once it is there: our count back to 0,
-# and techo5 told the boot is good. With halo's base (M7b) that is its
+# and techo5 told the boot is good. With halo's base that is its
 # script halo-mark-good: slotctl commit and /run/halo/healthy, which the
 # base's boot.sh completes (the try counter in MISC, the "halo boot:
 # healthy" line the installer waits for). Without it, the two lines of

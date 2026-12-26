@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""checklist.py - the per-release manual checklist (release testing T4).
+"""checklist.py - the per-release manual checklist.
 
 Turns "what changed since the last public release" into the short list of
 things a person must check by eye and ear, limited to the features the
@@ -16,13 +16,10 @@ grouped by area; the features whose code changed but that have neither a unit
 test nor a smoke check (coverage gaps); the files no row of the table covers
 (so the table gets a row); and a fixed short "always" list first.
 
-The release point: the newest commit whose subject is "clockd vX.Y.0: ..." --
-a public release bumps the minor version (AGENTS.md: between public releases
-only the patch number moves), so its patch is 0. 1.7.0 was committed as
-"clockd 1.7.0: release (...)" and 1.0.0 as "clockd v1.0.0: ...", so the "v"
-is optional and the newest such commit wins. The CHANGELOG's highest
-"## X.Y.0 (" heading is compared with it and a mismatch is reported. --since
-overrides all of this.
+The release point: the newest tag vX.Y.Z. A repository without such tags: the
+newest commit whose subject is "clockd vX.Y.0: ..." (the "v" is optional). The
+CHANGELOG's highest "## X.Y.0 (" heading is compared with it and a mismatch is
+reported. --since overrides all of this.
 
 Exit 0 once it printed a list (gaps are information, not a failure); 2 when it
 could not (no release point, a bad revision, a broken table).
@@ -43,7 +40,9 @@ DESCRIPTION = "the per-release manual checklist from the commits since the last 
 
 # A deployed version: "clockd vX.Y.Z: what" (every deploy gets such a commit).
 VERSION_SUBJECT = re.compile(r"^clockd v?(\d+)\.(\d+)\.(\d+):")
-# A public release: its patch is 0 (the minor moves once per release).
+# A public release: its tag, or without tags the commit whose patch is 0 (the
+# minor moves once per release).
+RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 RELEASE_SUBJECT = re.compile(r"^clockd v?(\d+)\.(\d+)\.(0)[:( ]")
 CHANGELOG_RELEASE = re.compile(r"^## (\d+)\.(\d+)\.(0) \(\d{4}-\d{2}-\d{2}\)", re.M)
 # A test file maps as the file it tests (x_test.go -> x.go, test_x.py -> x.py).
@@ -57,7 +56,7 @@ ALWAYS = (
 )
 
 # Paths that are no feature's code and need no row: docs, notes, publishing.
-NOT_FEATURE_PREFIX = ("docs/", "prototyping/", "publish/", "design/", "img/", "test/")
+NOT_FEATURE_PREFIX = (".github/", "docs/", "prototyping/", "publish/", "design/", "img/", "test/")
 NOT_FEATURE_SUFFIX = (".md", ".txt", "LICENSE", ".gitignore")
 
 Row = collections.namedtuple("Row", "area feature code unit smoke browser manual line")
@@ -253,14 +252,27 @@ def release_commit(repo, subject_re):
     return best
 
 
+def release_tag(repo):
+    """The newest version tag: (version, sha, date, subject) or None."""
+    tags = [m for m in map(RELEASE_TAG.match, git(repo, "tag", "--list", "v*").split()) if m]
+    if not tags:
+        return None
+    m = max(tags, key=lambda m: tuple(int(x) for x in m.groups()))
+    sha, date, subject = git(repo, "log", "-1", "--format=%H%x01%ai%x01%s", m.group()).strip().split("\x01", 2)
+    return tuple(int(x) for x in m.groups()), sha, date[:10], subject
+
+
 def resolve_since(repo, rev):
-    """--since: a version ("1.7.22": its 'clockd vX.Y.Z:' commit), or any git rev."""
+    """--since: a version ("1.7.22": its tag or its 'clockd vX.Y.Z:' commit), or any git rev."""
     m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", rev)
     if m:
+        tag = "v" + fmt_ver(m.groups())
+        if git(repo, "tag", "--list", tag).strip():
+            return git(repo, "rev-parse", tag + "^{commit}").strip()
         rx = re.compile(r"^clockd v?%s\.%s\.%s:" % m.groups())
         hit = release_commit(repo, rx)
         if not hit:
-            raise RuntimeError("no commit titled 'clockd v%s: ...'" % fmt_ver(m.groups()))
+            raise RuntimeError("no tag %s and no commit titled 'clockd %s: ...'" % (tag, tag))
         return hit[1]
     r = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet", rev + "^{commit}"],
                        capture_output=True, text=True)
@@ -309,13 +321,14 @@ def collect(repo, since=None, features=FEATURES):
         release = (None, sha, git(repo, "log", "-1", "--format=%ai", sha).strip()[:10],
                    git(repo, "log", "-1", "--format=%s", sha).strip())
     else:
-        release = release_commit(repo, RELEASE_SUBJECT)
+        release = release_tag(repo) or release_commit(repo, RELEASE_SUBJECT)
         if release is None:
-            raise RuntimeError("no commit titled 'clockd vX.Y.0: ...' (the public release); use --since REV")
+            raise RuntimeError("no tag vX.Y.Z and no commit titled 'clockd vX.Y.0: ...' (the public release); "
+                               "use --since REV")
         sha = release[1]
         in_changelog = changelog_release(repo)
-        if in_changelog and in_changelog != release[0]:
-            warnings.append("CHANGELOG.md's newest release heading is %s, the release commit is %s"
+        if in_changelog and in_changelog[:2] != release[0][:2]:
+            warnings.append("CHANGELOG.md's newest release heading is %s, the last release is %s"
                             % (fmt_ver(in_changelog), fmt_ver(release[0])))
     files = [l for l in git(repo, "diff", "--name-only", sha).splitlines() if l]
     touched, unmapped, tests, ignored = map_files(files, rows)

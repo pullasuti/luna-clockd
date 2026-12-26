@@ -266,7 +266,7 @@ func (q *resonator) step(x float64) float64 {
 //     (150-1500 Hz) ringing 25-110 ms, so drops patter with a metallic drum
 //     tone, over the dense roar of the rain on the metal.
 //     Settled on this first version after six other tries; the dead ends are
-//     in "Engineering Notes.md" (2026-11-14, rain on a tin roof).
+//     in docs/notes.md (2026-11-14, rain on a tin roof).
 //   - felt: bitumen felt on boards; drops are soft dull taps of the boards
 //     (100-450 Hz, 10-25 ms) over a low murmur, everything below ~1 kHz
 //

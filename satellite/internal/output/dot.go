@@ -24,7 +24,7 @@ import (
 //     buffer at 1920 frames (40 ms; a 3840-frame buffer is refused). So the
 //     buffer only grows with the period: the mix runs in 2048-frame steps
 //     over an 8192-frame ring (170 ms), twice the 1024 x 4 that underran
-//     every 5-20 minutes (docs/halo-xrun.md).
+//     every 5-20 minutes.
 //   - An xrun is recovered on the open PCM (keepOpen; pcm.go): closing and
 //     reopening the device ran the mixer sequence again, amplifier off and
 //     on, which is a loud double pop.
@@ -161,12 +161,12 @@ var (
 // The headphone jack's switch: "1" while something is plugged in (ACCDET).
 var jackPath = "/sys/class/switch/h2w/state"
 
-const (
-	// jackPoll: how often the switch is read; jackHold: polls a new state
-	// must last before the route follows it (a plug going in can bounce)
-	jackPoll = 500 * time.Millisecond
-	jackHold = 2
-)
+// jackPoll is how often the switch is read (a variable: a test polls fast).
+var jackPoll = 500 * time.Millisecond
+
+// jackHold: polls a new state must last before the route follows it (a plug
+// going in can bounce).
+const jackHold = 2
 
 // jackPlugged reads the jack's switch; a unit without one has no jack.
 func jackPlugged() bool {
@@ -310,7 +310,12 @@ func (o *Output) dotSwitch(w ctlWriter, jack bool) {
 // watchJack follows the jack's switch while the playback runs: a state that
 // holds for jackHold polls moves the route (once the setup wrote one; until
 // then dotPath reads the switch itself).
-func (o *Output) watchJack(ctx context.Context) {
+func (o *Output) watchJack(ctx context.Context) { o.followJack(ctx, o.switchRoute) }
+
+// followJack is the watch itself: a state that differs from the route for
+// jackHold polls (a plug going in can bounce) goes to switchTo, which says
+// whether it was done; false is tried again jackRetry polls later.
+func (o *Output) followJack(ctx context.Context, switchTo func(jack bool) bool) {
 	t := time.NewTicker(jackPoll)
 	defer t.Stop()
 	held := 0
@@ -329,7 +334,7 @@ func (o *Output) watchJack(ctx context.Context) {
 			continue
 		}
 		held = 0
-		if !o.switchRoute(plugged) {
+		if !switchTo(plugged) {
 			held = -jackRetry // the mixer would not open: try again later
 		}
 	}

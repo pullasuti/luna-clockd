@@ -12,7 +12,7 @@ package main
 // microphones are off: in both cases the last value stays and nothing is
 // sent. One log line says when reporting starts or stops, and why. Nothing
 // is measured or sent while the setting (voice.room_level) is off: the
-// feed is an atomic load then. Own code (the design brief is the TODO item).
+// feed is an atomic load then.
 
 import (
 	"context"

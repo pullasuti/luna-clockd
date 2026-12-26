@@ -13,8 +13,8 @@ bundle embedded in the clockd binary.
 
 Helper programs (static aarch64 binaries, built with zig from the sources
 below by the scripts in satellite/tools/ of the clockd repository; every one
-links musl libc from zig 0.16.0). The Echo Dot 2's package carries aec/apmd
-only, the same sources built for 32-bit ARM (tools/aec/build-apmd.sh --armv7):
+links musl libc from zig 0.16.0). A 32-bit ARM package carries aec/apmd only,
+built from the same sources (tools/aec/build-apmd.sh --armv7):
 
   bin/busybox         BusyBox 1.38.0, GPL-2.0-only           busybox-LICENSE.txt
                       unmodified; our build configuration is in
@@ -97,10 +97,28 @@ Data embedded in the clockd binary:
 Code adapted into clockd (EchoLocal, MIT License,
   Copyright (c) 2026 Yuri Gelfand,               echolocal-LICENSE.txt
   https://github.com/ygelfand/echolocal):
-  satellite/internal/output/dot.go   the Echo Dot 2's speaker mixer
-                      sequence (the vendor HAL's, as EchoLocal
-                      recorded it) and its speaker volume curve;
-                      marked at the code
+  satellite/internal/output/dot.go   a speaker mixer sequence (the
+                      vendor HAL's, as EchoLocal recorded it) and its
+                      speaker volume curve; marked at the code
+  satellite/internal/localmic/arrayroute.go   the mixer controls that
+                      connect a microphone array
+
+Code adapted into clockd (TECHO5, MIT License,
+  Copyright (c) 2026 TECHO5 contributors,        techo5-LICENSE.txt
+  https://github.com/HuskerMinion/techo5):
+  satellite/internal/output/donut.go   speaker and headphone mixer
+                      sequences (the vendor's) and a volume curve;
+                      TECHO5 credits echo-dot-assist by Gamer92000
+                      (MIT) for finding the two routes,
+                      https://github.com/Gamer92000/echo-dot-assist
+  satellite/internal/localmic/tdm.go   the mixer controls that connect
+                      four microphones
+  satellite/internal/localmic/arrayroute.go   the converters' channel
+                      mutes, and each control written the other way first
+
+Hardware facts (no code) also come from EchoLocal and from techo5-dot (MIT,
+  https://github.com/HuskerMinion/techo5-dot); the code says so where it
+  uses them.
 
 Source code
 -----------

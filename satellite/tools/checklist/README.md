@@ -1,4 +1,4 @@
-# checklist: the per-release manual checklist (release testing T4)
+# checklist: the per-release manual checklist
 
 Turns "what changed since the last public release" into the short list of
 things a person must check by eye and ear, limited to the features the release
@@ -13,14 +13,12 @@ builds a small temporary git repo).
 
 ## The release point
 
-The newest commit whose subject is `clockd vX.Y.0: ...`: a public release
-bumps the minor version (between public releases only the patch number
-moves), so its patch is 0. Deploy commits (`clockd v1.7.22: ...`) never
-qualify. The "v" is optional (`clockd 1.7.0: release (...)`) and the highest
-version wins, so the commit is found by message, not by a tag (the private repo
-has none). The CHANGELOG's highest `## X.Y.0 (` heading is compared with it and
-a mismatch prints a WARNING line. `--since REV` overrides it: a version
-(`1.7.22`: its `clockd vX.Y.Z:` commit), or any commit or tag.
+The newest tag `vX.Y.Z`. In a repository without such tags, the newest commit
+whose subject is `clockd vX.Y.0: ...` (the "v" is optional): between public
+releases only the patch number moves, so commits like `clockd v1.7.22: ...`
+don't qualify. The CHANGELOG's highest `## X.Y.0 (` heading is compared with it
+and a mismatch prints a WARNING line. `--since REV` overrides it: a version
+(`1.7.22`: its tag or its `clockd vX.Y.Z:` commit), or any commit or tag.
 
 ## What it does with the files
 
@@ -29,7 +27,7 @@ commit, so uncommitted edits count and untracked files don't. Each file goes
 to every feature row of `docs/features.md` whose Code glob matches (`*` within
 a name, `**` any depth, `{a,b}`, a directory path covers what is under it). A
 test file (`x_test.go`, `test_x.py`) counts for the row that names the file it
-tests, or the rows covering its directory. Files under `docs/`, `publish/`, `design/`, `img/`, `test/` and `*.md`, `*.txt`, `LICENSE` need no
+tests, or the rows covering its directory. Files under `.github/`, `docs/`, `publish/`, `design/`, `img/`, `test/` and `*.md`, `*.txt`, `LICENSE` need no
 row.
 
 ## The output

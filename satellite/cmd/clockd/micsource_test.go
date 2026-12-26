@@ -10,6 +10,7 @@ import (
 
 	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/localmic"
+	"lenovo-satellite/internal/output"
 )
 
 func arrayTestSource(t *testing.T) (*micSource, *syncBuf) {
@@ -81,5 +82,64 @@ func TestArraySourceAPMDFails(t *testing.T) {
 	}
 	if n := strings.Count(buf.String(), "without noise suppression"); n != 1 {
 		t.Fatalf("logged %d times, want once:\n%s", n, buf.String())
+	}
+}
+
+// runLocal's Mic by board: on the Echo Dot 3 it is the TDM capture (TDM set,
+// Array not) with no null whatever the setting says; on the Dot 2 the array
+// with the null always on; the clock's webrtc is as before (apmd, +40 dB, no
+// array). Every Mic is built with the same hooks (the Dot 3's Run never
+// hooks the speaker mix: localmic's test), and both Dots take the same
+// helper.
+func TestLocalMicPerBoard(t *testing.T) {
+	for _, b := range donutBoards {
+		t.Run(b.why, func(t *testing.T) {
+			d := statusDaemon(t, b.kind)
+			var buf syncBuf
+			d.out = output.New(quietLog(&buf))
+			ms := &micSource{d: d, aecDir: t.TempDir()}
+			src := "array"
+			if b.kind == board.Luna {
+				src = "webrtc"
+			}
+			l := ms.localMic(src)
+			if l.Level == nil || l.SetReference == nil || l.Log == nil {
+				t.Errorf("the hooks every source has: %+v", l)
+			}
+			switch b.kind {
+			case board.Donut:
+				if !l.TDM || l.Array || l.NullOn != nil || l.NullWanted() {
+					t.Errorf("the Dot 3's Mic: TDM %v Array %v null set %v", l.TDM, l.Array, l.NullOn != nil)
+				}
+			case board.Biscuit:
+				if !l.Array || l.TDM || l.NullOn == nil || !l.NullWanted() {
+					t.Errorf("the Dot 2's Mic: TDM %v Array %v null set %v", l.TDM, l.Array, l.NullOn != nil)
+				}
+			default:
+				if l.Array || l.TDM || l.NullOn == nil || !l.Always || l.PreGainDB != 40 ||
+					l.Helper != filepath.Join(ms.aecDir, "apmd") {
+					t.Errorf("the clock's webrtc source: %+v", l)
+				}
+				return
+			}
+			// the Dots without apmd: the plain array, as before apmd came
+			if l.Helper != "" || l.PostGainDB != 12 || l.AGCMaxDB != 12 {
+				t.Errorf("without apmd: %+v", l)
+			}
+			// with apmd: the Dot 2's helper on both (no echo canceller)
+			if err := os.WriteFile(filepath.Join(ms.aecDir, "apmd"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			l = ms.localMic(src)
+			if l.Helper == "" || !l.Always || !slices.Equal(l.Args, arrayAPMArgs) || l.HelperGainDB != arrayAPMGainDB || l.ErrLog == nil {
+				t.Errorf("with apmd: %+v", l)
+			}
+			if (l.TDM != (b.kind == board.Donut)) || (l.Array != (b.kind == board.Biscuit)) {
+				t.Errorf("the source changed with apmd: TDM %v Array %v", l.TDM, l.Array)
+			}
+			if b.kind == board.Donut && l.NullWanted() {
+				t.Error("the Dot 3's null is on with apmd")
+			}
+		})
 	}
 }

@@ -3,8 +3,8 @@
 // multiply-adds of one Invoke (counted from the graph: CONV_2D,
 // DEPTHWISE_CONV_2D, FULLY_CONNECTED) and the time it takes, so the cost of a
 // bigger model (a sound-event classifier) can be estimated from the wake word
-// models the clock already runs. A research tool for the sound-events spike
-// (TODO "Sound events"); nothing in clockd uses it.
+// models the clock already runs. A research tool from the work on
+// sound events; nothing in clockd uses it.
 //
 //	soundbench [-n 2000] model.tflite...
 //

@@ -180,7 +180,7 @@ func TestShortName(t *testing.T) {
 		{"Keittiön kello", "Keittiön kel"},
 		{"абвгдежзийклмноп", "абвгдежзийкл"},
 		// the automatic names: the product's first words go, not the MAC's end
-		{"Lenovo Smart Clock D202", "Clock D202"},
+		{"Lenovo Smart Clock 4E5F", "Clock 4E5F"},
 		{"Echo Dot 7A8B", "Dot 7A8B"},
 		{"Lenovo Smart Clock", "Lenovo Smart"}, // the product alone: only cut
 		{"Lenovo Smart Clock Kitchen shelf", "Kitchen shel"},

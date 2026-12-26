@@ -19,9 +19,9 @@ import (
 // long pip. Letting go of either button cancels. The same reset is a button
 // on the System page (POST /api/reset), behind the web login.
 //
-// What it clears is "settings only", the safer default (docs/halo-m7a.md has
-// the choice): every setting, the alarms, the Home Assistant token, the web
-// logins and the password. Kept: the program, the wake word models, the
+// What it clears is "settings only", the safer default: every setting, the
+// alarms, the Home Assistant token, the web logins and the password. Kept: the
+// program, the wake word models, the
 // microphone's files, the SSH keys and switch, the device's name, and the
 // Home Assistant key (api.key), so Home Assistant needs no re-adding. The
 // Wi-Fi is techo5's and untouched. clockd restarts into the defaults.

@@ -1049,7 +1049,7 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
         <div class="hero-time" data-needs="clock"><div class="brand"><svg class="ic"><use href="#i-moon-star"/></svg>clockd<span>luna</span></div><div class="big" id="d-time">--:--</div><div class="date" id="d-date"></div></div>
         <div class="hero-wx" id="d-wx" data-needs="clock"></div>
         <div class="hero-chips" id="d-chips" data-needs="clock"></div>
-        <!-- The Echo Dot 2 (data-needs="halo"), after the approved mockup (echo_dot_2 docs/mockups/halo-hero.html):
+        <!-- The Echo Dots (data-needs="halo"):
              the Dot seen from above, its rim showing what the real ring shows (the status's ring.segments,
              drawn as the Light ring card draws them: the user's colours, the switched-off states, the night
              dimming as the ring has them); four real buttons that press the Dot's own (heroKeys); the "now"
@@ -2148,8 +2148,9 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
       <a href="https://www.kaggle.com/models/google/yamnet" target="_blank" rel="noopener">YAMNet</a> sound model (Apache-2.0; class names from the
       <a href="https://research.google.com/audioset/" target="_blank" rel="noopener">AudioSet ontology</a>, CC BY-SA 4.0),
       <a href="https://github.com/mewkiz/flac" target="_blank" rel="noopener">flac</a> (Unlicense) and
-      <a href="https://github.com/hajimehoshi/go-mp3" target="_blank" rel="noopener">go-mp3</a> (Apache-2.0); the Echo Dot 2's
-      speaker mixer sequence and volume curve follow <a href="https://github.com/ygelfand/echolocal" target="_blank" rel="noopener">EchoLocal</a> (MIT); the FM radio
+      <a href="https://github.com/hajimehoshi/go-mp3" target="_blank" rel="noopener">go-mp3</a> (Apache-2.0);
+      parts of the audio code follow <a href="https://github.com/ygelfand/echolocal" target="_blank" rel="noopener">EchoLocal</a> (MIT) and
+      <a href="https://github.com/HuskerMinion/techo5" target="_blank" rel="noopener">TECHO5</a> (MIT); the FM radio
       stick setup follows <a href="https://osmocom.org/projects/rtl-sdr" target="_blank" rel="noopener">librtlsdr</a> (GPL-2.0+);
       Mozilla's CA list (MPL-2.0). Every license text: <a href="/licenses.txt" target="_blank" rel="noopener">Licenses</a>.
       clockd: GPL-3.0-or-later. Not affiliated with [[vendor]].</span>
@@ -2774,7 +2775,7 @@ $$('[data-chplay]').forEach(b => b.onclick = () => act_('chime_preview', b.datas
 // ---- clock face picture ----
 // Drawn from the raw TM1652 bytes (internal/display/display.go). Coordinates are
 // panel units (1000 x 534), measured from a photo of the face with every
-// segment lit (clockd action "face_test"), see the notes.
+// segment lit (clockd action "face_test").
 const FACE = (() => {
   const el = [];  // [chip, grid, mask, svg]
   // LED segments are long hexagons: both ends come to a 45° point, with a small

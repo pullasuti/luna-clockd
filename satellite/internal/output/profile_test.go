@@ -111,8 +111,7 @@ func TestLunaUnchanged(t *testing.T) {
 	}
 }
 
-// The Dot's device: what hw:0,23 accepted on Dot #1 (docs/halo-m3.md,
-// docs/halo-xrun.md): S16_LE stereo, a ring of at most four periods, now
+// The Dot's device, what hw:0,23 accepted on a unit: S16_LE stereo, a ring of at most four periods, now
 // 2048 x 4 (170 ms) with the xrun recovered on the open PCM.
 func TestBiscuitProfile(t *testing.T) {
 	p := profileFor(board.Biscuit)

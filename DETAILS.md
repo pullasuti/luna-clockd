@@ -727,10 +727,7 @@ clockd is licensed under the GNU GPL version 3 or later (releases up to 1.0.0: A
   options in `tools/toolbox/patches/dropbear-localoptions.h`), and the optional tools
   [strace](https://strace.io) 6.19 (LGPL-2.1+), [tcpdump](https://www.tcpdump.org) 4.99.7 and
   libpcap 1.10.7 (BSD).
-- The Echo Dot 2 ("halo") port: the speaker mixer sequence and volume curve are adapted
-  from [EchoLocal](https://github.com/ygelfand/echolocal) by Yuri Gelfand (MIT; its license
-  text is in `satellite/licenses/echolocal-LICENSE.txt`), and the device's other facts
-  (the nine-channel capture and its loopback, the button codes, the mute line, the
-  LED ring's frame format and segment layout, the microphone measurements) are from EchoLocal and from
-  [techo5-dot](https://github.com/HuskerMinion/techo5-dot) (MIT); the code says so where it
-  uses them.
+- Parts of the audio code (mixer sequences, volume curves) are adapted from
+  [EchoLocal](https://github.com/ygelfand/echolocal) by Yuri Gelfand (MIT) and
+  [TECHO5](https://github.com/HuskerMinion/techo5) (MIT). The code says where;
+  `satellite/licenses/README.txt` lists the files, with the licence texts beside it.

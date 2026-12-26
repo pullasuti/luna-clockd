@@ -83,8 +83,8 @@ func (s *Server) deviceName() string {
 
 // shortName cuts a name to 12 runes (what fits under an icon; iOS cuts its
 // labels at about that too), at a character's edge. The automatic name
-// (product + " " + the MAC's end: "Lenovo Smart Clock D202") loses the
-// product's first words instead, so the icon says "Clock D202", not
+// (product + " " + the MAC's end: "Lenovo Smart Clock 4E5F") loses the
+// product's first words instead, so the icon says "Clock 4E5F", not
 // "Lenovo Smart"; a name the user gave is only cut.
 func shortName(name, product string) string {
 	if rest, ok := strings.CutPrefix(name, product+" "); ok && utf8.RuneCountInString(name) > 12 {

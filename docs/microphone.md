@@ -2,8 +2,7 @@
 
 The web UI used to offer three echo cancellers (Original, WebRTC, LocalVQE). Since
 clockd v0.84.4 there is one pipeline and no choice. This page records what was measured
-and why. Day-by-day detail is in `Engineering Notes.md` (sections dated 2026-11-03 and
-2026-11-10).
+and why. Day-by-day detail is in [notes.md](notes.md) (the sections dated 2026-11-10).
 
 ## What runs
 

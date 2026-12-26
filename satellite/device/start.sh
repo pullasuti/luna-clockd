@@ -26,7 +26,7 @@ UNWANTED="process_monitor cast_receiver sntpd ota_service lenovo_status lenovo_a
 [ -e $F/use-net_mgr ] || UNWANTED="$UNWANTED net_mgr"
 # mountd (/sbin/mount_usb_drive.sh) polls for a USB stick every 5 s to mount it at
 # /data/usb, but the kernel runs the USB-A port as a USB device (adb, burn mode)
-# unless it is switched to host by hand (Engineering Notes, 2026-11-10 USB host
+# unless it is switched to host by hand (docs/notes.md, 2026-11-10 USB host
 # mode), so by default no stick appears.
 # To keep it running:  touch /data/local/clockd/use-mountd
 [ -e $F/use-mountd ] || UNWANTED="$UNWANTED mountd"

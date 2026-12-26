@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// The navigation model (W9), walked as a user would:
+// The navigation model, walked as a user would:
 //   - Tab and the digits move between tabs; arrows never do
 //   - Up/Down move; Enter (or Space) starts changing a value; Left/Right
 //     change it only then; Enter or Esc end the change

@@ -8,11 +8,11 @@
 Every interval, per clock, one sample = one JSON line in <dir>/<name>.jsonl:
 GET /api/status (version, uptime, clockd_uptime, RSS, memory, HA voice
 subscription, Wi-Fi signal) and, with adb=, read-only shell commands: clockd's
-RSS and write_bytes (/proc/<pid>/status, /proc/<pid>/io: the audit recipe of
-Engineering Notes 2026-11-29), the UBI facts of /data (/sys/class/ubi/ubi8) and
-the new lines of /tmp/clockd.log (counts of level=ERROR / level=WARN with their
-messages, the supervisor's "clockd exited with N"). --report turns the files
-into a PASS/FAIL per clock. Re-running with the same --out continues the files.
+RSS and write_bytes (/proc/<pid>/status, /proc/<pid>/io), the UBI facts of
+/data (/sys/class/ubi/ubi8) and the new lines of /tmp/clockd.log (counts of
+level=ERROR / level=WARN with their messages, the supervisor's "clockd exited
+with N"). --report turns the files into a PASS/FAIL per clock. Re-running with
+the same --out continues the files.
 
 Login: --password-file (or SOAK_PASSWORD) uses the web UI's password, --cookie
 reads a curl cookie jar (tools/wwtest style), --login waits for the button on
@@ -36,7 +36,7 @@ import urllib.request
 # ---- thresholds: FAIL beyond, each with its reason --------------------------------
 MAX_CRASHES = 0            # a release candidate must run the whole soak: every clockd exit that is not a deploy and not on purpose (exit 0: button, restart.sh, a new time zone)
 MAX_REBOOTS = 0            # the system uptime going backwards is a power cut or a kernel/watchdog crash, and /tmp/clockd.log is gone with it: the run cannot be judged
-RSS_GROWTH_MB_DAY = 2.0    # idle clockd holds ~18 MB (Engineering Notes 2026-11-10); +2 MB/day is +60 MB a month on 512 MB, while the fit's noise at 10-minute samples is well under 0.3 MB/day. Fitted over the second half of the longest run: the first hours may grow legitimately (caches, a library scan)
+RSS_GROWTH_MB_DAY = 2.0    # idle clockd holds ~18 MB; +2 MB/day is +60 MB a month on 512 MB, while the fit's noise at 10-minute samples is well under 0.3 MB/day. Fitted over the second half of the longest run: the first hours may grow legitimately (caches, a library scan)
 MIN_MEM_AVAILABLE_MB = 20  # under that the kernel's OOM killer is next (the clock has 512 MB)
 FLASH_BUDGET_MB_DAY = 2.0  # the 2026-11-29 audit: clockd wrote 1.9 MB in 23 h on 1.7.0, "harmless, but most of it can go" (~8 erase blocks of 248 KB a day); 1.7.2 moved the clips to /tmp and slowed the other writers, so a candidate above the old baseline has a new or regressed writer. MiB of write_bytes per day
 HA_MAX_DISCONNECT_MIN = 30 # the face shows "HA disconnected" after 30 s and a restarting HA is back within a minute or two; a clock still away after 30 min is the "HA unreachable" class of bug

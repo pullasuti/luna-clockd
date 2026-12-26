@@ -1,7 +1,6 @@
 package main
 
-// Staying alive when Home Assistant goes away (TODO "HA unreachable / wrong URL
-// robustness", clock #2 2026-11-26). Four parts:
+// Staying alive when Home Assistant goes away or its URL is wrong. Four parts:
 //   - every API write has a deadline (esphome.Server.WriteTimeout): a peer that
 //     vanished without a reset used to block a Send for minutes, and every
 //     other sender, the mic goroutine included, queued behind the
@@ -16,8 +15,7 @@ package main
 //   - after a network cut Home Assistant's old connection must not keep the
 //     voice assistant from its new one: a silent connection is dropped
 //     (apiListener, apiIdleTimeout) and a subscription on a new connection
-//     takes the assistant over (voiceHold). TODO "Voice subscription not
-//     restored after a network cut", 2026-12-04. A connection that is silent
+//     takes the assistant over (voiceHold). A connection that is silent
 //     only because Home Assistant is waiting for us (it pings just when it has
 //     received nothing for 20 s) is pinged instead (apiPinger).
 
@@ -223,11 +221,11 @@ func (p *connPinger) due() time.Time {
 // voiceHold is the satellite with one rule added: a voice subscription on a new connection
 // takes the assistant over instead of being refused ("another client already holds the voice
 // assistant"). Home Assistant subscribes once per connection and never again on it, so a stale
-// hold is a deaf satellite until a restart: on the Dot (2026-12-04, echo_dot_2/docs/halo-m5.md)
-// Home Assistant came back after a network cut, was refused by its own old connection, and
-// reset that one 15 s later, which left nothing subscribed. The old connection stays open
-// for everything else (entities, logs, pings); Home Assistant closes it itself. In the chain
-// in place of the bare satellite.
+// hold is a deaf satellite until a restart: on the Echo Dot 2 (2026-12-04) Home Assistant
+// came back after a network cut, was refused by its own old connection, and reset that one
+// 15 s later, which left nothing subscribed. The old connection stays open for everything
+// else (entities, logs, pings); Home Assistant closes it itself. In the chain in place of
+// the bare satellite.
 //
 // The library keeps the holder to itself, and ConnClosed is its one way to release a
 // connection, so that is what takes the old hold away before the satellite handles the new

@@ -21,7 +21,7 @@ import (
 // The USB-A socket: device mode (adb over a cable) by default, host mode by
 // one PHY register write. u2p_r0 (0xffe09020) bit 13 is the ID pull-up: with
 // no ID pin wired, clearing it makes ID read low = host, and the vendor PHY
-// driver does the whole switch itself (Engineering Notes 2026-11-10 "USB
+// driver does the whole switch itself (docs/notes.md, 2026-11-10 "USB
 // host mode at run time"). A reboot always returns to device mode; nothing
 // persists, so adb (and burn mode) can never be locked out by a setting.
 // A locked clock (no adb: adbOn) is switched to host mode when clockd starts,

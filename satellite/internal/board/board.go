@@ -1,14 +1,21 @@
 // Package board tells which device clockd runs on.
 //
-// Two kinds. Luna is the Lenovo Smart Clock Essential: a TM1652 clock face on
-// two UARTs, four status LEDs and a night light. Biscuit is the Echo Dot 2
-// (clockd on it is the "halo"): no display and no night light; its 12-segment
-// LED ring is its lights. Anything else counts as the clock, so on an unknown
-// box the face loop opens the display exactly as it always did.
+// Luna is the Lenovo Smart Clock Essential: a TM1652 clock face on two UARTs,
+// four status LEDs and a night light. Biscuit is the Echo Dot 2 and Donut the
+// Echo Dot 3 (2018): clockd on either is the "halo", with no display and no
+// night light; the 12-segment LED ring is the lights. The two Dots share the
+// platform (techo5/halo Linux, its Wi-Fi, SSH and state directory: Dot) but
+// not the hardware behind it (audio, microphones, the mute), so code that
+// drives hardware asks for the exact kind. Anything not recognised counts as
+// the clock, so on an unknown box the face loop opens the display exactly as
+// it always did; an Echo board that is neither Dot (the Echo Input, the Echo
+// Dot 5) is Unsupported and clockd refuses to start there.
 //
-// Detection is read-only and says "Echo Dot 2" only on a positive sign of one:
-// the SoC in the device tree (MT8163), the bootloader's androidboot.hardware
-// on the kernel command line, or techo5's release file naming its Dot 2 image.
+// Detection is read-only and names a Dot only on a positive sign of one: the
+// SoC in the device tree's model (MT8163, the Dot 2), the device tree's
+// compatible list (amzn,donut) or Amazon's device type in idme (the Dot 3:
+// its SoC, MT8167, is the Echo Input's too), the bootloader's
+// androidboot.hardware on the kernel command line, or techo5's release file.
 // Nothing here opens a device node.
 package board
 
@@ -26,66 +33,131 @@ const (
 	Luna Kind = iota
 	// Biscuit: the Echo Dot 2.
 	Biscuit
+	// Donut: the Echo Dot 3 (2018, D9N29T; not the 2019 refresh).
+	Donut
+	// Unsupported: an Echo board that is neither Dot (the Echo Input, which
+	// shares the Dot 3's SoC and techo5 image, the Echo Dot 5, another MT8167
+	// box). clockd refuses to start on it.
+	Unsupported
 )
 
 // String is the device's nickname as the user knows it (luna, halo): for the
-// log and the web UI, never for file or package names.
+// log and the web UI, never for file or package names. Both Dots are the halo.
 func (k Kind) String() string {
-	if k == Biscuit {
+	switch k {
+	case Biscuit, Donut:
 		return "halo"
+	case Unsupported:
+		return "unsupported"
 	}
 	return "luna"
 }
 
 // Headless reports whether the device has no clock face to drive.
-func (k Kind) Headless() bool { return k == Biscuit }
+func (k Kind) Headless() bool { return k != Luna }
+
+// Dot reports whether the device is an Echo Dot running halo: the platform
+// both Dots share (techo5/halo Linux, /data/halo, its wpa_supplicant and
+// dropbear, the halo names). Their hardware differs: ask for the kind there.
+func (k Kind) Dot() bool { return k == Biscuit || k == Donut }
+
+// Product is the device's name for the log ("Echo Dot 3").
+func (k Kind) Product() string {
+	switch k {
+	case Biscuit:
+		return "Echo Dot 2"
+	case Donut:
+		return "Echo Dot 3"
+	case Unsupported:
+		return "unsupported Echo device"
+	}
+	return "Lenovo Smart Clock"
+}
 
 // The files the detection reads.
 const (
-	modelFile   = "/proc/device-tree/model" // the device tree's model ("MT8163" on the Dot 2)
-	cmdlineFile = "/proc/cmdline"           // the bootloader's androidboot.* arguments
-	releaseFile = "/etc/techo5-release"     // techo5-dot's image: "techo5-dot <version> (<commit>)"
+	modelFile      = "/proc/device-tree/model"      // the device tree's model ("MT8163" on the Dot 2, "MT8167B" on the Dot 3)
+	compatibleFile = "/proc/device-tree/compatible" // NUL-separated: "amzn,donut-pvt", "amzn,donut" on the Dot 3
+	deviceTypeFile = "/proc/idme/device_type_id"    // Amazon's device type: A32DOYMUN6DTXA the Dot 3, A1JJ0KFC4ZPNJ3 the Echo Input
+	cmdlineFile    = "/proc/cmdline"                // the bootloader's androidboot.* arguments
+	releaseFile    = "/etc/techo5-release"          // techo5's image: "techo5-dot <version> (<commit>)"
 )
+
+// Amazon's device type of the Echo Dot 3 (2018), as techo5's installer and
+// boot scripts go by it (techo5-dot docs/hardware-donut.md).
+const donutDeviceType = "A32DOYMUN6DTXA"
 
 var current = sync.OnceValue(Detect)
 
 // Current is the device clockd runs on, read once.
 func Current() Kind { return current() }
 
-// boardEnv names the device for the PC test rigs (CLOCKD_BOARD=halo|luna),
+// boardEnv names the device for the PC test rigs (CLOCKD_BOARD=halo|donut|luna),
 // which have none of the signs below: the Dot's rescue mode and its boot
-// health are run there without a Dot. Never set on a device.
+// health are run there without a Dot. halo is the Echo Dot 2. Never set on a
+// device.
 const boardEnv = "CLOCKD_BOARD"
 
-// Detect reads the device tree, the kernel command line and techo5's release
-// file and says which device this is.
+// Detect reads the device tree, idme, the kernel command line and techo5's
+// release file and says which device this is.
 func Detect() Kind {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(boardEnv))) {
 	case "halo":
 		return Biscuit
+	case "donut":
+		return Donut
 	case "luna":
 		return Luna
 	}
-	return detect(read(modelFile), read(cmdlineFile), read(releaseFile))
+	return detect(signs{
+		model:      read(modelFile),
+		compatible: read(compatibleFile),
+		deviceType: read(deviceTypeFile),
+		cmdline:    read(cmdlineFile),
+		release:    read(releaseFile),
+	})
 }
 
-// detect is Detect for the three file contents ("" = none). The Echo Dot 2
-// shows in any one of them.
-func detect(model, cmdline, release string) Kind {
-	// the device tree names the SoC (the file ends with a NUL)
-	if strings.Contains(strings.ToLower(model), "mt8163") {
-		return Biscuit
-	}
-	// the bootloader's hardware name on the kernel command line
-	for _, f := range strings.Fields(cmdline) {
-		if strings.EqualFold(f, "androidboot.hardware=mt8163") {
-			return Biscuit
+// signs are the detection's file contents ("" = none).
+type signs struct {
+	model, compatible, deviceType, cmdline, release string
+}
+
+// detect is Detect for the files' contents. The Echo Dot 2 shows in any one
+// of its signs; the Dot 3 only in its own identity (the device tree's
+// compatible list or idme), since its SoC and techo5 image are the Echo
+// Input's too.
+func detect(s signs) Kind {
+	model := strings.ToLower(s.model)
+	hardware := ""
+	for _, f := range strings.Fields(s.cmdline) {
+		if k, v, ok := strings.Cut(f, "="); ok && strings.EqualFold(k, "androidboot.hardware") {
+			hardware = strings.ToLower(v)
 		}
 	}
-	// techo5's image name: techo5-dot is the Echo Dot 2 (techo5-donut is the
-	// Echo 2nd gen, techo5-cannoli another Dot: not ours)
-	if f := strings.Fields(release); len(f) > 0 && f[0] == "techo5-dot" {
+	image := ""
+	if f := strings.Fields(s.release); len(f) > 0 {
+		image = f[0]
+	}
+	// the Echo Dot 2: the SoC in the device tree (the file ends with a NUL),
+	// the bootloader's hardware name, or techo5's Dot 2 image
+	if strings.Contains(model, "mt8163") || hardware == "mt8163" || image == "techo5-dot" {
 		return Biscuit
+	}
+	// the Echo Dot 3: its own name in the device tree, or its device type
+	for _, c := range strings.Split(s.compatible, "\x00") {
+		if c = strings.ToLower(strings.TrimSpace(c)); c == "amzn,donut" || strings.HasPrefix(c, "amzn,donut-") {
+			return Donut
+		}
+	}
+	if strings.TrimSpace(strings.TrimRight(s.deviceType, "\x00")) == donutDeviceType {
+		return Donut
+	}
+	// another Echo board: the Dot 3's SoC without its identity (the Echo
+	// Input), or a techo5 image of another device (techo5-cannoli)
+	if strings.Contains(model, "mt8167") || strings.Contains(model, "mt8516") || hardware == "mt8167" ||
+		strings.HasPrefix(image, "techo5-") {
+		return Unsupported
 	}
 	return Luna
 }

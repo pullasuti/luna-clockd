@@ -28,7 +28,7 @@ const (
 	peerOffline = 3 * time.Minute // not seen this long: shown as offline
 )
 
-// The device kinds a TXT record names (kind=): the clock and the Echo Dot 2.
+// The device kinds a TXT record names (kind=): the clock and the Echo Dots.
 const (
 	kindClock = "clock"
 	kindDot   = "dot"
@@ -36,7 +36,7 @@ const (
 
 // peerKind is the kind a device of kind board advertises.
 func peerKind(kind board.Kind) string {
-	if kind == board.Biscuit {
+	if kind.Dot() {
 		return kindDot
 	}
 	return kindClock

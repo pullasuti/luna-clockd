@@ -34,7 +34,7 @@ func TestJackChannels(t *testing.T) {
 	o := dotOutput(t)
 	enc := func() (int16, int16) {
 		out, lb := make([]byte, 4), make([]byte, 8)
-		o.encoder()([]float32{0.5, -0.25}, out, lb)
+		o.encode([]float32{0.5, -0.25}, out, lb)
 		return int16(binary.LittleEndian.Uint16(out)), int16(binary.LittleEndian.Uint16(out[2:]))
 	}
 	stereo := func(l, r int16) bool { return l == 16383 && r == -8191 }
@@ -108,7 +108,7 @@ func TestChannelTestThroughSetting(t *testing.T) {
 	played := func() []float32 {
 		s := ChannelTest()
 		out, lb := make([]byte, len(s)*2), make([]byte, len(s)*4)
-		o.encoder()(s, out, lb)
+		o.encode(s, out, lb)
 		got := make([]float32, len(s))
 		for i := range got {
 			got[i] = float32(int16(binary.LittleEndian.Uint16(out[i*2:]))) / 32767
@@ -141,7 +141,7 @@ func TestDotJackProfile(t *testing.T) {
 	}
 	mix := []float32{0.5, -0.25}
 	out, lb := make([]byte, 4), make([]byte, 8)
-	o.encoder()(mix, out, lb)
+	o.encode(mix, out, lb)
 	l, r := int16(binary.LittleEndian.Uint16(out)), int16(binary.LittleEndian.Uint16(out[2:]))
 	if l != 16383 || r != -8191 {
 		t.Errorf("on the jack the channels stay apart: %d %d", l, r)

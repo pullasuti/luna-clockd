@@ -60,7 +60,7 @@
 # on the clock are kept. Without a Wi-Fi network the clock opens its setup
 # hotspot ("LenovoClock-XXXX") after boot.
 set -e
-S=$(cd "$(dirname "$0")" && pwd)
+S=$(cd "$(dirname "$0")" && pwd -P) # the real folder, as in release.sh
 SERIAL=${ADB_SERIAL:-}
 SSID= WIFI= BUILD=1 START=1 YES= RELEASE= DOWN= TOOLS= HOTPW= FRESH= LATEST= CHOSE= NOFLASHCHECK= CHECK=
 # where releases come from (the public repository)
@@ -303,7 +303,7 @@ if echo "$FLASH" | grep -q '^stop'; then
 	echo
 fi
 # the Wi-Fi chip: without wlan0 the clock can't join Wi-Fi or open its setup hotspot. A
-# dead chip: the driver (dhd) gives up about 57 s after boot (Engineering Notes 2026-11-25)
+# dead chip: the driver (dhd) gives up about 57 s after boot
 WIFIPROBE='B=/sbin/busybox
 echo "net $($B ls /sys/class/net | $B tr "\n" " ")"
 echo "up $($B cut -d. -f1 /proc/uptime)"
