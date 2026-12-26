@@ -62,10 +62,26 @@ Two small programs try a part without clockd, built like clockd itself
 3. **Look at the paths in the table before you start clockd.** A device it doesn't know is treated
    as the CD-4N341Y: clockd writes to `/dev/ttyS2`, `/dev/ttyS3` and the LED files. If your model
    has something else there, change that first.
-4. **Give the model a name in the code.** `internal/board` tells which device clockd runs on, from
+4. **Start it by hand, without the helper programs.**
+   [Build](../DETAILS.md#building-and-the-install-package) clockd, put the binary and a copy of
+   `satellite/models` in one folder on the clock, and run it there as root:
+
+   ```sh
+   ./clockd-arm64 -state /path/to/that/folder
+   ```
+
+   Nothing in the table has to work for this. The log names what is missing; the web UI (port 80)
+   and Home Assistant's side (port 6053) come up without it.
+
+   **Leave `bin/` out as long as adb over USB is your only way in.** Without
+   `androidboot.debuggable=1` in `/proc/cmdline`, clockd takes the clock for a locked one and
+   switches the USB port from adb to USB drives as it starts. It uses `bin/busybox` for that. A
+   restart of the clock brings adb back.
+5. **Give the model a name in the code.** `internal/board` tells which device clockd runs on, from
    the device tree and the kernel's command line. Code that drives hardware asks it, and the
-   speaker already has one profile per device (`internal/output`).
-5. **The installer comes last.** `install-clock.sh`, `device/install.sh` and `internal/release`
+   speaker already has one profile per device (`internal/output`). The CD-4N341Y has
+   `axg_s420_v03gva` in `/proc/device-tree/amlogic-dt-id`.
+6. **The installer comes last.** `install-clock.sh`, `device/install.sh` and `internal/release`
    refuse every other model on purpose.
 
 One working part per pull request is easier to read than a whole port. If a part works as it is, that
