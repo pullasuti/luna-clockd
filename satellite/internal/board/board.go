@@ -50,7 +50,7 @@ func (k Kind) String() string {
 	case Unsupported:
 		return "unsupported"
 	}
-	return "lune"
+	return "luna"
 }
 
 // Headless reports whether the device has no clock face to drive.
