@@ -106,7 +106,7 @@ licence.
   Apache-2.0, GPL-2.0-or-later and GPL-3.0 are fine. GPL-2.0-only (most Linux kernel drivers) and
   non-commercial licences don't fit.
 - **Written with a language model (LLM):** fine, much of this project is. Say so in the pull
-  request, and send only what you have read and tried yourself.
+  request, and send only what you have confirmed yourself.
 
 ## What happens next
 
