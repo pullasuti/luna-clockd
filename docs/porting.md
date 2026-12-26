@@ -63,12 +63,23 @@ Two small programs try a part without clockd, built like clockd itself
    as the CD-4N341Y: clockd writes to `/dev/ttyS2`, `/dev/ttyS3` and the LED files. If your model
    has something else there, change that first.
 4. **Start it by hand, without the helper programs.**
-   [Build](../DETAILS.md#building-and-the-install-package) clockd, put the binary and a copy of
-   `satellite/models` in one folder on the clock, and run it there as root:
+   [Build](../DETAILS.md#building-and-the-install-package) clockd and copy it to the clock together
+   with the wake word models. On the PC, in `satellite/`:
 
    ```sh
-   ./clockd-arm64 -state /path/to/that/folder
+   adb shell mkdir -p /data/local/clockd
+   adb push build/clockd-arm64 models /data/local/clockd/
    ```
+
+   On the clock, as root:
+
+   ```sh
+   cd /data/local/clockd
+   ./clockd-arm64
+   ```
+
+   This is the folder where clockd looks for the models and keeps its settings. Any other writable
+   folder works too, named with `-state`, for example `./clockd-arm64 -state /opt/clockd`.
 
    Nothing in the table has to work for this. The log names what is missing; the web UI (port 80)
    and Home Assistant's side (port 6053) come up without it.
