@@ -117,3 +117,10 @@ func TestBoardEnv(t *testing.T) {
 		}
 	}
 }
+
+// The name the web API and the logs use.
+func TestLunaName(t *testing.T) {
+	if got := Luna.String(); got != "luna" {
+		t.Errorf("the clock is called %q", got)
+	}
+}

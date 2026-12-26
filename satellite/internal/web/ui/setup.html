@@ -258,6 +258,7 @@ api('/api/setup').then(i => {
   if (!i.secured) $('#foot').append(' This setup network has no password, so what you type here is not encrypted on the way to the ' + NOUN + '.');
   i.confirm === 'confirmed' ? confirmed() : askConfirm();
 }).catch(() => askConfirm());
+function trial( {
 </script>
 </body>
 </html>
