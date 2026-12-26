@@ -1,0 +1,1 @@
+time=2026-12-26T10:00:00.000Z level=INFO msg="Wi-Fi connected" mac=00:11:22:33:44:65
