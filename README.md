@@ -150,6 +150,7 @@ software. Hold them again for 12 s there to factory reset it.
 - [DETAILS.md](DETAILS.md): backup, setup tips, updating, features, how it works,
   building, security notes, credits
 - [docs/notes.md](docs/notes.md): engineering notes, measurements and dead ends
+- [CONTRIBUTING.md](CONTRIBUTING.md): reporting a problem, building, testing, sending a change
 - [CHANGELOG.md](CHANGELOG.md): what changed
 
 <p align="center">

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Unlocking the clock
+    url: https://github.com/pullasuti/luna-unlock/issues
+    about: Getting root on the clock has its own repository.

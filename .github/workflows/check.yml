@@ -1,0 +1,58 @@
+# Every pull request and every push to master: builds clockd, runs its tests, looks for private data.
+# It only reads: no secrets, no write access, and releases are not made here.
+# The same checks on your PC: CONTRIBUTING.md.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: satellite/go.mod
+          cache-dependency-path: satellite/go.sum
+      - name: release-check.sh --quick
+        run: satellite/release-check.sh --quick
+      - name: Nothing was skipped
+        run: "! grep -w SKIP satellite/build/release-check/summary"
+      - name: What the failed steps said
+        if: failure()
+        run: |
+          cd satellite/build/release-check
+          for s in $(awk -F'\t' '$2 == "FAIL" { print $1 }' summary); do
+            echo "::group::$s"
+            tail -n 300 "$s.log"
+            echo "::endgroup::"
+          done
+
+  private-data:
+    name: Private data
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -I .github/private-data.py --test
+      # what is checked out is the merge GitHub tries: its first parent is master
+      - run: python3 -I .github/private-data.py HEAD^1

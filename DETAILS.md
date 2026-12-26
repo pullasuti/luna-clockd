@@ -544,6 +544,9 @@ whatever helpers are in `satellite/build/` (table below). A plain build has none
 the clock then has no setup hotspot, no ssh, no sound events and the vendor's microphone
 processing, so save a Wi-Fi network with `--wifi`, or build the helpers first.
 
+To change something and send it in, see [CONTRIBUTING.md](CONTRIBUTING.md): it has the tests, and
+how to try the web UI without a clock.
+
 Your own builds run on your clock: `install-clock.sh --build` installs them over adb, and
 on a clock with ssh you can copy a build to `/data/local/clockd/clockd.new` and run
 `restart.sh`. Only the in-app update checks the release signature; that is for our
@@ -653,6 +656,8 @@ unlock and `install-clock.sh`.
 | `README.md`, `DETAILS.md` | the short introduction; everything else |
 | `docs/notes.md` | engineering notes: measurements, dead ends and why things are done this way, dated |
 | `CHANGELOG.md` | what changed in each version (also the Update page's release notes) |
+| `CONTRIBUTING.md`, `docs/porting.md` | building, testing and sending a change; what another clock model needs |
+| `.github/` | the checks GitHub runs on every pull request, the forms for issues |
 
 ## Security notes
 

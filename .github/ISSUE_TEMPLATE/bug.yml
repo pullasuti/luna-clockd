@@ -1,0 +1,34 @@
+name: Something doesn't work
+description: A problem with clockd, its web UI or the installer
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [FAQ](https://github.com/pullasuti/luna-clockd/blob/master/docs/faq.md#problems) has the common problems.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+      description: If it can be repeated, the steps too.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: clockd version
+      description: At the bottom of every web UI page, or the Firmware entity in Home Assistant.
+      placeholder: 1.9.0
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware of the clock
+      description: "What `adb shell getprop ro.build.display.id` prints. Leave it empty if adb is closed."
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Web UI › System › Logs › Copy, soon after it happened: a restart of the clock empties the log.
+        **Issues are public.** The log holds your Wi-Fi's name, the clock's MAC and IP address, the addresses of what it played and the text of announcements: replace what others shouldn't read.
+      render: text

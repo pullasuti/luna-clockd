@@ -1,0 +1,24 @@
+name: An idea
+description: Something clockd could do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do, and when would you use it?
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+      description: Optional. A Home Assistant automation, another device, not at all.
+  - type: dropdown
+    id: build
+    attributes:
+      label: Would you like to build it?
+      description: CONTRIBUTING.md has how to build and test, with or without a clock.
+      options:
+        - "No, just the idea"
+        - "I can test it on my clock"
+        - "Yes, I would send a pull request"

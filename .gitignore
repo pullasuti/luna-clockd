@@ -7,8 +7,8 @@ satellite/build/
 *.bin
 *.img
 
-# wake word models you add yourself (the shipped ones are tracked; export.sh
-# appends a ! line for each model in publish/models.sha256)
+# wake word models you add yourself; the shipped ones are tracked, each with a
+# ! line here
 satellite/models/*
 !satellite/models/okay_nabu.*
 !satellite/models/hey_jarvis.*
