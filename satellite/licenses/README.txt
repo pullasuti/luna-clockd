@@ -12,7 +12,7 @@ the package: the helper programs, the wake word models and the certificate
 bundle embedded in the clockd binary.
 
 Helper programs (static aarch64 binaries, built with zig from the sources
-below by the scripts in satellite/tools/ of the clockd repository; every one
+below by satellite/tools/build-helpers.sh of the clockd repository; every one
 links musl libc from zig 0.16.0). A 32-bit ARM package carries aec/apmd only,
 built from the same sources (tools/aec/build-apmd.sh --armv7):
 
@@ -123,7 +123,8 @@ Hardware facts (no code) also come from EchoLocal and from techo5-dot (MIT,
 Source code
 -----------
 
-The exact upstream sources (sha256 as checked by the build scripts):
+The exact upstream sources (sha256 as in satellite/tools/sources.sh, which the
+build scripts check them against):
 
   busybox-1.38.0.tar.bz2    https://busybox.net/downloads/busybox-1.38.0.tar.bz2
     34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2

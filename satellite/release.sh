@@ -7,10 +7,7 @@
 # clockd, the on-clock scripts, the helpers and the wake word models, as
 # before. armv7 is the Echo Dot 2's (clockd "halo", GOARCH=arm GOARM=7): its
 # package holds clockd, the wake word models, the Dot's restart.sh
-# (device/dot) and, when built, apmd for its noise suppression
-# (build/aec-armv7/apmd: tools/aec/build-apmd.sh --armv7 <workdir>, then copy
-# <workdir>/webrtc-audio-processing/barmv7/examples/apmd there; without it
-# the Dot runs its array without noise suppression). Its supervisor,
+# (device/dot) and apmd for its noise suppression. Its supervisor,
 # halo-run, is not in it: it is part of the base image, so a package can
 # never break its own rollback. Both carry the
 # same manifest format and version; a device takes the package of its
@@ -19,7 +16,10 @@
 # clockd-<version>-armv7.tar.gz.
 #
 # Needs a full release-check pass for this tree (satellite/release-check.sh),
-# see below; --no-check packages without one (loudly).
+# see below; --no-check packages without one (loudly). The helper programs in
+# build/ must be the ones in tools/helpers.lock (tools/build-helpers.sh), always.
+# The same commit gives the same package, byte for byte: the time in it is the
+# commit's.
 # The version comes from cmd/clockd/main.go. Signing needs the private key
 # made once with `go run ./tools/release keygen` (~/.config/clockd-release/,
 # never in git); its public key must be in internal/release/keys.go.
@@ -52,6 +52,12 @@ else
 		exit 1
 	fi
 fi
+[ "$ARCH" = armv7 ] && DIRS=aec-armv7 || DIRS='(bin|aec)'
+sh tools/build-helpers.sh --check >&2 || exit 1
+awk -v d="^build/$DIRS/" '$1 ~ d { print $2 "  " $1 }' tools/helpers.lock | sha256sum -c --quiet >&2 ||
+	{ echo "not the helpers of tools/helpers.lock: run tools/build-helpers.sh" >&2; exit 1; }
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}
+export SOURCE_DATE_EPOCH
 echo "== clockd $V: vet and test"
 go vet ./... && go test -count=1 ./... >/dev/null
 echo "== building"
@@ -69,15 +75,9 @@ if [ "$ARCH" = armv7 ]; then
 	# update carries it like any other allowed file; the package never holds
 	# halo-run (the base image's)
 	cp device/dot/restart.sh "$STAGE/restart.sh"
-	# apmd (WebRTC noise suppression behind the array's null), the 32-bit
-	# ARM build; optional, as on the clock
-	if [ -f build/aec-armv7/apmd ]; then
-		file build/aec-armv7/apmd 2>/dev/null | grep -q '32-bit.*ARM' || { echo "build/aec-armv7/apmd is not a 32-bit ARM binary"; exit 1; }
-		mkdir -p "$STAGE/aec"
-		cp build/aec-armv7/apmd "$STAGE/aec/apmd"
-	else
-		echo "note: no build/aec-armv7/apmd (skipped: the Dot runs without noise suppression)"
-	fi
+	# apmd (WebRTC noise suppression behind the array's null), the 32-bit ARM build
+	mkdir -p "$STAGE/aec"
+	cp build/aec-armv7/apmd "$STAGE/aec/apmd"
 else
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o build/clockd-arm64 ./cmd/clockd
 	sh device/stage.sh | grep -v '^  '

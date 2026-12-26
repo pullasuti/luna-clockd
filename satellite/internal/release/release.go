@@ -97,14 +97,33 @@ func addOnly(p string) bool { return strings.HasPrefix(p, "models/") }
 
 // ---- building (build machine) ----
 
+// buildTime is the time a package carries: $SOURCE_DATE_EPOCH in seconds
+// (release.sh sets the commit's time, so that the same commit gives the same
+// package, byte for byte), else now.
+func buildTime() (time.Time, error) {
+	s := os.Getenv("SOURCE_DATE_EPOCH")
+	if s == "" {
+		return time.Now().UTC(), nil
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("SOURCE_DATE_EPOCH: %w", err)
+	}
+	return time.Unix(n, 0).UTC(), nil
+}
+
 // Pack signs a package of the allowed files under dir and writes it to w.
 func Pack(w io.Writer, dir, version string, key ed25519.PrivateKey, notes []Note) (*Manifest, error) {
 	if _, err := ParseVersion(version); err != nil {
 		return nil, err
 	}
+	when, err := buildTime()
+	if err != nil {
+		return nil, err
+	}
 	m := &Manifest{Format: format, Product: "clockd", Version: version, Model: Model,
-		Created: time.Now().UTC().Format(time.RFC3339), Notes: notes}
-	err := filepath.WalkDir(dir, func(p string, e os.DirEntry, err error) error {
+		Created: when.Format(time.RFC3339), Notes: notes}
+	err = filepath.WalkDir(dir, func(p string, e os.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return err
 		}
@@ -147,7 +166,7 @@ func Pack(w io.Writer, dir, version string, key ed25519.PrivateKey, notes []Note
 	}
 	tw := tar.NewWriter(gz)
 	add := func(name string, mode int64, size int64, r io.Reader) error {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: size, ModTime: time.Now(), Typeflag: tar.TypeReg}); err != nil {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: size, ModTime: when, Typeflag: tar.TypeReg}); err != nil {
 			return err
 		}
 		_, err := io.Copy(tw, r)

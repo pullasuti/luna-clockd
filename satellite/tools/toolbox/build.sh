@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build static aarch64 tools for the clock with zig (musl), from pinned upstream
-# sources (checked against the sha256 below).
+# sources (../sources.sh). For the programs in the package ../build-helpers.sh runs this.
 #
 #	tools/toolbox/build.sh <workdir> [busybox] [dropbear] [strace] [tcpdump]
 #	                                             (default: all four)
@@ -11,7 +11,7 @@
 # ZIG (default: zig on PATH) 0.16+. Needs make, a host cc (gcc), curl, perl (busybox).
 # Licences: busybox, strace (LGPL-2.1+ / GPL-2.0+ for parts) and the GPL parts are
 # built unmodified except where noted (patches/); dropbear (MIT), tcpdump +
-# libpcap (BSD). Sources: the URLs below, exactly these versions.
+# libpcap (BSD).
 set -eu
 W=$(mkdir -p "${1:?usage: $0 <workdir> [tool...]}" && cd "$1" && pwd); shift
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -38,19 +38,20 @@ EOF
 chmod +x "$W/zbin/"*
 ZCC=$W/zbin/cc
 
-# fetch NAME URL SHA256: download once into the workdir and verify
-fetch() {
-	f=$W/$(basename "$2")
-	[ -f "$f" ] || curl -sSfL -o "$f" "$2"
-	echo "$3  $f" | sha256sum -c --quiet || { echo "checksum mismatch: $f"; rm -f "$f"; exit 1; }
+# unpack NAME FILE: the source FILE, fresh in the workdir's folder NAME
+. "$HERE/../sources.sh"
+unpack() {
+	get "$2" "$W"
 	rm -rf "$W/$1"; mkdir -p "$W/$1"
-	tar xf "$f" -C "$W/$1" --strip-components=1
+	tar xf "$W/$2" -C "$W/$1" --strip-components=1
 }
 
 build_busybox() {
 	V=1.38.0
-	fetch busybox https://busybox.net/downloads/busybox-$V.tar.bz2 "$BUSYBOX_SHA"
+	unpack busybox busybox-$V.tar.bz2
 	cd "$W/busybox"
+	# the date in its version line: the source's own, not today's, so every build gives the same file
+	SOURCE_DATE_EPOCH=$(stat -c %Y Makefile); export SOURCE_DATE_EPOCH
 	M="make -s HOSTCC=gcc CC=$ZCC AR=$W/zbin/ar STRIP=$W/zbin/strip LDFLAGS=-s"
 	$M defconfig >/dev/null
 	# static; off: x86-only SHA acceleration, tc (needs newer kernel headers),
@@ -67,7 +68,7 @@ build_busybox() {
 
 build_dropbear() {
 	V=2026.94
-	fetch dropbear https://matt.ucc.asn.au/dropbear/releases/dropbear-$V.tar.bz2 "$DROPBEAR_SHA"
+	unpack dropbear dropbear-$V.tar.bz2
 	cd "$W/dropbear"
 	# our options; also the built-in root entry (the clocks have no /etc/passwd)
 	cp "$HERE/patches/dropbear-localoptions.h" localoptions.h
@@ -82,7 +83,7 @@ build_dropbear() {
 
 build_strace() {
 	V=6.19 # matches zig 0.16's kernel headers (Linux 6.19); 7.x needs newer ones
-	fetch strace https://github.com/strace/strace/releases/download/v$V/strace-$V.tar.xz "$STRACE_SHA"
+	unpack strace strace-$V.tar.xz
 	cd "$W/strace"
 	CC=$ZCC AR=$W/zbin/ar RANLIB=$W/zbin/ranlib ./configure --host=aarch64-linux-musl \
 		--enable-mpers=no --disable-gcc-Werror LDFLAGS="-static -s" >/dev/null
@@ -93,13 +94,13 @@ build_strace() {
 
 build_tcpdump() {
 	PV=1.10.7 TV=4.99.7
-	fetch libpcap https://www.tcpdump.org/release/libpcap-$PV.tar.xz "$LIBPCAP_SHA"
+	unpack libpcap libpcap-$PV.tar.xz
 	cd "$W/libpcap"
 	CC=$ZCC AR=$W/zbin/ar RANLIB=$W/zbin/ranlib ./configure --host=aarch64-linux-musl \
 		--disable-shared --without-libnl --disable-usb --disable-netmap --disable-bluetooth \
 		--disable-dbus --disable-rdma --without-dpdk >/dev/null
 	make -s -j"$J" libpcap.a >/dev/null
-	fetch tcpdump https://www.tcpdump.org/release/tcpdump-$TV.tar.xz "$TCPDUMP_SHA"
+	unpack tcpdump tcpdump-$TV.tar.xz
 	cd "$W/tcpdump"
 	CC=$ZCC AR=$W/zbin/ar RANLIB=$W/zbin/ranlib ./configure --host=aarch64-linux-musl \
 		--without-crypto --without-smi --without-cap-ng LDFLAGS="-static -s" \
@@ -110,7 +111,6 @@ build_tcpdump() {
 	echo "built $OUT/tools/bin/tcpdump ($TV, libpcap $PV)"
 }
 
-. "$HERE/sources.sha256"
 for t in $TOOLS; do
 	case $t in
 	busybox|dropbear|strace|tcpdump) (build_$t) ;;

@@ -6,18 +6,19 @@
 #
 #	tools/firewall/build-iptables.sh <workdir>     -> build/bin/iptables
 #
-# ZIG (default: zig on PATH) must be 0.12+.
+# ZIG (default: zig on PATH) must be 0.12+. ../build-helpers.sh runs this for the package.
 set -e
-W=${1:?usage: $0 <workdir>}
+W=$(mkdir -p "${1:?usage: $0 <workdir>}" && cd "$1" && pwd)
 V=1.8.10
-SHA=5cc255c189356e317d070755ce9371eb63a1b783c34498fb8c30264f3cc59c9c # recorded 2026-12-02
 ZIG=${ZIG:-zig}
-OUT=$(cd "$(dirname "$0")/../.." && pwd)/build/bin
-mkdir -p "$W" "$OUT"
+T=$(cd "$(dirname "$0")/.." && pwd)
+OUT=$(dirname "$T")/build/bin
+mkdir -p "$OUT"
+. "$T/sources.sh"
+get iptables-$V.tar.xz "$W"
 cd "$W"
-[ -f iptables-$V.tar.xz ] || curl -sSfLO https://www.netfilter.org/projects/iptables/files/iptables-$V.tar.xz
-echo "$SHA  iptables-$V.tar.xz" | sha256sum -c --quiet || { echo "checksum mismatch: iptables-$V.tar.xz"; exit 1; }
-[ -d iptables-$V ] || tar xf iptables-$V.tar.xz
+rm -rf iptables-$V
+tar xf iptables-$V.tar.xz
 for t in cc ar ranlib; do
 	case $t in cc) a='cc -target aarch64-linux-musl -mcpu=cortex_a53' ;; *) a=$t ;; esac
 	printf '#!/bin/sh\nexec %s %s "$@"\n' "$ZIG" "$a" > z$t

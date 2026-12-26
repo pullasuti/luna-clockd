@@ -54,6 +54,44 @@ func pkg(t *testing.T, files map[string]string, version string, key ed25519.Priv
 	return b.Bytes()
 }
 
+// The same files, version and key give the same package, whenever it is made:
+// the time in it comes from the commit (release.sh), not from the clock.
+func TestPackSameBytes(t *testing.T) {
+	_, priv := newKey(t)
+	files := map[string]string{"clockd": "a", "aec/apmd": "b", "models/x.json": "{}"}
+	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
+	a, b := pkg(t, files, "1.9.3", priv), pkg(t, files, "1.9.3", priv)
+	if !bytes.Equal(a, b) {
+		t.Error("two packages of the same files differ")
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gr)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.ModTime.Unix() != 1700000000 {
+			t.Errorf("%s is dated %v", h.Name, h.ModTime)
+		}
+		if m, _ := io.ReadAll(tr); h.Name == "manifest.json" && !strings.Contains(string(m), `"created": "2023-11-14T22:13:20Z"`) {
+			t.Errorf("manifest: %s", m)
+		}
+	}
+	t.Setenv("SOURCE_DATE_EPOCH", "yesterday")
+	src := t.TempDir()
+	writeTree(t, src, files)
+	if _, err := Pack(io.Discard, src, "1.9.3", priv, nil); err == nil {
+		t.Error("a SOURCE_DATE_EPOCH that is no number was accepted")
+	}
+}
+
 // retar rewrites a package entry by entry (simulates tampering).
 func retar(t *testing.T, p []byte, edit func(name string, b []byte) []byte) []byte {
 	gr, err := gzip.NewReader(bytes.NewReader(p))

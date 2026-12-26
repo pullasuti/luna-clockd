@@ -43,6 +43,10 @@
 #   licenses THIRD_PARTY_LICENSES (shipped in every package) matches what
 #            tools/licenses/gen.sh writes for the current go.mod; after a
 #            dependency change, run gen.sh and commit the file
+#   helpers  the programs in tools/helpers.lock (the ones a release ships) were
+#            built from the sources as they are now, and licenses/README.txt
+#            names the same upstream files; after a change to a helper run
+#            tools/build-helpers.sh --update and commit the list
 #   build    clockd for arm64 (release.sh's build) and for armv7 (the Echo
 #            Dot 2's package), and, if cmd/clocktui exists, clocktui for
 #            arm64 and for this PC
@@ -77,7 +81,7 @@ ALLOW=release-check.allow
 UI=internal/web/ui
 RACE_PKGS="./cmd/clockd ./internal/web ./internal/tui ./internal/config ./internal/alarms"
 ARM32_SKIP='^(TestReplay|TestMicHelperGain|TestLevel|TestProcesses|TestPreviewReplace|TestAlarmRingSpeechRestarts)$'
-ALL="gofmt vet test race arm32 js ids tui micbench licenses build"
+ALL="gofmt vet test race arm32 js ids tui micbench licenses helpers build"
 
 usage() {
 	echo "usage: release-check.sh [--quick | --only step,step...]" >&2
@@ -259,6 +263,14 @@ step_licenses() {
 		diff -u THIRD_PARTY_LICENSES "$OUT/THIRD_PARTY_LICENSES"
 		WHY="THIRD_PARTY_LICENSES is stale: run tools/licenses/gen.sh and commit it"; return 1; }
 	WHY="current ($(($(grep -c '^=====' THIRD_PARTY_LICENSES) / 2)) sections)"
+}
+step_helpers() {
+	sh tools/build-helpers.sh --check || { WHY="a helper's source changed: run tools/build-helpers.sh --update"; return 1; }
+	. tools/sources.sh
+	for x in $(packaged | cut -d' ' -f1) $WEBRTC_COMMIT $TENSORFLOW_COMMIT $(grep -oE '[0-9a-f]{64}' tools/soundd/fetch-model.sh); do
+		grep -q "$x" licenses/README.txt || { WHY="licenses/README.txt lacks a checksum of tools/sources.sh or fetch-model.sh: $x"; return 1; }
+	done
+	WHY="$(grep -c '^build/' tools/helpers.lock) programs, built from the current sources"
 }
 step_build() {
 	# clockd for the clock (release.sh's build), then for the Echo Dot 2 (armv7)

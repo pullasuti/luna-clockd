@@ -27,8 +27,8 @@ satellite/release-check.sh --quick
 ```
 
 GitHub runs the same on your pull request: gofmt, vet, the tests, the web UI's scripts, the
-terminal UI's screens, the licence list and the builds. The first run takes a few minutes. What
-each step said is in `satellite/build/release-check/`.
+terminal UI's screens, the lists of licences and helper programs, and the builds. The first run
+takes a few minutes. What each step said is in `satellite/build/release-check/`.
 
 While you work, in `satellite/`:
 
@@ -37,7 +37,11 @@ go test ./internal/alarms            # one package
 go test ./internal/tui -update       # after changing a terminal UI screen, then look at the diff
 go test ./internal/config -update    # after adding a setting: the web UI mock's copy of the defaults
 tools/licenses/gen.sh                # after changing go.mod
+tools/build-helpers.sh --update apmd # after changing a helper program or its build script
 ```
+
+The last one needs [zig 0.16.0](https://ziglang.org/download/). Without it, say so in the pull
+request: that check stays red until the maintainer has built the helper.
 
 ### The web UI without a clock
 

@@ -980,3 +980,26 @@ one. Tried on a clock: reconnecting, roaming between access points, the setup ho
 while the hotspot is open all left it off. clockd still sets both switches at start, after every new
 association and once a minute, because a restarted chip or wpa_supplicant has forgotten them. The flag file
 `use-tdls` leaves the driver's setting.
+
+## Release packages that can be rebuilt (2026-12-26, clockd 1.9.3)
+
+The helper programs of 1.9.0, built again from the public source some weeks later and compared with the ones
+in the package: Dropbear, iptables and the sound model came out identical. Three did not:
+
+- **BusyBox** has the build date in its version line. Its kconfig takes `SOURCE_DATE_EPOCH`, which is now the
+  date of the source's own Makefile.
+- **soundd** had the path of the build folder in 37 error messages of TensorFlow Lite, abseil and ruy
+  (`__FILE__`). `-ffile-prefix-map` makes them relative.
+- **apmd** was older than its source. That had got a few switches for the test bench, and nobody built the
+  clock's program again. Old and new give the same output, byte for byte, for 40 s of generated sound with
+  four sets of options.
+
+The last one went unnoticed because the packaging copied the helpers by name. Now `tools/helpers.lock` has the
+checksum of each and a digest of the files it is made from: a release stops when a program in it is another
+one, and the checks fail when a source has changed since.
+
+The result doesn't depend on the folder or on the versions of the other tools (tried: meson 1.6 and 1.12, CMake
+3.28 and 4.4), but zig has to be the same: the compiler, the C library and libc++ come from it. Meson before 1.6
+can't use zig here. It asks the compiler for its settings with `-cpp`, which clang doesn't have, and then without
+naming the language; zig hands that call to clang with its own name for the CPU (`cortex_a53`), and clang
+refuses it.

@@ -8,6 +8,15 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.3 (2026-12-26)
+
+Every program in the package can now be rebuilt from the public source and compared with it, byte for byte.
+
+- How: "Checking a release package" in DETAILS.md. A release can no longer be made with a helper
+  program that differs from its source.
+- 1.9.0 had one: its microphone helper (apmd) was built before the last changes to its source.
+  They only added switches for tests, so the sound is the same.
+
 ## 1.9.2 (2026-12-26)
 
 Music played in sync with other speakers is timed by what the speaker still has to play, so a busy moment no longer shifts it.

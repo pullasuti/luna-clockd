@@ -106,8 +106,8 @@ satellite/tools/dump-partitions.sh <adb-serial> backup-<clock-name>
     `adb push satellite/build/clockd-arm64 /data/local/clockd/clockd.new`, then
     `adb shell /sbin/busybox sh /data/local/clockd/restart.sh`.
   - Making packages: `satellite/release.sh` (needs the signing key, see "Release packages and the
-    update engine" in [docs/notes.md](docs/notes.md)). The notes on the Update page come from
-    [CHANGELOG.md](CHANGELOG.md).
+    update engine" in [docs/notes.md](docs/notes.md)); a whole release: `satellite/publish.sh`. The
+    notes on the Update page come from [CHANGELOG.md](CHANGELOG.md).
 - **Back to stock** (by adb):
   - `adb shell rm /data/local/clockd/enabled`, then power-cycle: Cast boots.
   - `uninstall.sh` also removes the wrappers.
@@ -592,15 +592,19 @@ adb push build/clockd-device /data/local/tmp/clockd-device
 adb shell /sbin/busybox sh /data/local/tmp/clockd-device/install.sh
 ```
 
-Optional helpers, built into `satellite/build/`:
+The helpers are optional. `satellite/tools/build-helpers.sh` builds them all into
+`satellite/build/` (or only the ones you name) from pinned sources, in about 5 minutes with 12
+cores. It needs [zig 0.16.0](https://ziglang.org/download/) and says what else is missing.
 
-| Helper | Built with | Without it |
+| Helper | Name | Without it |
 |---|---|---|
-| `bin/iptables` | `tools/firewall/build-iptables.sh` | no setup hotspot (it never runs without its firewall) |
-| `aec/apmd` | `tools/aec/build-apmd.sh` | the WebRTC microphone falls back to the original one |
-| `bin/busybox`, `bin/dropbearmulti` | `tools/toolbox/build.sh` | no current shell tools; no ssh (adb only) |
-| `bin/soundd`, `aec/yamnet.tflite` | `tools/soundd/build-soundd.sh`, `tools/soundd/fetch-model.sh` | no sound events |
-| `tools/bin/strace`, `tools/bin/tcpdump` (not in the package; `install-clock.sh --tools`) | `tools/toolbox/build.sh` | debugging over adb/ssh only with the vendor tools |
+| `bin/iptables` | `iptables` | no setup hotspot (it never runs without its firewall) |
+| `aec/apmd` | `apmd` | the WebRTC microphone falls back to the original one |
+| `bin/busybox`, `bin/dropbearmulti` | `busybox`, `dropbear` | no current shell tools; no ssh (adb only) |
+| `bin/soundd`, `aec/yamnet.tflite` | `soundd`, `yamnet` | no sound events |
+
+strace and tcpdump are for debugging over adb or ssh and not in the package:
+`satellite/tools/toolbox/build.sh <workdir> strace tcpdump`, then `install-clock.sh --tools`.
 
 ssh (dropbear, root, keys only, port 22) starts at boot when
 `/data/local/clockd/ssh/authorized_keys` exists on the clock; there is no password login.
@@ -608,6 +612,31 @@ Licence texts of the built tools: `satellite/licenses/` (with `README.txt`: what
 
 `install.sh` can be run again at any time: it never touches settings, keys or wake word
 models already on the clock (missing models are added).
+
+### Checking a release package
+
+From 1.10 on, everything in a release package is made from the commit its tag names, the helpers
+included, and making it again gives the same files, byte for byte. To compare a package with the
+source yourself, on Linux:
+
+```sh
+git clone https://github.com/pullasuti/luna-clockd
+cd luna-clockd/satellite
+git checkout v1.10.0
+tools/build-helpers.sh           # ends with "all identical"
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o build/clockd-arm64 ./cmd/clockd
+device/stage.sh
+mkdir build/package
+tar -xzf ~/Downloads/clockd-1.10.0-arm64.tar.gz -C build/package
+diff -r build/package/files build/clockd-device
+```
+
+`diff` should only list what is not in the package: the installer's own files and the licence
+texts (`Only in build/clockd-device`). `go run ./tools/release verify <package>` checks the
+signature.
+
+`satellite/tools/helpers.lock` has the checksum of every helper that releases ship. A helper that
+doesn't match it, or whose source has changed since, stops the release.
 
 ## Files on the clock
 
@@ -651,7 +680,9 @@ unlock and `install-clock.sh`.
 | `satellite/internal/` | packages: `display`, `output` (mixer), `capture`, `localmic`, `wake`, `web` (API + embedded UI), `wifi`, `sendspin`, `config`, `haapi`, `hw`, `timesync`, `release` (signed packages, install engine) |
 | `satellite/device/` | `stage.sh` (PC) and the on-device scripts: `install.sh`, `uninstall.sh`, `start.sh`, `restart.sh`, `setup-ap.sh`, wrappers in `system/` |
 | `satellite/release.sh` | build, stage and sign a release package (`tools/release`: keygen, pack, verify) |
-| `satellite/tools/` | test rigs (wake word, echo checks), helper builds, `facesvg` (renders clock face frames as an animated SVG: `go run ./tools/facesvg \| node tools/facesvg/render.mjs > face.svg`) |
+| `satellite/publish.sh` | a whole release from one commit: package, licence texts, the helpers' sources; tag, upload, download again and compare |
+| `satellite/tools/build-helpers.sh` | the helper programs from the sources in `tools/sources.sh`; `tools/helpers.lock` lists what releases ship |
+| `satellite/tools/` | also test rigs (wake word, echo checks) and `facesvg` (renders clock face frames as an animated SVG: `go run ./tools/facesvg \| node tools/facesvg/render.mjs > face.svg`) |
 | `docs/` | README pictures: logo, face animation, web UI screenshots (`screens/`), UI design rules, the microphone write-up |
 | `README.md`, `DETAILS.md` | the short introduction; everything else |
 | `docs/notes.md` | engineering notes: measurements, dead ends and why things are done this way, dated |

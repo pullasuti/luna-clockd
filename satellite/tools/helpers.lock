@@ -1,0 +1,9 @@
+# The helper programs that clockd packages ship: file, sha256, digest of the files they are built from.
+# Written by tools/build-helpers.sh --update, which rebuilds them; release.sh packs nothing else.
+build/bin/busybox eef4699b2a82d3af818edf0f08926b00a105fba2ddb1c4208daef25cd051efc8 4ac9a9e6dee8215d
+build/bin/dropbearmulti 3dfd8dbc7814c06eece7be569faaf51ec165a8509db979da30f4325c0929bcc2 42d9643a62eb0c18
+build/bin/iptables ab149e04cad4bebd07d95868d816c4b9e5b7ce1c445f6ef69b3f08ed5e54ec11 a8f1588cf53486b2
+build/aec/apmd 38b44948e335804dbcc69c84c89eefee83173640e8fb3560f3aac2e8cfab4ef5 51212ba103f111f8
+build/aec-armv7/apmd 9ffa39423397768b23ea9f1cac7a8682afb6794fdfe5f5cfb03326f2959d450d 50efb308c197f3e9
+build/bin/soundd 1862501f36f1145c67f0fffd5b0902f18e733d4a957ac657a89ed32877d3a0a4 02d53748cbb6d980
+build/aec/yamnet.tflite 10c95ea3eb9a7bb4cb8bddf6feb023250381008177ac162ce169694d05c317de db85fb4e91ee3b57
