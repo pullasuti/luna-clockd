@@ -161,9 +161,11 @@ step_js() {
 	rm -rf "$OUT/js"; mkdir -p "$OUT/js"
 	for f in $UI/*.html; do
 		awk -v out="$OUT/js" -v name="$(basename "$f" .html)" -f - "$f" <<'EOF' || { WHY="extract $f"; return 1; }
-# every inline <script> block of an HTML file to <out>/<name>.<n>.js
+# every inline <script> block of an HTML file to <out>/<name>.<n>.js, after as
+# many empty lines as it has above it there: the line numbers stay the same
 /<script[^>]*>/ && !/<script[^>]* src=/ && !/<script[^>]* type=/ {
 	line = $0; sub(/^.*<script[^>]*>/, "", line); n++; f = sprintf("%s/%s.%d.js", out, name, n)
+	for (i = 1; i < NR; i++) print "" > f
 	if (line ~ /<\/script>/) { sub(/<\/script>.*$/, "", line); print line > f; close(f); next }
 	print line > f; inblock = 1; next
 }
@@ -172,7 +174,12 @@ inblock { print > f }
 EOF
 	done
 	for j in "$OUT"/js/*.js; do
-		err=$(node --check "$j" 2>&1) || { WHY="$(basename "$j"): $(printf '%s\n' "$err" | grep -m1 'Error' | sed 's/^.*Error: //')"; return 1; }
+		err=$(node --check "$j" 2>&1) || {
+			printf '%s\n' "$err"
+			at=$(printf '%s\n' "$err" | sed -n 's/^.*\.js:\([0-9][0-9]*\)$/:\1/p' | head -n 1)
+			WHY="$(basename "$j" | sed 's/\.[0-9]*\.js$/.html/')$at: $(printf '%s\n' "$err" | grep -m1 'Error' | sed 's/^.*Error: //')"
+			return 1
+		}
 		echo "ok $j"
 	done
 	WHY="$(ls "$OUT"/js/*.js | wc -l | tr -d ' ') script blocks ok"
