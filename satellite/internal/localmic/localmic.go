@@ -1,5 +1,6 @@
-// Package localmic captures the raw PDM microphones (hw:0,3) and removes the
-// speaker's echo with LocalVQE (the vqed helper process), as a replacement
+// Package localmic captures the raw PDM microphones (hw:0,3 on the clock,
+// hw:0,1 on the Smart Clock with Alexa) and removes the speaker's echo with
+// LocalVQE (the vqed helper process), as a replacement
 // for the vendor iot_audio_capture. The speaker reference is clockd's own mix.
 //
 // The filter only runs while the speaker plays (and 1.5 s after); otherwise
@@ -108,6 +109,15 @@ type Mic struct {
 	// switch between the null and the plain average. cal is the per-mic calibration (ReadMicCal).
 	Array bool
 	cal   MicCal
+
+	// Device is the PDM pair's capture device on card 0 (neither Array nor
+	// TDM): 0, the clock's hw:0,3, or another board's (the Smart Clock with
+	// Alexa's hw:0,1). HelperOptional lets that pair run without a helper
+	// (plainHop blocks, the two-mic null by the setting) where there is no
+	// vendor capture to fall back to and apmd may not be installed yet; the
+	// clock's sources always have a helper, and Run refuses without one.
+	Device         int
+	HelperOptional bool
 
 	// TDM: the Echo Dot 3's microphones (tdm.go) instead of the clock's
 	// PDM pair: hw:0,1, 4 channels S32_LE, the four mics averaged. There
@@ -421,7 +431,10 @@ func (m *Mic) Run(ctx context.Context, fn func([]int16)) error {
 		}
 		defer func() { cancel(); h.close() }()
 	} else if !m.Array && !m.TDM {
-		return errors.New("localmic: no canceller helper") // the clock's sources always have one
+		if !m.HelperOptional {
+			return errors.New("localmic: no canceller helper") // the clock's sources always have one
+		}
+		m.hop = plainHop // the Smart Clock with Alexa's pair before apmd is installed
 	}
 
 	if m.Array {
@@ -456,14 +469,20 @@ func (m *Mic) Run(ctx context.Context, fn func([]int16)) error {
 			"channels", tdmChannel, "period", tdmPeriod, "buffer", tdmBuffer, "mics", tdmMics,
 			"pre_gain_db", tdmPreGainDB, "hop", m.hop, "miccal_db", gainsDB(cal[:tdmMics]))
 	} else {
-		dev, cards, err = openCapture()
-		if err != nil {
+		if dev, cards, err = m.openCapture(); err != nil {
 			return err
 		}
 
 		m.SetReference(m.onMix)
 		defer m.SetReference(nil)
-		log.Info("local echo canceller running", "helper", m.Helper, "model", m.Model)
+		// what was asked of the device, and took (a refusal is in Run's
+		// error): the device's number is the Essential's unless the Mic
+		// names another
+		log.Info("microphones running", "device", fmt.Sprintf("hw:0,%d", m.device()), "format", "S32_LE", "rate", Rate,
+			"channels", 2, "period", vqeHop, "buffer", bufFrames, "pre_gain_db", m.PreGainDB, "hop", m.hop)
+		if h != nil {
+			log.Info("local echo canceller running", "helper", m.Helper, "model", m.Model)
+		}
 	}
 
 	// capture on its own goroutine so a slow canceller hop (up to ~70 ms at
@@ -576,7 +595,7 @@ func (m *Mic) captureLoop(ctx context.Context, dev *alsa.Device, cards []*alsa.C
 		log.Debug("real-time capture", "err", err)
 	}
 	var fails []time.Time
-	read, reopen := m.capture, openCapture
+	read, reopen := m.capture, m.openCapture
 	if m.Array {
 		read, reopen = m.captureArray, OpenArray
 	} else if m.TDM {
@@ -682,9 +701,38 @@ func (m *Mic) capture(ctx context.Context, dev *alsa.Device, blocks chan<- block
 	return nil
 }
 
-func openCapture() (*alsa.Device, []*alsa.Card, error) {
-	cards, err := alsa.OpenCards()
+// lunaDevice is the Essential's PDM pair, hw:0,3: the capture device of a
+// Mic that names none (Device).
+const lunaDevice = 3
+
+// device is the PDM pair's capture device on card 0: the clock's unless the
+// Mic names another.
+func (m *Mic) device() int {
+	if m.Device != 0 {
+		return m.Device
+	}
+	return lunaDevice
+}
+
+// openCards is where openCapture looks for the cards; a variable for the
+// tests (no machine here has the boards' cards).
+var openCards = alsa.OpenCards
+
+// openCapture opens the PDM pair (hw:0,m.device()) as 2 channels S32_LE at
+// Rate, period vqeHop in a bufFrames ring. The cards stay open for the
+// device; alsa.CloseCards closes them. An error names the device and says
+// what was asked and what failed: a negotiation the device refuses carries
+// what it offers instead (output.HWOffer), so the first try on a new board
+// is read off the log.
+func (m *Mic) openCapture() (*alsa.Device, []*alsa.Card, error) {
+	dev := m.device()
+	name := fmt.Sprintf("hw:0,%d", dev)
+	cards, err := openCards()
 	if err != nil {
+		return nil, nil, err
+	}
+	fail := func(err error) (*alsa.Device, []*alsa.Card, error) {
+		alsa.CloseCards(cards)
 		return nil, nil, err
 	}
 	for _, c := range cards {
@@ -693,33 +741,47 @@ func openCapture() (*alsa.Device, []*alsa.Card, error) {
 		}
 		ds, _ := c.Devices()
 		for _, d := range ds {
-			if d.Number != 3 || !d.Record {
+			if d.Number != dev || !d.Record {
 				continue
 			}
-			if err := d.Open(); err != nil {
-				alsa.CloseCards(cards)
-				return nil, nil, fmt.Errorf("open hw:0,3 (is iot_audio_capture still running?): %w", err)
-			}
-			steps := []func() error{
-				func() error { _, err := d.NegotiateChannels(2); return err },
-				func() error { _, err := d.NegotiateRate(Rate); return err },
-				func() error { _, err := d.NegotiateFormat(alsa.S32_LE); return err },
-				func() error { _, err := d.NegotiatePeriodSize(vqeHop); return err },
-				func() error { _, err := d.NegotiateBufferSize(bufFrames); return err },
-				d.Prepare,
-			}
-			for _, s := range steps {
-				if err := s(); err != nil {
-					d.Close()
-					alsa.CloseCards(cards)
-					return nil, nil, fmt.Errorf("hw:0,3: %w", err)
-				}
-			}
-			return d, cards, nil
+			return m.commitCapture(d, cards, name)
 		}
 	}
-	alsa.CloseCards(cards)
-	return nil, nil, errors.New("hw:0,3 capture not found")
+	return fail(fmt.Errorf("%s capture not found", name))
+}
+
+// commitCapture opens d (the PDM pair on card 0) and asks it for the
+// capture's parameters; a failure closes it and hands the cards back.
+func (m *Mic) commitCapture(d *alsa.Device, cards []*alsa.Card, name string) (*alsa.Device, []*alsa.Card, error) {
+	if err := d.Open(); err != nil {
+		alsa.CloseCards(cards)
+		// the vendor capture holds the clock's microphones until clockd stops it
+		hint := ""
+		if d.Number == lunaDevice {
+			hint = " (is iot_audio_capture still running?)"
+		}
+		return nil, nil, fmt.Errorf("open %s%s: %w", name, hint, err)
+	}
+	offer := output.HWOffer(d)
+	steps := []struct {
+		what string
+		call func() error
+	}{
+		{"channels 2", func() error { _, err := d.NegotiateChannels(2); return err }},
+		{fmt.Sprintf("rate %d", Rate), func() error { _, err := d.NegotiateRate(Rate); return err }},
+		{"format S32_LE", func() error { _, err := d.NegotiateFormat(alsa.S32_LE); return err }},
+		{fmt.Sprintf("period %d", vqeHop), func() error { _, err := d.NegotiatePeriodSize(vqeHop); return err }},
+		{fmt.Sprintf("buffer %d", bufFrames), func() error { _, err := d.NegotiateBufferSize(bufFrames); return err }},
+		{"prepare", d.Prepare},
+	}
+	for _, s := range steps {
+		if err := s.call(); err != nil {
+			d.Close()
+			alsa.CloseCards(cards)
+			return nil, nil, fmt.Errorf("%s refuses %s: %w (the device offers %s)", name, s.what, err, offer)
+		}
+	}
+	return d, cards, nil
 }
 
 func clip16(v float64) int16 {
