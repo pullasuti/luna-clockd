@@ -297,16 +297,12 @@ func (k *IrisKeys) Close() {
 	}
 }
 
-// irisNightLight is the Smart Clock with Alexa's one LED class device. NOT
-// VERIFIED to be the night light: the stock software leaves it at the face's
-// brightness level (0xd4), so it may light the face instead. A variable for
-// the tests.
-var irisNightLight = "/sys/class/leds/sys_led/brightness"
+// irisMuteLight is the Smart Clock with Alexa's one LED class device: the
+// brightness of the red mute symbol. The mute switch lights the symbol by
+// itself, whatever runs; at 0 it is dim, not off. A variable for the tests.
+var irisMuteLight = "/sys/class/leds/sys_led/brightness"
 
-// SetIrisNightLight sets the Smart Clock with Alexa's LED class device to
-// level (0-255), 0 = off: the night light as far as clockd knows
-// (irisNightLight).
-func SetIrisNightLight(level int) error {
-	level = max(0, min(level, 255))
-	return os.WriteFile(irisNightLight, []byte(fmt.Sprintf("%d\n", level)), 0)
+// SetIrisMuteLight sets the mute symbol's brightness (0 = its dimmest).
+func SetIrisMuteLight(level byte) error {
+	return os.WriteFile(irisMuteLight, []byte(fmt.Sprintf("%d\n", level)), 0)
 }

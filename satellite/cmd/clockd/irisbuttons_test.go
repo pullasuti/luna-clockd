@@ -2,13 +2,10 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,42 +13,10 @@ import (
 	"lenovo-satellite/internal/hw"
 )
 
-// The Smart Clock with Alexa's buttons, mute switch and night light, on
-// files of its own (irisbuttons.go, hw.IrisKeys, hw.SetIrisNightLight), with
-// onKey and the night light's code as on the Essential. The GPIOs are a fake
-// /sys/class/gpio in a temporary directory and the night light's write a
-// stand-in: nothing under this machine's /sys is read or written.
-
-// irisLightRig stands in for the Smart Clock with Alexa's night light write
-// (irisNightLightHW) and keeps the levels it was asked for; fail makes the
-// next write answer that error.
-type irisLightRig struct {
-	mu     sync.Mutex
-	levels []int
-	fail   error
-}
-
-func irisNightLightRig(t *testing.T) *irisLightRig {
-	t.Helper()
-	r := &irisLightRig{}
-	old := irisNightLightHW
-	irisNightLightHW = func(level int) error {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.levels = append(r.levels, level)
-		err := r.fail
-		r.fail = nil
-		return err
-	}
-	t.Cleanup(func() { irisNightLightHW = old })
-	return r
-}
-
-func (r *irisLightRig) written() []int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.levels)
-}
+// The Smart Clock with Alexa's buttons and mute switch, on files of its own
+// (irisbuttons.go, hw.IrisKeys), with onKey as on the Essential. The GPIOs are
+// a fake /sys/class/gpio in a temporary directory: nothing under this
+// machine's /sys is read or written.
 
 // irisGPIORig points the reader at a fake /sys/class/gpio (nothing exported
 // until export) and makes it fast: the poll and the retry in milliseconds.
@@ -131,7 +96,6 @@ func ke(code uint16, value int32) hw.KeyEvent { return hw.KeyEvent{Code: code, V
 // hardware mute, and every change of it follows, each logged with the raw
 // level and the direction the mute's line was found in.
 func TestIrisButtonsReader(t *testing.T) {
-	irisNightLightRig(t) // heroDaemon builds the entities, which restore the light
 	var r irisGPIORig
 	r.standIn(t)
 	d, _, buf, _ := heroDaemon(t, board.Iris)
@@ -223,7 +187,6 @@ func TestIrisButtonsReader(t *testing.T) {
 // every event of the pair, and the two buttons act on their own. On the
 // Essential the same presses start the hold as before.
 func TestIrisNoBackToStock(t *testing.T) {
-	irisNightLightRig(t)
 	d, b, buf, _ := heroDaemon(t, board.Iris)
 	d.setVolume(0.5)
 
@@ -288,7 +251,6 @@ func TestIrisNoBackToStock(t *testing.T) {
 // hotspot, "err" on the face, nothing run. Released, the pair is nothing
 // to the timer.
 func TestIrisHotspotPairFailsCleanly(t *testing.T) {
-	irisNightLightRig(t)
 	d, _, buf, _ := heroDaemon(t, board.Iris)
 	d.setup = newSetupMode(d, nil, filepath.Join(t.TempDir(), "setup-ap.sh"), "LenovoClock-0000")
 	if d.setup.available() {
@@ -335,64 +297,18 @@ func TestIrisHotspotPairFailsCleanly(t *testing.T) {
 	}
 }
 
-// The night light's write is the board's own: on the Smart Clock with Alexa
-// every write (the restored level, a change by hand, the speaking pulse,
-// identify, the write itself) goes to its file through
-// hw.SetIrisNightLight and never to the Essential's, which the Essential's
-// writes reach as before. A write that fails is logged and the light keeps
-// its state. Nothing says "not supported" any more.
-func TestIrisNightLightPath(t *testing.T) {
-	light := irisNightLightRig(t)
-	var luna []int
-	oldLuna := nightLightHW
-	nightLightHW = func(l int) error { luna = append(luna, l); return nil }
-	t.Cleanup(func() { nightLightHW = oldLuna })
-
-	d, _, buf, _ := heroDaemon(t, board.Iris)
-	// buildPeripherals restored the saved level (0): the first write was this board's
-	if got := light.written(); !slices.Equal(got, []int{0}) {
-		t.Fatalf("the restored level went to %v, want one write of 0 to this board", got)
-	}
+// This board has no night light: nothing the light's code does (the schedule,
+// the speaking pulse, a change by hand) writes any hardware.
+func TestIrisNoNightLight(t *testing.T) {
+	var writes []int
+	old := nightLightHW
+	nightLightHW = func(l int) error { writes = append(writes, l); return nil }
+	t.Cleanup(func() { nightLightHW = old })
+	d, _, _, _ := heroDaemon(t, board.Iris)
 	d.setNightLightByHand(100)
 	d.pulseNightLight(0.5)
 	d.endNightLightPulse()
-	if err := d.identifyLight(64); err != nil {
-		t.Error(err)
-	}
-	if err := d.writeNightLight(255); err != nil {
-		t.Error(err)
-	}
-	// the pulse: the level plus half its depth (110), back to the level after
-	want := []int{0, 100, 155, 100, 64, 255}
-	if got := light.written(); !slices.Equal(got, want) {
-		t.Errorf("this board's light got %v, want %v", got, want)
-	}
-	if len(luna) != 0 {
-		t.Errorf("the Essential's light was written %v from the Smart Clock with Alexa", luna)
-	}
-
-	// a write that fails: logged once per write, the state kept
-	light.mu.Lock()
-	light.fail = errors.New("no such LED")
-	light.mu.Unlock()
-	d.setNightLight(40)
-	if l := linesWith(buf.String(), `msg="night light"`); len(l) != 1 || !strings.Contains(l[0], "no such LED") {
-		t.Errorf("a failed write logged %q, want one line with the error", l)
-	}
-	if s := d.hw.nightLight.Get(); !s.On || int(s.Brightness*255+0.5) != 40 {
-		t.Errorf("the entity shows %+v after a failed write, want the level kept", s)
-	}
-
-	// the Essential's write is its own, and nothing is "not supported"
-	d.board = board.Luna
-	d.setNightLight(40)
-	if !slices.Equal(luna, []int{40}) {
-		t.Errorf("the Essential's light got %v, want 40", luna)
-	}
-	if got := light.written(); len(got) != len(want)+1 {
-		t.Errorf("this board's light got %v after the Essential's write", got)
-	}
-	if linesWith(buf.String(), notYet) != nil {
-		t.Errorf("a part of this board says it is not driven: %q", linesWith(buf.String(), notYet))
+	if len(writes) != 0 || d.hw.nightLight != nil {
+		t.Errorf("night light writes %v, entity %v; want none", writes, d.hw.nightLight)
 	}
 }

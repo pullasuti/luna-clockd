@@ -2345,7 +2345,8 @@ $$('nav button').forEach(b => b.onclick = () => navigate(b.dataset.tab));
 // card just hide.
 function hasPart(need) {
   if (!lastStatus) return true; // no status yet: the clock's page
-  if (need === 'face' || need === 'nightlight') return lastStatus.face !== 'none';
+  if (need === 'face') return lastStatus.face !== 'none';
+  if (need === 'nightlight') return lastStatus.face !== 'none' && !(lastStatus.without || []).includes(need);
   if (need === 'leds') return lastStatus.lights !== 0;
   if (need === 'ring') return !!(lastStatus.ring && lastStatus.ring.present);
   if (need === 'clock') return lastStatus.board !== 'halo';

@@ -12,7 +12,7 @@
 // Dot 5) is Unsupported and clockd refuses to start there.
 //
 // Iris is the Lenovo Smart Clock with Alexa (CD-4N342Y): the Essential's
-// kind of clock (a face, status LEDs, a night light, buttons, a speaker,
+// kind of clock (a face, status LEDs, buttons, a speaker,
 // microphones) on another board, with other chips behind them. It is a clock,
 // not a Dot, but its parts are not driven the way the Essential's are, so
 // code that drives hardware asks for the exact kind there too and, until it

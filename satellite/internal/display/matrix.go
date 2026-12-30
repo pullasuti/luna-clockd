@@ -30,6 +30,10 @@ type Matrix struct {
 	chip  *is31.Chip
 	frame Frame
 	level int // 0-16
+
+	// OnLevel, when set, is told the full-bright symbols' PWM value at each
+	// new brightness: for the mute symbol, which is not on the chip.
+	OnLevel func(pwm byte)
 }
 
 // OpenMatrix is Face for the Smart Clock with Alexa's chip, which the daemon
@@ -55,6 +59,9 @@ func (m *Matrix) Show(f Frame) {
 // the chip writes the ones whose value changed.
 func (m *Matrix) SetBrightness(level int) {
 	m.level = max(0, min(level, 16))
+	if m.OnLevel != nil {
+		m.OnLevel(pwm(m.level, pwmFull))
+	}
 	m.draw()
 }
 

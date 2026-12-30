@@ -15,8 +15,9 @@ import (
 //   - soc_temp: a thermal zone we know of. The survey of Dot #1 shows none;
 //     its kernel is built with THERMAL_BISCUIT, so one may exist: unverified.
 //
-// The Smart Clock with Alexa (board.Iris) lacks the USB socket only: its port
-// carries adb, the one way in, so clockd never switches it (noUSBSocket). Its
+// The Smart Clock with Alexa (board.Iris) lacks the USB socket (its port
+// carries adb, the one way in, so clockd never switches it: noUSBSocket) and
+// a night light. Its
 // STK3311 light sensor and its thermal zone are the Essential's (measured on
 // the live unit), so its proximity channel and SoC temperature are reported.
 //
@@ -27,6 +28,7 @@ const (
 	partUSB       = "usb"
 	partProximity = "proximity"
 	partSoCTemp   = "soc_temp"
+	partNight     = "nightlight"
 )
 
 // noUSBSocket reports the boards without a USB socket clockd may switch: the
@@ -42,6 +44,9 @@ func (d *daemon) without() []string {
 	if noUSBSocket(d.board) {
 		w = append(w, partUSB)
 	}
+	if d.board == board.Iris { // the Dots' page knows by the missing face
+		w = append(w, partNight)
+	}
 	if d.board.Headless() { // the Echo Dots: no proximity channel, no thermal zone we know
 		w = append(w, partProximity, partSoCTemp)
 	}
@@ -53,6 +58,6 @@ func (d *daemon) has(part string) bool { return !slices.Contains(d.without(), pa
 
 // hasNightLight: the clock's rear light. The Echo Dot 2 has none (its ring
 // is its only light, ring.go), so nothing is written to the sysfs file there.
-// The Smart Clock with Alexa has one; whether clockd drives it is the write's
-// question (writeNightLight, night.go).
-func (d *daemon) hasNightLight() bool { return !d.board.Headless() }
+// Nor does the Smart Clock with Alexa: its one LED class device is the
+// brightness of its red mute symbol (hw.SetIrisMuteLight).
+func (d *daemon) hasNightLight() bool { return !d.board.Headless() && d.board != board.Iris }

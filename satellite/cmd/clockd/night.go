@@ -11,7 +11,6 @@ import (
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
-	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/hw"
 )
@@ -317,22 +316,9 @@ func (n *nightCtl) cancelFade() {
 // Essential. A variable for the tests, which record the writes.
 var nightLightHW = hw.SetNightLight
 
-// irisNightLightHW is the Smart Clock with Alexa's write: its one LED class
-// device, which may or may not be the night light (hw.SetIrisNightLight says
-// what is not verified about it). A variable for the tests, like the
-// Essential's.
-var irisNightLightHW = hw.SetIrisNightLight
-
-// writeNightLight sets the night light's hardware to level (0-255) for this
-// device: the Essential's sysfs LED, or the Smart Clock with Alexa's own
-// file. The light keeps its state on every board (the setting, the schedule,
-// Home Assistant's entity); a write that fails is logged by the caller.
-func (d *daemon) writeNightLight(level int) error {
-	if d.board == board.Iris {
-		return irisNightLightHW(level)
-	}
-	return nightLightHW(level)
-}
+// writeNightLight sets the night light's hardware to level (0-255). Callers
+// ask hasNightLight first; a write that fails is logged by them.
+func (d *daemon) writeNightLight(level int) error { return nightLightHW(level) }
 
 func (d *daemon) nightLevel() int {
 	if l := d.hw.nightLight; l != nil {

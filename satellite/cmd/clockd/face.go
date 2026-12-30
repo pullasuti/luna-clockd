@@ -13,6 +13,7 @@ import (
 	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/display"
+	"lenovo-satellite/internal/hw"
 	"lenovo-satellite/internal/is31"
 )
 
@@ -267,6 +268,22 @@ func (f *face) state() string {
 	return faceOff
 }
 
+// irisMuteLightHW writes the brightness of the Smart Clock with Alexa's mute
+// symbol; a variable for the tests.
+var irisMuteLightHW = hw.SetIrisMuteLight
+
+// muteLight keeps that symbol as bright as the face: the stock software gives
+// both the same value. A write that fails is logged once.
+func (f *face) muteLight() func(pwm byte) {
+	failed := false
+	return func(pwm byte) {
+		if err := irisMuteLightHW(pwm); err != nil && !failed {
+			failed = true
+			f.log.Warn("mute symbol brightness", "err", err)
+		}
+	}
+}
+
 // run is the face loop, until ctx ends. On a headless device (the Echo Dots)
 // it returns at once: there is no display, and whatever sits on the UARTs the
 // clock's TM1652 chips use must not get their frames. The log line names the
@@ -290,6 +307,7 @@ func (f *face) run(ctx context.Context) {
 			f.log.Warn("display unavailable (the LED chip did not open)", "board", f.kind)
 			return
 		}
+		m.OnLevel = f.muteLight()
 		disp = m
 	} else {
 		d, err := display.Open()

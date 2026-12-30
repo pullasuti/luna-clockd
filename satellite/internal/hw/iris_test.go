@@ -462,21 +462,17 @@ func openIn(t *testing.T, dir string) int {
 	return n
 }
 
-// The night light's file is the Smart Clock with Alexa's own, written as the
-// Essential's is (a level and a newline, clamped to 0-255).
-func TestSetIrisNightLight(t *testing.T) {
-	old := irisNightLight
-	irisNightLight = filepath.Join(t.TempDir(), "brightness")
-	os.WriteFile(irisNightLight, []byte("212\n"), 0o644) // the file exists on the device; the write never creates it
-	t.Cleanup(func() { irisNightLight = old })
-	if irisNightLight == nightLight {
-		t.Fatal("the same file as the Essential's night light")
-	}
-	for level, want := range map[int]string{0: "0\n", 64: "64\n", 255: "255\n", 300: "255\n", -1: "0\n"} {
-		if err := SetIrisNightLight(level); err != nil {
+// The mute symbol's brightness goes to this board's own file.
+func TestSetIrisMuteLight(t *testing.T) {
+	old := irisMuteLight
+	irisMuteLight = filepath.Join(t.TempDir(), "brightness")
+	os.WriteFile(irisMuteLight, []byte("212\n"), 0o644) // the file exists on the device; the write never creates it
+	t.Cleanup(func() { irisMuteLight = old })
+	for level, want := range map[byte]string{0: "0\n", 13: "13\n", 255: "255\n"} {
+		if err := SetIrisMuteLight(level); err != nil {
 			t.Fatal(err)
 		}
-		if b, err := os.ReadFile(irisNightLight); err != nil || string(b) != want {
+		if b, err := os.ReadFile(irisMuteLight); err != nil || string(b) != want {
 			t.Errorf("level %d: file %q, %v; want %q", level, b, err, want)
 		}
 	}

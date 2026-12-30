@@ -236,6 +236,9 @@ func (d *daemon) buildPeripherals() []esphome.Entity {
 			return e == esphome.Entity(p.nightLight) || e == esphome.Entity(p.socTemp) || e == esphome.Entity(p.proximity)
 		})
 		p.nightLight, p.socTemp, p.proximity = nil, nil, nil
+	} else if !d.hasNightLight() { // the Smart Clock with Alexa
+		ents = slices.DeleteFunc(ents, func(e esphome.Entity) bool { return e == esphome.Entity(p.nightLight) })
+		p.nightLight = nil
 	}
 	if sel := d.ledSpeakStyleEntity(); sel != nil { // the Echo Dot 2's ring: the speaking style (nil without a ring)
 		ents = append(ents, sel)

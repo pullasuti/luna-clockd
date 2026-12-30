@@ -32,7 +32,7 @@ import (
 // keypad, the playback device and the amp gate, the vendor microphone
 // service, the Bluetooth bring-up, release packages). The face and the
 // status LEDs go through its own LED chip instead (is31; ledframe_test.go,
-// the tests below), its buttons, mute switch and night light through their
+// the tests below), its buttons and mute switch through their
 // own files (irisbuttons_test.go). These tests stand where the board keeps
 // each of those paths from it; the other boards' results are as before.
 
@@ -72,16 +72,16 @@ func TestIrisStateDirAndParts(t *testing.T) {
 		}
 	}
 	d := statusDaemon(t, board.Iris)
-	if w := d.without(); !slices.Equal(w, []string{"usb"}) {
-		t.Errorf("without %v, want the USB socket only", w)
+	if w := d.without(); !slices.Equal(w, []string{"usb", "nightlight"}) {
+		t.Errorf("without %v, want the USB socket and the night light", w)
 	}
 	for _, part := range []string{"proximity", "soc_temp"} {
 		if !d.has(part) {
 			t.Errorf("%s listed as missing", part)
 		}
 	}
-	if d.has("usb") || !d.hasNightLight() {
-		t.Error("the USB socket listed as there, or the night light as missing")
+	if d.has("usb") || d.has("nightlight") || d.hasNightLight() {
+		t.Error("the USB socket or the night light listed as there")
 	}
 	// the Essential's and the Dots' lists are as before
 	if w := statusDaemon(t, board.Luna).without(); w != nil {
@@ -94,12 +94,11 @@ func TestIrisStateDirAndParts(t *testing.T) {
 
 // The status tells the page what the Smart Clock with Alexa has: a clock
 // (board "iris", which the page reads as it reads "luna": not "halo"), a face
-// that is off, the four status lights, the night light key, and the USB
-// socket in "without" with none of its keys. The Home Assistant entities are
+// that is off, the four status lights, and the USB
+// socket and the night light in "without" with none of their keys. The Home Assistant entities are
 // the Essential's list.
 func TestIrisStatusAndEntities(t *testing.T) {
 	irisUSB(t)
-	irisNightLightRig(t) // buildPeripherals restores the last level: the Iris write is stood in
 	d := statusDaemon(t, board.Iris)
 	d.out = output.New(quietLog(&syncBuf{}))
 	b := &webBackend{d: d, tk: d.tk, usb: newUSBSock(t.TempDir(), d.log, nil)}
@@ -107,21 +106,18 @@ func TestIrisStatusAndEntities(t *testing.T) {
 	if s["board"] != "iris" || s["face"] != "off" || s["lights"] != 4 {
 		t.Errorf("board %v, face %v, lights %v", s["board"], s["face"], s["lights"])
 	}
-	if w, ok := s["without"].([]string); !ok || !slices.Equal(w, []string{"usb"}) {
+	if w, ok := s["without"].([]string); !ok || !slices.Equal(w, []string{"usb", "nightlight"}) {
 		t.Errorf("without %v (%T)", s["without"], s["without"])
 	}
-	for _, k := range []string{"usb_title", "usb_drive", "radio_stick", "out_xruns", "audio_output", "cpu_busy"} {
+	for _, k := range []string{"usb_title", "usb_drive", "radio_stick", "out_xruns", "audio_output", "cpu_busy", "night_light"} {
 		if _, has := s[k]; has {
 			t.Errorf("%s in the status", k)
 		}
 	}
-	if n, has := s["night_light"]; !has || n != 0 {
-		t.Errorf("night_light %v (%v)", n, has)
-	}
 	if err := d.healthy(""); err != nil {
 		t.Errorf("healthy with a face that never ran: %v", err)
 	}
-	// the entity list is the Essential's, in its order
+	// the entity list is the Essential's without the night light, in its order
 	var iris, luna []string
 	for _, e := range d.buildPeripherals() {
 		iris = append(iris, e.Object())
@@ -129,7 +125,8 @@ func TestIrisStatusAndEntities(t *testing.T) {
 	for _, e := range statusDaemon(t, board.Luna).buildPeripherals() {
 		luna = append(luna, e.Object())
 	}
-	if !slices.Equal(iris, luna) || !slices.Contains(iris, "night_light") || !slices.Contains(iris, "proximity") {
+	luna = slices.DeleteFunc(luna, func(id string) bool { return id == "night_light" })
+	if !slices.Equal(iris, luna) || !slices.Contains(iris, "proximity") {
 		t.Errorf("the Smart Clock with Alexa's entities differ from the Essential's:\n%v\n%v", iris, luna)
 	}
 	// the Dot-only refusals are the Essential's
@@ -180,6 +177,10 @@ func TestIrisUSBSocket(t *testing.T) {
 // and the face shows as off, never as none (the page keeps its face cards,
 // as on the Essential). The Essential's UARTs are never opened.
 func TestIrisFace(t *testing.T) {
+	var symbol []byte // the mute symbol's brightness, as written
+	oldHW := irisMuteLightHW
+	irisMuteLightHW = func(v byte) error { symbol = append(symbol, v); return nil }
+	t.Cleanup(func() { irisMuteLightHW = oldHW })
 	var buf bytes.Buffer
 	f := newFace(t, &buf, board.Iris)
 	if started := runFace(t, f, true); started {
@@ -235,6 +236,10 @@ func TestIrisFace(t *testing.T) {
 	}
 	if face < 10 || len(litRegs(dev)) != 0 {
 		t.Errorf("%d of %d writes lit a register; %d lit after the loop (want the face blanked)", face, len(writes), len(litRegs(dev)))
+	}
+	// the mute symbol got the big digits' value
+	if len(symbol) == 0 || !slices.ContainsFunc(writes, func(w [2]byte) bool { return w[1] == symbol[0] && w[1] != 0 }) {
+		t.Errorf("the mute symbol's brightness %v is none of the face's", symbol)
 	}
 	if !strings.Contains(buf.String(), "clock face running") {
 		t.Errorf("logged %q, want the running line", logLines(&buf))

@@ -8,6 +8,13 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.5 (2026-12-30)
+
+First run on the Smart Clock with Alexa: its display, buttons, mute switch and light sensor work.
+
+- Rain and thunder show on their own symbols there, and the red mute symbol is as bright as the display.
+- That clock has no night light, so the setting and the Home Assistant entity are gone there.
+
 ## 1.9.4 (2026-12-30)
 
 First code for the Lenovo Smart Clock with Alexa (CD-4N342Y); there is no package for that model yet.
