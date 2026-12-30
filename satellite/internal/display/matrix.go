@@ -153,10 +153,9 @@ var digitCols = []struct {
 }
 
 // iconRegs are the symbols: the register, its name, and the Frame bits that
-// light it (Icons' grid and bit; grid 6-11 is Frame.B[0-5]). Two of the
-// assignments are not verified on the clock (the measured map has column a
-// row 0 unmapped and row 1 "rain, with thunder?"): the mute, and rain and
-// thunder on one register.
+// light it (Icons' grid and bit; grid 6-11 is Frame.B[0-5]). There is no
+// mute symbol among them: this clock's red one is not on the LED chip, so the
+// Frame's mute bit lights nothing here.
 var iconRegs = []FaceReg{
 	// column 9: the weekdays, row 6 W1 Sunday ... row 0 W7 Saturday
 	{0x69, "W1 Sunday", 11, 1 << 0, false}, {0x59, "W2 Monday", 11, 1 << 1, false},
@@ -167,8 +166,7 @@ var iconRegs = []FaceReg{
 	{0x6a, "alarm", 8, 1 << 0, false},
 	{0x5a, "colon", 8, 1 << 3, false}, {0x4a, "colon", 8, 1 << 2, false},
 	{0x3a, "am", 8, 1 << 4, false}, {0x2a, "pm", 8, 1 << 5, false},
-	{0x1a, "rain+thunder", 10, 1<<4 | 1<<5, false}, // not verified: both on this register
-	{0x0a, "mute", 8, 1 << 1, false},               // not verified: unmapped in the measured table
+	{0x1a, "thunder", 10, 1 << 5, false}, {0x0a, "rain", 10, 1 << 4, false},
 	// column b: the weather row
 	{0x6b, "cloudy", 10, 1 << 1, false}, {0x5b, "sun", 10, 1 << 0, false},
 	{0x4b, "fog", 9, 1 << 5, false}, {0x3b, "house", -1, 0, false},

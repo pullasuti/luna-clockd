@@ -279,7 +279,7 @@ func TestIrisKeysHeldAtStart(t *testing.T) {
 // The mute is a level, not a key: its position at open is the mute at start
 // (a switch held at open counts, unlike a button), and each change after
 // two reads is reported with the raw level. "0" counts as muted
-// (IrisMutedLevel, not verified on a device); a level that does not hold is
+// (IrisMutedLevel); a level that does not hold is
 // noise, as for the buttons.
 func TestIrisKeysMuteLevel(t *testing.T) {
 	for _, c := range []struct {

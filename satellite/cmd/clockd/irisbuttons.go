@@ -12,9 +12,8 @@ import (
 // The events carry the clock's own key codes, so onKey runs as on the
 // Essential with nothing translated. The mute is a level, not a key: the
 // level at start, then every change, sets the hardware mute as the
-// Essential's slide switch does (setMuted). Which level means "muted" is
-// not verified on a device yet (hw.IrisMutedLevel), so the raw level is
-// logged at start and on every change.
+// Essential's slide switch does (setMuted). The raw level is logged
+// at start and on every change.
 //
 // While the GPIOs cannot be read (not exported, a file gone) the reader says
 // so once per failure and tries again every irisRetryEvery: no log spam, and

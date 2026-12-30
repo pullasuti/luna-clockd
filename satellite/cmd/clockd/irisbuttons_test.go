@@ -189,8 +189,7 @@ func TestIrisButtonsReader(t *testing.T) {
 		t.Error("the release left volume up down")
 	}
 
-	// the mute switch moves: "0" counts as muted (hw.IrisMutedLevel, not
-	// verified on a device), "1" as live, each change logged with its level
+	// the mute switch moves: "0" counts as muted (hw.IrisMutedLevel), "1" as live, each change logged with its level
 	muted := func(want bool) func() bool {
 		return func() bool {
 			d.mu.Lock()

@@ -24,7 +24,7 @@ import (
 // output; the stock's own button program turns it to an input before it
 // reads it, and so does clockd: the direction is set to "in" once, when the
 // files are opened, the one write made to a GPIO, and the value is only ever
-// read. Which level means "muted" is not verified (IrisMutedLevel).
+// read. It reads "0" while muted (IrisMutedLevel).
 
 // The Smart Clock with Alexa's GPIOs, as the stock kernel numbers them.
 const (
@@ -36,10 +36,7 @@ const (
 )
 
 // IrisMutedLevel is what the mute switch's value file reads while the
-// microphones are muted. NOT VERIFIED: the line read "1" on a unit whose
-// microphones were live, which fits, but the muted position was not seen.
-// The reader logs the raw level at start and on every change, so the first
-// flip on a device settles it.
+// microphones are muted (seen on the clock).
 const IrisMutedLevel = "0"
 
 // irisButtons: the four buttons with the clock's key codes they report as,

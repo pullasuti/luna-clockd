@@ -125,10 +125,10 @@ func TestFaceBitToRegister(t *testing.T) {
 			}
 		}
 	}
-	// the bits nothing lights: the status byte's and the weather byte's bit 6
+	// the bits nothing lights: the mute (no such symbol on the chip), the status byte's and the weather byte's bit 6
 	// (grid 8 and 10); A[4] and A[5] (grid 4, 5) light the second small pair
-	if strings.Join(dark, ",") != "8-6,10-6" {
-		t.Errorf("bits without a register: %v, want grid 8 bit 6 and grid 10 bit 6", dark)
+	if strings.Join(dark, ",") != "8-1,8-6,10-6" {
+		t.Errorf("bits without a register: %v, want grid 8 bits 1 (mute) and 6 and grid 10 bit 6", dark)
 	}
 }
 
@@ -274,14 +274,14 @@ func TestMatrixChangedOnly(t *testing.T) {
 		t.Errorf("the same frame again: %d writes", len(w))
 	}
 	dev.Reset()
-	f.Set("mute", true)
+	f.Set("rain", true)
 	m.Show(f)
 	if w := dev.Writes(); len(w) != 1 || w[0] != [2]byte{0x0a, pwm(10, pwmFull)} {
 		t.Errorf("one symbol more: %v, want 0a lit", w)
 	}
 	dev.Reset()
 	m.Close()
-	if w := dev.Writes(); len(w) != first+1 || len(lit(dev)) != 0 { // + the mute
+	if w := dev.Writes(); len(w) != first+1 || len(lit(dev)) != 0 { // + the rain
 		t.Errorf("Close: %d writes for %d lit registers, %d still lit", len(w), first+1, len(lit(dev)))
 	}
 }
