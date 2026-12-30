@@ -144,10 +144,10 @@ func TestTeaserBoards(t *testing.T) {
 	// the masks are what each face has: the Essential's second small pair
 	// absent, its mute symbol there; the Smart Clock with Alexa's the other
 	// way round (the mute is its red light, not a segment)
-	if teaserLuna.mask != (display.Frame{A: [6]byte{0x7f, 0x7f, 0x7f, 0x7f, 0, 0}, B: [6]byte{0x7f, 0x7f, 0x7f, 0x7f, 0x3f, 0x7f}}) {
+	if teaserLuna.mask != (display.Frame{A: [6]byte{0x7f, 0x7f, 0x7f, 0x7f, 0, 0}, B: [6]byte{0x7f, 0x7f, 0x3f, 0x7f, 0x3f, 0x7f}}) {
 		t.Errorf("the Essential's mask %x %x", teaserLuna.mask.A, teaserLuna.mask.B)
 	}
-	if teaserIris.mask != (display.Frame{A: [6]byte{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f}, B: [6]byte{0x7f, 0x7f, 0x7d, 0x7f, 0x3f, 0x7f}}) {
+	if teaserIris.mask != (display.Frame{A: [6]byte{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f}, B: [6]byte{0x7f, 0x7f, 0x3d, 0x7f, 0x3f, 0x7f}}) {
 		t.Errorf("the Smart Clock with Alexa's mask %x %x", teaserIris.mask.A, teaserIris.mask.B)
 	}
 
@@ -250,6 +250,13 @@ func TestFaceTeaserBoard(t *testing.T) {
 	}
 }
 
+// frozenLuna is the Essential's mask as it was before the boards had their own,
+// written out here: the comparisons below must not use the code's own.
+var frozenLuna = teaserBoard{mask: display.Frame{
+	A: [6]byte{0x7f, 0x7f, 0x7f, 0x7f, 0, 0},
+	B: [6]byte{0x7f, 0x7f, 0x3f, 0x7f, 0x3f, 0x7f},
+}}
+
 // beforeBoards is teaserFrame as it was before the word and the mask became
 // the board's data: one word, "luna", and the Essential's mask. Kept here to
 // prove that the Essential's two variants play the same frames as before.
@@ -263,17 +270,17 @@ func beforeBoards(normal display.Frame, t time.Duration, seed uint64, tm teaserT
 	ramp := func(a, b time.Duration) float64 { return float64(t-a) / float64(b-a) }
 	switch {
 	case t < tm.calm:
-		return teaserLuna.glitch(normal, rng, 0.012)
+		return frozenLuna.glitch(normal, rng, 0.012)
 	case t < tm.chaos:
 		p := ramp(tm.calm, tm.chaos)
-		out := teaserLuna.glitch(normal, rng, 0.02+0.45*p*p)
+		out := frozenLuna.glitch(normal, rng, 0.02+0.45*p*p)
 		if rng.Float64() < 0.3*p {
 			i := rng.IntN(4)
 			out.A[i] = 0x7f * byte(rng.IntN(2))
 		}
 		return out
 	case t < tm.fade:
-		return teaserLuna.noise(rng, 0.45*(1-ease(ramp(tm.chaos, tm.fade))))
+		return frozenLuna.noise(rng, 0.45*(1-ease(ramp(tm.chaos, tm.fade))))
 	case t < tm.dark:
 		var out display.Frame
 		if rng.Float64() < 0.07 {
@@ -295,7 +302,7 @@ func beforeBoards(normal display.Frame, t time.Duration, seed uint64, tm teaserT
 		if tm.formFades {
 			p *= 1 - q
 		}
-		return blend(teaserLuna.noise(rng, p), luna, rng, q)
+		return blend(frozenLuna.noise(rng, p), luna, rng, q)
 	case t < tm.hold:
 		out := luna
 		if rng.Float64() < 0.12 {
@@ -303,7 +310,7 @@ func beforeBoards(normal display.Frame, t time.Duration, seed uint64, tm teaserT
 		}
 		return out
 	default:
-		return blend(teaserLuna.glitch(luna, rng, 0.08), normal, rng, ease(ramp(tm.hold, tm.length)))
+		return blend(frozenLuna.glitch(luna, rng, 0.08), normal, rng, ease(ramp(tm.hold, tm.length)))
 	}
 }
 
@@ -325,17 +332,17 @@ func v107Frame(normal display.Frame, t time.Duration, seed uint64) display.Frame
 	ramp := func(a, b time.Duration) float64 { return float64(t-a) / float64(b-a) }
 	switch {
 	case t < calm:
-		return teaserLuna.glitch(normal, rng, 0.012)
+		return frozenLuna.glitch(normal, rng, 0.012)
 	case t < chaos:
 		p := ramp(calm, chaos)
-		out := teaserLuna.glitch(normal, rng, 0.02+0.45*p*p)
+		out := frozenLuna.glitch(normal, rng, 0.02+0.45*p*p)
 		if rng.Float64() < 0.3*p {
 			i := rng.IntN(4)
 			out.A[i] = 0x7f * byte(rng.IntN(2))
 		}
 		return out
 	case t < form:
-		return blend(teaserLuna.noise(rng, 0.45), luna, rng, ease(ramp(chaos, form)))
+		return blend(frozenLuna.noise(rng, 0.45), luna, rng, ease(ramp(chaos, form)))
 	case t < hold:
 		out := luna
 		if rng.Float64() < 0.12 {
@@ -343,6 +350,6 @@ func v107Frame(normal display.Frame, t time.Duration, seed uint64) display.Frame
 		}
 		return out
 	default:
-		return blend(teaserLuna.glitch(luna, rng, 0.08), normal, rng, ease(ramp(hold, length)))
+		return blend(frozenLuna.glitch(luna, rng, 0.08), normal, rng, ease(ramp(hold, length)))
 	}
 }

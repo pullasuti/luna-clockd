@@ -1174,7 +1174,7 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
           <option value="bar" data-short="Weekday bar">The weekday marks go out one by one as the time runs down</option>
           <option value="off" data-short="Nothing">Just the minutes</option>
         </select></div>
-        <div class="actions"><button class="btn sec" type="button" data-act="face_teaser">Play the luna teaser</button></div>
+        <div class="actions"><button class="btn sec" type="button" data-act="face_teaser">Play the glitch animation</button></div>
       </div>
       <div class="card" data-group="Clock face" data-icon="cloud-sun" data-needs="face"><h2>Weather</h2>
         <label>Home Assistant weather entity</label>
@@ -2023,7 +2023,7 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
             <button class="btn quiet" type="button" id="up-cancel">Cancel</button>
           </div>
         </div>
-        <div class="hint">A release package (clockd-<i>version</i>-<i>arch</i>.tar.gz), built for this device's architecture<span class="only-halo">, or a base image update (halo-base-<i>version</i>-update.tar)</span>. Only signed packages are accepted. <span class="q" role="button" tabindex="0" aria-label="More about this" aria-expanded="false">?</span></div>
+        <div class="hint">A release package (clockd-<i>version</i>-<i>arch</i>.tar.gz; on the Smart Clock with Alexa clockd-<i>version</i>-cd4n342y.tar.gz), built for this device<span class="only-halo">, or a base image update (halo-base-<i>version</i>-update.tar)</span>. Only signed packages are accepted. <span class="q" role="button" tabindex="0" aria-label="More about this" aria-expanded="false">?</span></div>
         <div class="hint set-help" hidden>The [[noun]] checks the whole package before changing anything: the signature, every file, and that the new clockd starts. Settings, keys and wake word models stay as they are. The old version is kept: if the new one doesn't keep running well through its first minute (it stops, hangs or its page doesn't answer), the [[noun]] goes back to it by itself within five minutes. Afterwards you can still go back to it here, until the next update. Voice and display pause for a few seconds during the restart.</div>
       </div>
       <div class="card" data-group="Maintenance" data-icon="archive"><h2>Backup</h2>

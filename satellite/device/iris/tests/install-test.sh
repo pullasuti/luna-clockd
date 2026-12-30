@@ -239,6 +239,12 @@ case "\$1" in -install) echo "installed clockd 1.9.6 -> 1.10.0 (clockd, run.sh);
 EOF
 	chmod 755 "$FAKE/data/local/clockd/clockd"
 }
+# a build on a running clock: put in place, then clockd restarted; no package is involved
+if [ -f "$SRC/build/clockd-arm64" ] && [ -f "$SRC/build/bin/busybox" ] && [ -f "$SRC/build/aec/apmd" ]; then
+	setup_installed; run --no-build --yes
+	ok "a build on a running clock: in place, clockd restarted" '! has "$T/calls" "clockd -install" && cmp -s "$FAKE/data/local/clockd/clockd" "$SRC/build/clockd-arm64" && has "$T/calls" "sh /data/local/clockd/restart.sh" && ! has "$T/calls" "^reboot"'
+	kill $LAUNCHER 2>/dev/null; LAUNCHER=
+fi
 setup_installed; run --check
 ok "check on an installed clock: ready for an update" 'has "$T/out.log" "version 1.9.6), running" && has "$T/out.log" "Ready for an update" && ! has "$T/calls" push'
 run --release "$T/clockd-1.10.0-cd4n342y.tar.gz" --yes

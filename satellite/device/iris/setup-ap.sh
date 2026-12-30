@@ -110,6 +110,7 @@ own_up() {
 	if [ -n "$KEY" ]; then
 		printf 'auth_algs=1\nwpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_psk=%s\n' "$KEY" >> $A/hostapd.conf
 	fi
+	echo 1 > $SYSCTL/uap0/disable_ipv6 2>/dev/null # before it is up: the firewall is IPv4 only
 	ifconfig uap0 up || { echo "uap0 would not come up"; return 1; }
 	setsid hostapd -e $A/entropy.bin $A/hostapd.conf </dev/null >$A/hostapd.log 2>&1 &
 	echo $! > $A/hostapd.pid
@@ -198,7 +199,6 @@ start)
 	chmod 700 $A
 	own_up "$SSID" || { stop; exit 1; }
 	[ -n "$KEY" ] && KIND="with a password" || KIND=open
-	echo 1 > $SYSCTL/uap0/disable_ipv6 2>/dev/null
 	# DHCP: our busybox udhcpd; DNS: clockd itself (every name is the clock)
 	printf 'interface uap0\nstart 192.168.255.250\nend 192.168.255.254\nmax_leases 5\nauto_time 0\nlease_file %s/udhcpd.leases\npidfile %s/udhcpd.pid\nopt subnet 255.255.255.248\nopt router %s\nopt dns %s\nopt lease 900\n' \
 		$S $S $IP $IP > $S/udhcpd.conf

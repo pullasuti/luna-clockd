@@ -268,6 +268,8 @@ fi
 # boot; anything else puts the files in place (install.sh)
 UPDATE=
 [ -n "$INSTALLED" ] && [ -n "$HOOK" ] && [ -n "$RUNNING" ] && UPDATE=1
+VIA= # a package goes through it; a build is put in place by install.sh, and restart.sh switches
+[ -n "$UPDATE" ] && [ -n "$RELEASE" ] && VIA=1
 if [ -n "$CHECK" ]; then
 	echo
 	if [ -n "$UPDATE" ]; then
@@ -306,7 +308,7 @@ if [ -n "$BUILD" ]; then
 fi
 STAGE=$S/build/clockd-iris
 hook_new=
-if [ -n "$UPDATE" ]; then
+if [ -n "$VIA" ]; then
 	step "Installing the release package"
 	# into RAM when it fits there: the flash keeps its room for the install itself
 	COPIED=
