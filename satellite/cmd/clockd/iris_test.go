@@ -280,12 +280,15 @@ func TestIrisButtons(t *testing.T) {
 	irisLines(t, &buf, "buttons")
 }
 
-// The microphones: neither source runs (not the Essential's hw:0,3 nor its
-// vendor service, not the Dots' array), one line, and the loop waits for ctx
-// like a source that is off. The web UI's mic status shows nothing running.
+// The microphones: the Smart Clock with Alexa runs its own loop on its PDM
+// pair (the clock's webrtc chain without the vendor service: runPDM), not
+// the Essential's sources nor the Dots' array; nothing says "not yet", and
+// the vendor service is neither asked for nor started (the stubs fail the
+// test). The loop's own behaviour is in micsource_test.go.
 func TestIrisMics(t *testing.T) {
 	var r pathRig
 	r.standIn(t)
+	noVendor(t)
 	var buf syncBuf
 	d := statusDaemon(t, board.Iris)
 	d.log = quietLog(&buf)
@@ -294,7 +297,7 @@ func TestIrisMics(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	go func() { ms.run(ctx); close(done) }()
-	time.Sleep(100 * time.Millisecond)
+	got := r.untilPaths(t, 1)
 	select {
 	case <-done:
 		t.Fatal("run returned while the daemon runs")
@@ -302,16 +305,34 @@ func TestIrisMics(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if got := r.paths(); len(got) != 0 {
-		t.Errorf("ran %q", got)
+	if len(got) != 1 || got[0] != "PDM pair" {
+		t.Fatalf("ran %q, want the PDM pair's loop", got)
 	}
-	irisLines(t, &buf, "microphones")
+	if strings.Contains(buf.String(), notYet) {
+		t.Errorf("logged %q, want nothing about microphones that are not clockd's", strings.TrimSpace(buf.String()))
+	}
 	if ms.vendorOn {
 		t.Error("the Smart Clock with Alexa believes it started iot_audio_capture")
 	}
 	if act, err, filt, _, _ := ms.status(); act != "" || err != "" || filt {
 		t.Errorf("a source shows as running: %q %q %v", act, err, filt)
 	}
+}
+
+// noVendor stands in for the vendor service's two calls for a board that
+// must never make them: one fails the test.
+func noVendor(t *testing.T) {
+	t.Helper()
+	oi, ov := initService, vendorRunning
+	initService = func(string) error {
+		t.Error("the vendor service was started or stopped")
+		return errors.New("no vendor service")
+	}
+	vendorRunning = func() bool {
+		t.Error("asked whether the vendor service runs")
+		return false
+	}
+	t.Cleanup(func() { initService, vendorRunning = oi, ov })
 }
 
 // The night light: the entity, the setting and the schedule keep their state

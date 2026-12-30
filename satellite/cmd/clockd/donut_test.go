@@ -22,8 +22,9 @@ import (
 // (its speaker and jack are output's, tested there). These tests stand
 // where the board keeps each of the clock's and the Dot 2's paths from it.
 
-// pathRig stands in for a board's two hardware paths (the Dot 2's and the
-// clock's) and notes which ran; like the real ones they run until ctx ends.
+// pathRig stands in for a board's three microphone loops (the Dot's, the
+// clock's, the Smart Clock with Alexa's) and its two button readers, and
+// notes which ran; like the real ones they run until ctx ends.
 type pathRig struct {
 	mu  sync.Mutex
 	ran []string
@@ -31,7 +32,7 @@ type pathRig struct {
 
 func (r *pathRig) standIn(t *testing.T) {
 	t.Helper()
-	od, oc, bd, bc := dotMics, clockMics, dotButtons, clockButtons
+	od, oc, op, bd, bc := dotMics, clockMics, pdmMics, dotButtons, clockButtons
 	wait := func(which string, ctx context.Context) {
 		r.mu.Lock()
 		r.ran = append(r.ran, which)
@@ -40,9 +41,10 @@ func (r *pathRig) standIn(t *testing.T) {
 	}
 	dotMics = func(_ *micSource, ctx context.Context) { wait("array", ctx) }
 	clockMics = func(_ *micSource, ctx context.Context) { wait("clock mics", ctx) }
+	pdmMics = func(_ *micSource, ctx context.Context) { wait("PDM pair", ctx) }
 	dotButtons = func(_ *daemon, ctx context.Context) { wait("Dot buttons", ctx) }
 	clockButtons = func(_ *daemon, ctx context.Context) { wait("keypad", ctx) }
-	t.Cleanup(func() { dotMics, clockMics, dotButtons, clockButtons = od, oc, bd, bc })
+	t.Cleanup(func() { dotMics, clockMics, pdmMics, dotButtons, clockButtons = od, oc, op, bd, bc })
 }
 
 // paths is what ran so far, in order.

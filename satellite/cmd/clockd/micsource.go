@@ -48,6 +48,14 @@ import (
 // capture: the four TDM microphones averaged, with no echo canceller until
 // its playback reference is clockd's (localmic tdm.go), then apmd
 // as on the Dot 2.
+//
+// The Smart Clock with Alexa (board.Iris) has no vendor service either: its
+// PDM pair (hw:0,1) runs through the clock's "webrtc" chain (runPDM: the raw
+// microphones at +40 dB, apmd's echo canceller and noise suppression with
+// clockd's own mix as the reference, the two-mic null by the setting), and
+// without apmd (not installed yet, or it failed) the plain capture, so the
+// wake word works before the helper is. The source shows as "webrtc"
+// whatever voice.mic_source says, and the LocalVQE flag file does not apply.
 type micSource struct {
 	d        *daemon
 	aecDir   string
@@ -57,9 +65,9 @@ type micSource struct {
 	local    *localmic.Mic
 	vendorOn bool // we know iot_audio_capture is running (or we started it)
 
-	// The Echo Dot 2's apmd (runArray's goroutine only): apmdFailed after it
-	// failed once (the plain array until clockd restarts), apmdNoted once the
-	// fallback is logged.
+	// apmd after it failed once (the Echo Dots' array, the Smart Clock with
+	// Alexa's pair: the plain capture until clockd restarts), apmdNoted once
+	// the fallback is logged.
 	apmdFailed, apmdNoted bool
 }
 
@@ -91,15 +99,24 @@ func (ms *micSource) set(active, err string, l *localmic.Mic) {
 	ms.mu.Unlock()
 }
 
-func initService(verb string) error {
-	return exec.Command("/system/bin/"+verb, "iot_audio").Run()
-}
+// The vendor service (iot_audio_capture), as the clock's sources reach it;
+// variables for the tests, where no vendor service exists on any board.
+var (
+	initService = func(verb string) error {
+		return exec.Command("/system/bin/"+verb, "iot_audio").Run()
+	}
+	// vendorRunning: init still has iot_audio_capture up (unknown counts as yes).
+	vendorRunning = func() bool {
+		out, err := exec.Command("/system/bin/getprop", "init.svc.iot_audio").Output()
+		return err != nil || strings.TrimSpace(string(out)) != "stopped"
+	}
+)
 
-// vendorRunning: init still has iot_audio_capture up (unknown counts as yes).
-func vendorRunning() bool {
-	out, err := exec.Command("/system/bin/getprop", "init.svc.iot_audio").Output()
-	return err != nil || strings.TrimSpace(string(out)) != "stopped"
-}
+// vendorService reports whether the board runs iot_audio_capture, the vendor
+// capture the clock's sources stop and fall back to: the Essential, and
+// anything not recognised as the Essential. Neither Echo Dot nor the Smart
+// Clock with Alexa has it; their own capture is their only source.
+func (ms *micSource) vendorService() bool { return ms.d.board == board.Luna }
 
 func (ms *micSource) want() string {
 	switch s := ms.d.cfg.Get().Voice.MicSource; s {
@@ -121,31 +138,35 @@ func (ms *micSource) installed(src string) bool {
 }
 
 // useLocalVQE: the flag file that brings the disabled LocalVQE source back.
+// Not on the Smart Clock with Alexa: its one chain is the webrtc one.
 func (ms *micSource) useLocalVQE() bool {
+	if ms.d.board == board.Iris {
+		return false
+	}
 	_, err := os.Stat(filepath.Join(filepath.Dir(ms.aecDir), "use-localvqe"))
 	return err == nil && ms.installed("local")
 }
 
-// The two sources run() picks between; variables for the tests.
+// The loops run() picks between, and the capture they run; variables for
+// the tests.
 var (
 	dotMics   = (*micSource).runArray
 	clockMics = (*micSource).runClock
+	pdmMics   = (*micSource).runPDM
+	localRun  = (*micSource).runLocal
 )
 
 // run is the microphone source until ctx ends; the board says which: both
 // Echo Dots run theirs (runArray: runLocal's "array" is the Dot 2's array
-// or the Dot 3's TDM), the clock its own sources. The Smart Clock with
-// Alexa's microphones are card 0's PDM capture (hw:0,2: two mics and the
-// speaker signal in one stream; hw:0,1 the raw pair), not the Essential's
-// hw:0,3 nor its vendor service, so until localmic opens them nothing runs
-// there: one line, then the loop waits like a source that is off.
+// or the Dot 3's TDM), the Smart Clock with Alexa its PDM pair through the
+// clock's webrtc chain without the vendor service (runPDM), the clock its
+// own sources.
 func (ms *micSource) run(ctx context.Context) {
 	switch ms.d.board {
 	case board.Donut, board.Biscuit:
 		dotMics(ms, ctx) // the Dots' one source (below); no vendor service there
 	case board.Iris:
-		ms.d.notYet("microphones")
-		<-ctx.Done()
+		pdmMics(ms, ctx) // the pair through the clock's chain; no vendor service there
 	default:
 		clockMics(ms, ctx)
 	}
@@ -225,14 +246,34 @@ func (ms *micSource) runClock(ctx context.Context) {
 // 2's array, the Dot 3's TDM: runLocal's "array") for as long as nothing
 // mutes it, restarted after a failure (there is nothing to fall back to).
 // Muted, the capture does not run at all, as on the clock.
-func (ms *micSource) runArray(ctx context.Context) {
+func (ms *micSource) runArray(ctx context.Context) { ms.runOwn(ctx, "array", "microphone array") }
+
+// runPDM is run() on the Smart Clock with Alexa: the same loop on its PDM
+// pair through the clock's webrtc chain (runLocal's "webrtc": apmd when it
+// is installed, else the plain capture, pdmHelper), the source name "webrtc"
+// in the status whatever voice.mic_source says, since there is no vendor
+// service to want instead. Mute stops the capture; a failure is retried
+// after a pause, apmd's without one (the plain capture at once).
+func (ms *micSource) runPDM(ctx context.Context) { ms.runOwn(ctx, "webrtc", "microphones") }
+
+// micRetry is how long runOwn waits after the capture failed, before it is
+// started again; a variable for the tests.
+var micRetry = 3 * time.Second
+
+// runOwn is the loop of a board with no vendor service (the Echo Dots, the
+// Smart Clock with Alexa): its own capture, runLocal's src, for as long as
+// nothing mutes it, restarted after a failure with a pause (there is
+// nothing to fall back to); a failure of apmd is not retried with apmd: the
+// plain capture follows at once (apmdFailedNow). Muted, the capture does
+// not run at all, as on the clock. what names the capture in the log.
+func (ms *micSource) runOwn(ctx context.Context, src, what string) {
 	log := ms.d.log
 	if err := os.MkdirAll(ms.aecDir, 0o755); err != nil { // the echo canceller keeps what it learned there
 		log.Warn("aec directory", "err", err)
 	}
 	for ctx.Err() == nil {
 		if ms.d.isMuted() {
-			ms.set("array", "", nil)
+			ms.set(src, "", nil)
 			for ctx.Err() == nil && ms.d.isMuted() {
 				time.Sleep(300 * time.Millisecond)
 			}
@@ -254,14 +295,14 @@ func (ms *micSource) runArray(ctx context.Context) {
 				}
 			}
 		}()
-		if err := ms.runLocal(sctx, "array"); err != nil && sctx.Err() == nil && !ms.d.isMuted() {
-			if ms.apmdFailedNow(err) { // the array as before apmd, at once
+		if err := localRun(ms, sctx, src); err != nil && sctx.Err() == nil && !ms.d.isMuted() {
+			if ms.apmdFailedNow(err) { // the capture as without apmd, at once
 				cancel()
 				continue
 			}
-			log.Error("microphone array failed; retrying", "err", err)
-			ms.set("array", err.Error(), nil)
-			time.Sleep(3 * time.Second)
+			log.Error(what+" failed; retrying", "err", err)
+			ms.set(src, err.Error(), nil)
+			time.Sleep(micRetry)
 		}
 		cancel()
 	}
@@ -284,18 +325,13 @@ func (d *daemon) feedRaw(raw []int16) {
 }
 
 // arrayHelper sets up the Echo Dot 2's chain after the null: apmd when it is
-// installed and has not failed, else the plain array as before apmd came (no
-// helper, +12 dB and up to +12 dB more from our automatic gain). The helper
-// runs on every block (its noise suppression is wanted in a quiet room too).
+// installed and has not failed, else the plain array as before apmd came
+// (plainChain). The helper runs on every block (its noise suppression is
+// wanted in a quiet room too).
 func (ms *micSource) arrayHelper(l *localmic.Mic) {
 	p := filepath.Join(ms.aecDir, "apmd")
-	_, err := os.Stat(p)
-	if err != nil || ms.apmdFailed {
-		if !ms.apmdNoted {
-			ms.d.log.Info("microphone array without noise suppression: no apmd", "path", p)
-			ms.apmdNoted = true
-		}
-		l.PostGainDB, l.AGCMaxDB = 12, 12
+	if _, err := os.Stat(p); err != nil || ms.apmdFailed {
+		ms.plainChain(l, "microphone array without noise suppression: no apmd", p)
 		return
 	}
 	l.Helper, l.Args, l.Always = p, arrayAPMArgs, true
@@ -303,14 +339,46 @@ func (ms *micSource) arrayHelper(l *localmic.Mic) {
 	l.ErrLog = func(line string) { ms.d.log.Info("apmd", "msg", line) }
 }
 
-// apmdFailedNow reports whether err is apmd's first failure on the Echo Dot
-// 2 (it would not start or died): from now on the array runs without it
-// (arrayHelper), logged here once.
+// pdmHelper sets up the Smart Clock with Alexa's chain, the clock's webrtc
+// one (localMic): apmd when it is installed and has not failed, else the
+// plain capture as the Dot's array runs without it (plainChain: +40 dB
+// before 16 bits, then +12 dB and up to +12 dB more of our automatic gain),
+// with no echo canceller nor noise suppression until the helper is there.
+// The helper runs on every block, as on the clock.
+func (ms *micSource) pdmHelper(l *localmic.Mic) {
+	p := l.Helper
+	if _, err := os.Stat(p); err != nil || ms.apmdFailed {
+		ms.plainChain(l, "microphones without apmd: no echo canceller nor noise suppression, the plain capture", p)
+		return
+	}
+}
+
+// plainChain is the chain without apmd (not installed, or failed since:
+// apmdFailedNow): no helper, +12 dB and up to +12 dB more of our automatic
+// gain for distant speech. Said once, with what is lost (what) and the
+// helper's path.
+func (ms *micSource) plainChain(l *localmic.Mic, what, p string) {
+	if !ms.apmdNoted {
+		ms.d.log.Info(what, "path", p)
+		ms.apmdNoted = true
+	}
+	l.Helper, l.Args, l.Always = "", nil, false
+	l.PostGainDB, l.AGCMaxDB = 12, 12
+}
+
+// apmdFailedNow reports whether err is apmd's first failure on a board with
+// no vendor service (it would not start or died): from now on the capture
+// runs without it (arrayHelper, pdmHelper), logged here once with what
+// goes on without it.
 func (ms *micSource) apmdFailedNow(err error) bool {
 	if ms.apmdFailed || !localmic.IsHelperError(err) {
 		return false
 	}
-	ms.d.log.Warn("apmd failed: the microphone array goes on without noise suppression until clockd restarts", "err", err)
+	without := "the microphone array goes on without noise suppression"
+	if ms.d.board == board.Iris {
+		without = "the microphones go on without their echo canceller and noise suppression"
+	}
+	ms.d.log.Warn("apmd failed: "+without+" until clockd restarts", "err", err)
 	ms.apmdFailed, ms.apmdNoted = true, true
 	return true
 }
@@ -347,10 +415,24 @@ func (ms *micSource) localMic(src string) *localmic.Mic {
 		// raw PDM -> +40 dB -> WebRTC (it brings its own AGC); runs on every block
 		l.Helper, l.PreGainDB, l.Always = filepath.Join(ms.aecDir, "apmd"), 40, true
 		l.ErrLog = func(line string) { ms.d.log.Info("apmd", "msg", line) }
-		// developer hook: extra apmd options (e.g. "--no-aec") from <aec>/apmd.args
-		if b, err := os.ReadFile(filepath.Join(ms.aecDir, "apmd.args")); err == nil {
-			l.Args = strings.Fields(string(b))
-			ms.d.log.Info("apmd extra options", "args", l.Args)
+		if ms.d.board == board.Iris {
+			// The Smart Clock with Alexa: the same chain on its pair
+			// (hw:0,1; hw:0,2 carries the speaker signal too, but 16 bits
+			// wide, taken before our +40 dB: not used), without a vendor
+			// capture to fall back to, so apmd may be missing (pdmHelper).
+			// That the pair takes S32_LE at 16 kHz is the Essential's, the
+			// same SoC and PDM block: not verified on this board; the
+			// open's error says what was asked and what it offered.
+			l.Device, l.HelperOptional = 1, true
+			ms.pdmHelper(l)
+		}
+		// developer hook: extra apmd options (e.g. "--no-aec") from
+		// <aec>/apmd.args, where apmd runs
+		if l.Helper != "" {
+			if b, err := os.ReadFile(filepath.Join(ms.aecDir, "apmd.args")); err == nil {
+				l.Args = strings.Fields(string(b))
+				ms.d.log.Info("apmd extra options", "args", l.Args)
+			}
 		}
 	default:
 		l.Helper, l.Model = filepath.Join(ms.aecDir, "vqed"), filepath.Join(ms.aecDir, "model.gguf")
@@ -372,7 +454,7 @@ func (ms *micSource) runLocal(ctx context.Context, src string) error {
 			return err
 		}
 	}
-	if src != "array" && vendorRunning() { // the Dot has no vendor service
+	if ms.vendorService() && vendorRunning() { // the Echo Dots and the Smart Clock with Alexa have none
 		ms.d.log.Info("stopping iot_audio_capture for local audio processing", "source", src)
 		if err := initService("stop"); err != nil {
 			return err
