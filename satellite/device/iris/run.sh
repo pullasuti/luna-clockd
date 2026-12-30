@@ -69,18 +69,23 @@ echo $$ > "$PID"
 STOCK="tonly_ota avs_moniter.sh ffsd-check.sh SampleApp ffsd_test ledscreen ledmngr tonly_button tonly_base
  StateMach tonly_program lpsensor gsensor MRMApp tl_miniplayer intercom ace_eventmgr ffs_test_server
  wifisvc dhcpcd dnsmasq inetd input_eventd tee-supplicant"
-# Bluetooth: clockd doesn't use it on this clock, so its programs stop (dbus
-# runs only for them) and the radio goes off (bt-dev: the Wi-Fi half of the
-# chip has a switch of its own).  To keep it:  touch /data/local/clockd/use-bluetooth
-BLUETOOTH="bluetoothd brcm_patchram_plus dbus-daemon"
+# Bluetooth: the radio is clockd's (its Bluetooth proxy, off by default), so
+# the stock's programs for it stop: first its boot script, which waits in the
+# background and would start them later. dbus runs only for them.  To keep the
+# stock's instead:  touch /data/local/clockd/use-bluetooth
+BLUETOOTH="S44bluetooth bluetoothd brcm_patchram_plus dbus-daemon"
 quiet() {
 	for p in $STOCK; do killall "$p" 2>/dev/null; done
 	[ -e "$F/use-bluetooth" ] && return 0
 	for p in $BLUETOOTH; do killall "$p" 2>/dev/null; done
+}
+# The radio off (bt-dev: the Wi-Fi half of the chip has a switch of its own):
+# once, before clockd starts, which switches it on for the proxy.
+radio_off() {
+	[ -e "$F/use-bluetooth" ] && return 0
 	for r in "$RFKILL"/*; do
-		[ "$(cat "$r/name" 2>/dev/null)" = bt-dev ] && [ "$(cat "$r/state")" != 0 ] && echo 0 > "$r/state"
+		[ "$(cat "$r/name" 2>/dev/null)" = bt-dev ] && echo 0 > "$r/state"
 	done
-	return 0
 }
 
 # The address: our udhcpc, once wpa_supplicant runs (the stock's S42wifi loads
@@ -140,6 +145,7 @@ check_update() {
 
 say "supervisor started"
 quiet
+radio_off
 ssh_up
 # the boot is still going on: again until it has settled
 ( for i in 1 2 3 4 5 6 7 8 9 10 11 12; do nap 5; quiet; address; nap 5; done ) &

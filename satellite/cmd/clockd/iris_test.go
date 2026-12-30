@@ -486,42 +486,65 @@ func noVendor(t *testing.T) {
 	t.Cleanup(func() { initService, vendorRunning = oi, ov })
 }
 
-// The Bluetooth proxy stays off: the stock's Bluetooth holds the UART, so the
-// setting shows as refused while it is on, the radio is never brought up, and
-// the log says why once per switch-on.
+// The Bluetooth proxy runs with this board's firmware and driver module, unless
+// use-bluetooth leaves the radio to the stock: then the setting shows as
+// refused, the radio is never brought up, and the log says why once.
 func TestIrisBluetooth(t *testing.T) {
 	var radios atomic.Int32
+	up := make(chan struct{}, 1)
 	oldBringUp := btBringUp
-	btBringUp = func(s *btSession) error { radios.Add(1); return errors.New("stopped") }
+	btBringUp = func(s *btSession) error { radios.Add(1); up <- struct{}{}; <-s.ctx.Done(); return nil }
 	t.Cleanup(func() { btBringUp = oldBringUp })
 
 	var buf syncBuf
-	d := &daemon{log: quietLog(&buf), board: board.Iris}
+	dir := t.TempDir()
+	flag := filepath.Join(dir, "use-bluetooth")
+	if err := os.WriteFile(flag, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{log: quietLog(&buf), board: board.Iris, stateDir: dir}
 	b := newBluetooth(d)
 	b.setConfig(true)
-	b.mu.Lock()
-	session := b.session
-	b.mu.Unlock()
-	st := b.status()
-	if session != nil || st.State != "failed" || !strings.Contains(st.Err, "stock's Bluetooth holds the radio's UART") {
-		t.Errorf("session started %v, state %q %q", session != nil, st.State, st.Err)
-	}
 	b.setConfig(true) // a settings save: said once
-	if lines := splitLines(buf.String()); len(lines) != 1 || !strings.Contains(lines[0], "bluetooth: the stock's Bluetooth") || !strings.Contains(lines[0], "stays off") {
-		t.Errorf("logged %q, want one line saying the proxy stays off", lines)
+	st := b.status()
+	if radios.Load() != 0 || st.State != "failed" || !strings.Contains(st.Err, "use-bluetooth") {
+		t.Errorf("with use-bluetooth: %d bring-ups, state %q %q", radios.Load(), st.State, st.Err)
 	}
-	if strings.Contains(buf.String(), "bringing up") || radios.Load() != 0 {
-		t.Errorf("a radio was brought up:\n%s", buf.String())
+	if lines := splitLines(buf.String()); len(lines) != 1 || !strings.Contains(lines[0], "stays off") {
+		t.Errorf("logged %q, want one line saying the proxy stays off", lines)
 	}
 	b.setConfig(false)
 	if st := b.status(); st.State != "off" || st.Err != "" {
 		t.Errorf("off: state %q %q", st.State, st.Err)
 	}
-	// the Essential and the Dot 3 are as before
-	for k, want := range map[board.Kind]string{board.Luna: "", board.Biscuit: "", board.Donut: "not yet on the Echo Dot 3", board.Iris: "stock's Bluetooth"} {
-		if why := btUnsupported(k); (why == "") != (want == "") || !strings.Contains(why, want) {
+
+	if err := os.Remove(flag); err != nil {
+		t.Fatal(err)
+	}
+	b.setConfig(true)
+	select {
+	case <-up:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the radio was not brought up")
+	}
+	b.setConfig(false)
+	if st := b.status(); st.State != "off" || radios.Load() != 1 {
+		t.Errorf("after switching off: state %q, %d bring-ups", st.State, radios.Load())
+	}
+
+	for _, k := range []board.Kind{board.Luna, board.Biscuit} {
+		if why := btUnsupported(k, dir); why != "" {
 			t.Errorf("%v: %q", k, why)
 		}
+		if r := btRadioFor(k); r.firmware != "/system/etc/bluetooth" || r.module != nil {
+			t.Errorf("%v: radio %+v changed", k, r)
+		}
+	}
+	if btUnsupported(board.Donut, dir) == "" {
+		t.Error("the Echo Dot 3 runs the proxy")
+	}
+	if r := btRadioFor(board.Iris); r.firmware != "/etc/bluetooth" || strings.Join(r.module, " ") != "modprobe hci_uart" {
+		t.Errorf("radio %+v", r)
 	}
 }
 

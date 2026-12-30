@@ -49,8 +49,11 @@ done
 # Bluetooth stops and only its radio goes off; the USB port's program and adb stay
 setup; clockd 'exec sleep 30'
 $SH "$T/f/run.sh" & sleep 0.5
+ok "its boot script first" 'grep -A1 -x "killall S44bluetooth" "$T/calls" | grep -qx "killall bluetoothd"'
 ok "bluetooth stopped" 'grep -qx "killall bluetoothd" "$T/calls" && grep -qx "killall dbus-daemon" "$T/calls"'
 ok "bluetooth radio off, Wi-Fi on" '[ "$(cat "$T"/rfkill/rfkill*/state | tr -d "\n")" = 011 ]'
+echo 1 > "$T/rfkill/rfkill0/state"; $SH "$T/f/restart.sh" >/dev/null 2>&1
+ok "clockd's radio stays on after that" '[ "$(cat "$T/rfkill/rfkill0/state")" = 1 ]'
 ok "adb and its USB port left alone" '! grep -qE "adbd|usb_monitor|wpa_supplicant" "$T/calls"'
 teardown
 setup; clockd 'exec sleep 30'; : > "$T/f/use-bluetooth"

@@ -1,6 +1,7 @@
 // Bluetooth proxy: forwards BLE advertisements to Home Assistant.
 //
-// The radio is the AP6256 module's Bluetooth side (BCM4345C5) on /dev/ttyS1.
+// The radio is the AP6256 module's Bluetooth side (BCM4345C5) on /dev/ttyS1;
+// on the Smart Clock with Alexa a BCM43430A1 on the same port (btRadioFor).
 // bringUp loads the vendor .hcd over the UART (Broadcom patchram, as verified
 // with tools/btinit 2026-11-12), hands the port to the kernel's HCI line
 // discipline (hci0), then talks to the kernel through an HCI raw socket:
@@ -18,6 +19,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -108,18 +111,33 @@ func newBluetooth(d *daemon) *bluetoothCtl {
 	return b
 }
 
+// btRadio is what differs between the boards' radios; the rfkill switch, the
+// UART and the bring-up are the same.
+type btRadio struct {
+	firmware string   // the directory with the vendor's .hcd
+	module   []string // loads the kernel's HCI UART driver (nil: built in)
+}
+
+func btRadioFor(k board.Kind) btRadio {
+	if k == board.Iris {
+		return btRadio{firmware: "/etc/bluetooth", module: []string{"modprobe", "hci_uart"}}
+	}
+	return btRadio{firmware: "/system/etc/bluetooth"}
+}
+
 // btUnsupported says why the proxy is not run on a board ("" = it runs
-// there). The session brings up the Essential's radio: its rfkill switch, its
-// UART and its firmware. Nothing of that is known on the Echo Dot 3; and on
-// the Smart Clock with Alexa the stock's Bluetooth (brcm_patchram_plus, the
-// hci_uart line discipline) holds that UART, so clockd leaves the radio to it
-// and, when the setting is switched on, says so once in the log.
-func btUnsupported(k board.Kind) string {
+// there). The Echo Dot 3's radio is unknown. On the Smart Clock with Alexa
+// run.sh stops the stock's Bluetooth, which else holds the UART, unless the
+// file use-bluetooth in the state directory keeps it: then the radio is the
+// stock's, and the log says so once when the setting is switched on.
+func btUnsupported(k board.Kind, stateDir string) string {
 	switch k {
 	case board.Donut:
 		return "the Bluetooth proxy is not yet on the Echo Dot 3"
 	case board.Iris:
-		return "the stock's Bluetooth holds the radio's UART on the Smart Clock with Alexa"
+		if _, err := os.Stat(filepath.Join(stateDir, "use-bluetooth")); err == nil {
+			return "the stock's Bluetooth has the radio (the file use-bluetooth keeps it)"
+		}
 	}
 	return ""
 }
@@ -128,7 +146,7 @@ func btUnsupported(k board.Kind) string {
 // already matches: every settings save runs ApplyConfig in full). Not on a
 // board btUnsupported names: the setting only shows as refused there.
 func (b *bluetoothCtl) setConfig(on bool) {
-	if why := btUnsupported(b.d.board); why != "" {
+	if why := btUnsupported(b.d.board, b.d.stateDir); why != "" {
 		b.mu.Lock()
 		b.want = on
 		first := on && b.state != "failed"
@@ -313,6 +331,12 @@ func (s *btSession) bringUp() error {
 	d := s.b.d
 	s.b.setState("starting", "")
 
+	radio := btRadioFor(d.board)
+	if len(radio.module) > 0 {
+		if out, err := exec.CommandContext(s.ctx, radio.module[0], radio.module[1:]...).CombinedOutput(); err != nil {
+			return fmt.Errorf("%s: %w: %s", strings.Join(radio.module, " "), err, strings.TrimSpace(string(out)))
+		}
+	}
 	if err := btPowerCycle(); err != nil {
 		return err
 	}
@@ -322,7 +346,7 @@ func (s *btSession) bringUp() error {
 	}
 	// late-bound: tty is closed and reopened below before the line discipline
 	defer func() { tty.Close() }()
-	if err := btLoadFirmware(tty); err != nil {
+	if err := btLoadFirmware(tty, radio.firmware); err != nil {
 		return fmt.Errorf("firmware: %w", err)
 	}
 	addr, err := btReadBDAddr(tty)
@@ -609,8 +633,7 @@ func btHCDRecords(data []byte) [][]byte {
 	return pkts
 }
 
-func btFindHCD() (string, error) {
-	const p = "/system/etc/bluetooth"
+func btFindHCD(p string) (string, error) {
 	ents, err := os.ReadDir(p)
 	if err != nil {
 		return "", err
@@ -629,8 +652,8 @@ func btFindHCD() (string, error) {
 }
 
 // btLoadFirmware downloads the vendor patchram and resets the chip into it.
-func btLoadFirmware(f *os.File) error {
-	path, err := btFindHCD()
+func btLoadFirmware(f *os.File, dir string) error {
+	path, err := btFindHCD(dir)
 	if err != nil {
 		return err
 	}
