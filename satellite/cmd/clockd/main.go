@@ -270,7 +270,7 @@ func main() {
 		install   = flag.String("install", "", "install a signed release package (.tar.gz) and exit; restart.sh switches to it")
 		downgrade = flag.Bool("allow-downgrade", false, "with -install: accept an older version")
 		baseCheck = flag.String("check-base", "", "check a halo base update (halo-base-<ver>-update.tar) as System > Update would, print what it holds and exit; nothing is written to the slots")
-		rescueRun = flag.Bool("rescue", false, "rescue mode (the supervisor, after a crash loop): the clock's face and back-to-stock hold; the Echo Dot 2's web UI, SSH and ring; the Smart Clock with Alexa's web UI and SSH")
+		rescueRun = flag.Bool("rescue", false, "rescue mode (the supervisor, after a crash loop): the clock's face and back-to-stock hold; the Echo Dot 2's web UI, SSH and ring; the Smart Clock with Alexa's web UI, SSH and buttons")
 	)
 	flag.Parse()
 	*stateDir = defaultStateDir(*stateDir, flagSet("state"), board.Current())
@@ -392,8 +392,8 @@ func main() {
 	d.board = board.Detect() // before anything that asks what this device has (the face, the lights)
 	// rescue mode as the daemon (rescue.go's is the Essential's own, above):
 	// the web UI and what the board has besides audio and Home Assistant,
-	// the Dots' ring; the Smart Clock with Alexa, whose buttons are not
-	// driven yet, keeps the web UI and SSH
+	// the Dots' ring; the Smart Clock with Alexa keeps the web UI, SSH and its
+	// buttons
 	d.rescue = *rescueRun && (d.board.Headless() || d.board == board.Iris)
 	d.cfg = cfg
 	if d.board.Headless() {

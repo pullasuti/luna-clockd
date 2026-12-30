@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/hw"
 	"lenovo-satellite/internal/output"
 )
@@ -49,8 +50,15 @@ exec /system/chrome/cast_cli.stock "$@"
 `
 
 // stockCombo follows the alarm and volume down buttons. It reports whether it
-// used the event (the buttons do nothing else while the hold runs).
+// used the event (the buttons do nothing else while the hold runs). The Smart
+// Clock with Alexa has both buttons and none of the rest: this hold hands a
+// clock back to the Essential's stock software (its Cast wrapper, a restart
+// into it), so on that clock the pair is never a hold, whatever route the
+// events take (the buttons, the page's remote): each acts on its own.
 func (d *daemon) stockCombo(e hw.KeyEvent) bool {
+	if d.board == board.Iris {
+		return false
+	}
 	if e.Value == 2 {
 		d.mu.Lock()
 		on := !d.stockAt.IsZero()

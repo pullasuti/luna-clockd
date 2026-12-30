@@ -314,20 +314,22 @@ func (n *nightCtl) cancelFade() {
 // ---- night light (shared by HA, web UI and the schedule) ----
 
 // nightLightHW is the night light's hardware write: the sysfs LED on the
-// Essential. A variable for the tests, which record the writes; the Smart
-// Clock with Alexa's light is not driven yet (writeNightLight).
+// Essential. A variable for the tests, which record the writes.
 var nightLightHW = hw.SetNightLight
 
+// irisNightLightHW is the Smart Clock with Alexa's write: its one LED class
+// device, which may or may not be the night light (hw.SetIrisNightLight says
+// what is not verified about it). A variable for the tests, like the
+// Essential's.
+var irisNightLightHW = hw.SetIrisNightLight
+
 // writeNightLight sets the night light's hardware to level (0-255) for this
-// device. On the Smart Clock with Alexa nothing is written yet: which of its
-// LEDs is the night light is not known (the stock's one LED class device may
-// be it: unverified), so until it is driven the light keeps its state only
-// (the setting, the schedule, Home Assistant's entity), as on a device
-// without it, and the first write says so once.
+// device: the Essential's sysfs LED, or the Smart Clock with Alexa's own
+// file. The light keeps its state on every board (the setting, the schedule,
+// Home Assistant's entity); a write that fails is logged by the caller.
 func (d *daemon) writeNightLight(level int) error {
 	if d.board == board.Iris {
-		d.notYet("night light")
-		return nil
+		return irisNightLightHW(level)
 	}
 	return nightLightHW(level)
 }
