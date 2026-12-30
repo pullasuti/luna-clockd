@@ -243,6 +243,9 @@ MODEL=$(prop ro.product.model)
 has() { [ "$(adb shell "/sbin/busybox test -e $1 && echo yes" 2>/dev/null | tr -d '\r')" = yes ]; } # this adb drops exit codes
 if [ "$MODEL" != "Lenovo CD-4N341Y" ] || ! has /system/bin/cast_installer || ! has /sys/class/leds/night_light; then
 	echo "This device is not a Lenovo Smart Clock Essential (it reports: ${MODEL:-?}, $(prop ro.product.manufacturer) $(prop ro.product.device))."
+	case "$(adb shell 'cat /proc/device-tree/amlogic-dt-id 2>/dev/null' | tr -d '\0\r')" in
+	axg_s420_v03) echo "It is the Lenovo Smart Clock with Alexa: use satellite/install-clock-alexa.sh for it." ;;
+	esac
 	echo "Nothing was installed."
 	which_clock
 	exit 1

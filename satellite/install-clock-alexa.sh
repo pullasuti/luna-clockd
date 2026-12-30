@@ -1,0 +1,421 @@
+#!/bin/sh
+# install-clock-alexa.sh - install (or update) clockd on a rooted Lenovo Smart
+# Clock with Alexa (CD-4N342Y) in one go, from the PC over adb: build, push,
+# install, start at boot.
+#
+#	satellite/install-clock-alexa.sh [-s CLOCK] [--release FILE | --build | --no-build] [--no-start] [--yes]
+#	satellite/install-clock-alexa.sh [-s CLOCK] --check
+#	satellite/install-clock-alexa.sh [-s CLOCK] --uninstall
+#
+# The clock must be rooted: adb has to work as root on it (uid 0). How adb
+# root is got is not this script's topic.
+#
+#	-s CLOCK      which clock, as adb names it: over Wi-Fi its address with
+#	              the port (192.0.2.10:5555, after adb connect 192.0.2.10:5555),
+#	              over USB the serial 'adb devices' shows. Needed only when
+#	              adb sees more than one device (default: $ADB_SERIAL, or the
+#	              only one)
+#	--release F   install a release package (clockd-<version>-cd4n342y.tar.gz
+#	              from the project's Releases page) instead of building: no Go
+#	              needed, and it has every helper (ssh, WebRTC microphone). This
+#	              PC checks each file against the package's manifest (and its
+#	              signature when Go is installed; else SHA256SUMS next to the
+#	              file, if there), as install-clock.sh does. A package made for
+#	              another clock is refused. Update: the installed clockd checks
+#	              and installs it (clockd -install), and run.sh rolls back if
+#	              the new one doesn't start
+#	--build       build clockd from source here (Go 1.21+; the default)
+#	--no-build    use the existing build/clockd-arm64
+#	--check       only look: find the clock, check what an install needs
+#	              (root, the board, room on /data, a writable root file
+#	              system), show what it found, and stop. Changes nothing, needs
+#	              no package or Go
+#	--yes         don't ask before installing, nor before restarting
+#	--no-start    don't restart anything at the end (a first install: clockd
+#	              starts at the next boot by itself)
+#	--uninstall   remove the start at boot: the stock software comes back at
+#	              the next restart. Nothing else is touched: clockd's files,
+#	              settings, keys and wake word models stay in /data/local/clockd
+#
+# It only installs on a Lenovo Smart Clock with Alexa (the board id in the
+# device tree is axg_s420_v03; the Essential's starts with the same words and
+# has its own install-clock.sh), shows which clock it found (MAC, name,
+# installed version) and asks first. Then: the files go to a staging folder
+# in the clock's RAM (on /data when that has no room) with every file's size
+# checked, install.sh puts them into /data/local/clockd (settings, keys and
+# wake word models already there stay; no stock file is changed), S46clockd
+# goes into /etc/init.d last, sync.
+#
+# A first install restarts the clock after asking (clockd starts at boot in
+# place of Alexa; without S46clockd the stock software boots); an update
+# restarts clockd only, and a new run.sh takes effect at the next boot.
+set -e
+S=$(cd "$(dirname "$0")" && pwd -P) # the real folder, as in release.sh
+SERIAL=${ADB_SERIAL:-}
+BUILD=1 START=1 YES= RELEASE= CHECK= UNINST=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-s) SERIAL=$2; shift 2 ;;
+	--release) RELEASE=$2; BUILD=; shift 2 ;;
+	--build) BUILD=1; shift ;;
+	--no-build) BUILD=; shift ;;
+	--no-start) START=; shift ;;
+	--yes) YES=1; shift ;;
+	--check) CHECK=1; shift ;;
+	--uninstall) UNINST=1; shift ;;
+	-h|--help) sed -n "2,$(($(grep -n "^set -e" "$0" | cut -d: -f1) - 1))p" "$0"; exit 0 ;;
+	*) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
+	esac
+done
+[ -z "$CHECK" ] || BUILD= RELEASE=
+[ -z "$UNINST" ] || BUILD= RELEASE= START=
+
+if [ -n "$RELEASE" ]; then
+	[ -f "$RELEASE" ] || { echo "no such package: $RELEASE" >&2; exit 2; }
+	RELEASE=$(cd "$(dirname "$RELEASE")" && pwd)/${RELEASE##*/} # the checks below run elsewhere
+	case "${RELEASE##*/}" in clockd-*-cd4n342y.tar.gz) ;; *)
+		echo "${RELEASE##*/} is not a package for the Smart Clock with Alexa (its name ends in -cd4n342y.tar.gz)."
+		case "${RELEASE##*/}" in clockd-*-arm64.tar.gz|clockd-*-armv7.tar.gz) echo "That one is for the Smart Clock Essential or an Echo Dot: install-clock.sh (the Essential), or the clock's web UI." ;; esac
+		echo "Nothing was installed."
+		exit 1 ;;
+	esac
+fi
+# the PC tools, before anything touches the clock
+if ! command -v adb >/dev/null 2>&1; then
+	cat <<-EOF
+	adb (Android platform tools) is not installed; it talks to the clock. Install it with:
+	  Debian, Ubuntu:  sudo apt install adb
+	  Fedora:          sudo dnf install android-tools
+	  Arch:            sudo pacman -S android-tools
+	  macOS:           brew install android-platform-tools
+	  or Google's download: https://developer.android.com/tools/releases/platform-tools
+	Then run this again. Nothing was installed.
+	EOF
+	exit 1
+fi
+if [ -n "$BUILD" ]; then
+	GOV=$(go env GOVERSION 2>/dev/null || true) # go1.24.4
+	GOMIN=$(echo "$GOV" | sed -n 's/^go1\.\([0-9]*\).*/\1/p')
+	if [ -z "$GOMIN" ] || [ "$GOMIN" -lt 21 ]; then
+		[ -n "$GOV" ] && echo "Go is too old here ($GOV); clockd needs Go 1.21 or newer to build."
+		[ -z "$GOV" ] && echo "Go is not installed; it builds clockd on this PC (or install a release package: --release FILE)."
+		cat <<-EOF
+			Install it with:
+			  Debian, Ubuntu:  sudo apt install golang-go
+			  Fedora:          sudo dnf install golang
+			  Arch:            sudo pacman -S go
+			  macOS:           brew install go
+			  or the official download: https://go.dev/dl/
+			Any Go from 1.21 on works: the first build fetches the exact version this project uses
+			($(sed -n 's/^go //p' "$S/go.mod")) by itself. Then run this again. Nothing was installed.
+		EOF
+		exit 1
+	fi
+fi
+adb() { command adb ${SERIAL:+-s "$SERIAL"} "$@" </dev/null; } # adb shell would eat the answers on stdin
+# on_clock runs a command line in the clock's shell and gives its output
+# (lines come back with \r). adb shell doesn't carry exit codes on every
+# system: the clock says "yes" instead (says_yes).
+on_clock() { adb shell "$@" 2>/dev/null | tr -d '\r'; }
+says_yes() { [ "$(on_clock "$1 && echo yes")" = yes ]; }
+md5() { if command -v md5sum >/dev/null 2>&1; then md5sum "$1"; else md5 -q "$1"; fi | cut -d' ' -f1; }
+
+# a release package: unpack and check it here first (also before an update)
+PKGDIR= PKGVER=
+if [ -n "$RELEASE" ]; then
+	sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+	PKGDIR=$(mktemp -d "${TMPDIR:-/tmp}/clockd-pkg.XXXXXX")
+	trap 'rm -rf "$PKGDIR"' EXIT
+	tar -xzf "$RELEASE" -C "$PKGDIR" 2>/dev/null && [ -f "$PKGDIR/manifest.json" ] || \
+		{ echo "$RELEASE is not a clockd release package (no manifest). Nothing was installed." >&2; exit 1; }
+	M=$PKGDIR/manifest.json
+	PKGVER=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$M")
+	if ! grep -q '"product": "clockd"' "$M" || ! grep -q '"model": "CD-4N342Y"' "$M" || [ -z "$PKGVER" ]; then
+		SAID=$(sed -n 's/^  "model": "\(.*\)",$/its model is \1/p' "$M")
+		echo "$RELEASE is not a clockd package for the Smart Clock with Alexa (${SAID:-no clockd manifest}). Nothing was installed." >&2
+		case "$SAID" in *"CD-4N341Y"*) echo "It is for the Smart Clock Essential (or an Echo Dot): install-clock.sh, or the clock's web UI." >&2 ;; esac
+		exit 1
+	fi
+	# every file in the manifest, with its SHA-256; nothing else gets installed
+	awk '/^      "path": /{sub(/^ *"path": "/, ""); sub(/",?$/, ""); p=$0} /^      "sha256": /{sub(/^ *"sha256": "/, ""); sub(/",?$/, ""); print $0, p}' "$M" >"$PKGDIR/sums"
+	[ -s "$PKGDIR/sums" ] || { echo "$RELEASE: empty manifest. Nothing was installed." >&2; exit 1; }
+	while read -r want f; do
+		case "$f" in /*|*..*) echo "$RELEASE: bad path $f. Nothing was installed." >&2; exit 1 ;; esac
+		[ -f "$PKGDIR/files/$f" ] && [ "$(sha "$PKGDIR/files/$f")" = "$want" ] || \
+			{ echo "$RELEASE is damaged ($f does not match its manifest). Download it again. Nothing was installed." >&2; exit 1; }
+	done <"$PKGDIR/sums"
+	if command -v go >/dev/null 2>&1; then
+		(cd "$S" && GOTOOLCHAIN=auto go run ./tools/release verify "$RELEASE" >/dev/null 2>&1) || \
+			{ echo "$RELEASE: the signature does not check out. Nothing was installed." >&2; exit 1; }
+		PKGCHECK="signature and files checked"
+	elif [ -f "$(dirname "$RELEASE")/SHA256SUMS" ]; then
+		(cd "$(dirname "$RELEASE")" && grep " ${RELEASE##*/}\$" SHA256SUMS >"$PKGDIR/s1" && [ -s "$PKGDIR/s1" ] && \
+			[ "$(sha "${RELEASE##*/}")" = "$(cut -d' ' -f1 "$PKGDIR/s1")" ]) || \
+			{ echo "$RELEASE does not match the SHA256SUMS next to it. Download both again. Nothing was installed." >&2; exit 1; }
+		PKGCHECK="files checked; matches SHA256SUMS (no Go here for the signature)"
+	else
+		PKGCHECK="files checked (no Go here for the signature, no SHA256SUMS next to it)"
+	fi
+fi
+step() { printf '\n== %s\n' "$*"; }
+
+step "Looking for the clock"
+# the -s hint, with what adb sees (when several devices or the wrong one answered)
+which_clock() {
+	echo "Choose the clock with -s: over Wi-Fi its address and port (-s <clock address>:5555),"
+	echo "over USB its serial. adb sees these:"
+	command adb devices -l </dev/null | sed -n '2,$p' | sed '/^$/d; s/^/  /'
+}
+if ! adb get-state >/dev/null 2>&1; then
+	if [ -z "$SERIAL" ] && [ "$(command adb devices </dev/null | awk 'NR > 1 && $2 == "device"' | wc -l)" -gt 1 ]; then
+		echo "adb sees more than one device. Nothing was installed."
+		which_clock
+		exit 1
+	fi
+	echo "No clock found over adb${SERIAL:+ (looked for $SERIAL)}."
+	echo "Connect the clock with its USB cable, or over Wi-Fi with: adb connect <clock address>:5555"
+	echo "Then check that 'adb devices' lists it, and run this script again${SERIAL:+ (-s takes the name it shows there)}."
+	exit 1
+fi
+case "$(on_clock id)" in
+	*uid=0*) ;;
+	*) echo "adb works, but not as root on this clock: clockd needs root (its start at boot is a file in /etc/init.d, and it stops the stock's programs)."
+	echo "Get adb root on it first, then run this again. Nothing was installed."
+	exit 1 ;;
+esac
+DTID=$(on_clock "cat /proc/device-tree/amlogic-dt-id 2>/dev/null" | tr -d '\0\n')
+if [ "$DTID" != axg_s420_v03 ]; then
+	echo "This device is not a Lenovo Smart Clock with Alexa (its board id in the device tree is ${DTID:-not readable})."
+	case "$DTID" in axg_s420_v03gva) echo "It is the Lenovo Smart Clock Essential: use satellite/install-clock.sh for it." ;; esac
+	echo "Nothing was installed."
+	which_clock
+	exit 1
+fi
+if ! says_yes "touch /etc/init.d/.clockd-write-test && rm -f /etc/init.d/.clockd-write-test"; then
+	echo "The clock's root file system is not writable over adb (/etc/init.d): clockd's start at boot is a file there."
+	echo "Nothing was installed."
+	exit 1
+fi
+# the room on /data, in KB (busybox df: the fourth number is "Available")
+FREE_KB=$(on_clock "df -k /data 2>/dev/null" | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4 }')
+MAC=$(on_clock "cat /sys/class/net/wlan0/address 2>/dev/null" | tr -d ' \n')
+IP=$(on_clock "ifconfig wlan0 2>/dev/null" | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | head -n 1)
+NAME=$(on_clock "cat /data/local/clockd/state.json 2>/dev/null" | sed -n 's/.*"device_name": *"\([^"]*\)".*/\1/p')
+VER=$(on_clock "grep 'clockd running' /tmp/clockd.log 2>/dev/null" | tail -n 1 | sed -n 's/.*version=\([^ ]*\).*/\1/p') # the clock's tail ignores -1
+INSTALLED=$(on_clock "ls /data/local/clockd/clockd 2>/dev/null")
+HOOK=$(on_clock "ls /etc/init.d/S46clockd 2>/dev/null")
+RUNNING=
+if [ -n "$INSTALLED" ] && [ -n "$(on_clock 'cat /tmp/clockd.launcher 2>/dev/null')" ] && says_yes 'kill -0 "$(cat /tmp/clockd.launcher)"'; then
+	RUNNING=1
+fi
+echo "Found a Lenovo Smart Clock with Alexa:"
+echo "  Board id:  $DTID"
+echo "  adb:       ${SERIAL:-$(command adb devices </dev/null | awk 'NR == 2 {print $1}')}"
+[ -n "$MAC" ] && echo "  Wi-Fi MAC: $MAC"
+echo "  Address:   ${IP:-not on Wi-Fi}"
+if [ -n "$FREE_KB" ]; then
+	echo "  /data:     $((FREE_KB / 1024)) MB free"
+else
+	echo "  /data:     free space not readable (df said something else): the install goes on without that check"
+fi
+if [ -n "$INSTALLED" ]; then
+	echo "  clockd:    installed (${NAME:-lenovo-clock}, version ${VER:-? - not running})${RUNNING:+, running}"
+else
+	echo "  clockd:    not installed"
+fi
+if [ -n "$HOOK" ]; then
+	echo "  Boot:      clockd starts at boot (S46clockd is in /etc/init.d)"
+else
+	echo "  Boot:      the stock software starts at boot (no S46clockd in /etc/init.d)"
+fi
+
+if [ -n "$UNINST" ]; then
+	if [ -z "$HOOK" ]; then
+		echo
+		echo "S46clockd is not in /etc/init.d: the stock software already starts at boot. Nothing was changed."
+		exit 0
+	fi
+	if [ -z "$YES" ]; then
+		printf 'Remove the start at boot? The stock software comes back at the next restart; a running clockd runs on until then. Type y and press Enter: '
+		read -r ok || ok=
+		case "$ok" in y|Y|yes) ;; *) echo "Stopped. Nothing was changed on the clock."; exit 1 ;; esac
+	fi
+	step "Removing the start at boot"
+	adb push "$S/device/iris/uninstall.sh" /tmp/clockd-uninstall.sh >/dev/null 2>&1 || { echo "Copying failed. Nothing was changed; check the connection and try again."; exit 1; }
+	OUT=$(on_clock "sh /tmp/clockd-uninstall.sh")
+	adb shell "rm -f /tmp/clockd-uninstall.sh" >/dev/null 2>&1
+	echo "$OUT" | sed 's/^/  /'
+	[ -z "$(on_clock "ls /etc/init.d/S46clockd 2>/dev/null")" ] || { echo "S46clockd is still there. Check the connection and try again."; exit 1; }
+	echo
+	echo "The stock software (Alexa) comes back at the next restart of the clock. A running clockd runs on until then;"
+	echo "to stop it now:  adb${SERIAL:+ -s $SERIAL} shell sh /data/local/clockd/run.sh stop"
+	echo "Back to clockd: run this script again (its settings, keys and wake word models are still there)."
+	exit 0
+fi
+
+# what an install needs on /data: the files once (the staging folder is in the
+# clock's RAM), a package's install its package beside what it changes
+NEED_KB=32768 # a build with every helper and model is about 25 MB
+[ -z "$RELEASE" ] || NEED_KB=$(( $(wc -c < "$RELEASE" | tr -d ' ') / 1024 + 16384 ))
+if [ -n "$FREE_KB" ] && [ "$FREE_KB" -lt "$NEED_KB" ]; then
+	echo
+	echo "Not enough room on /data: $((FREE_KB / 1024)) MB free, $((NEED_KB / 1024)) MB needed."
+	echo "Remove wake word models you don't use (the clock's web page) or sound files, and run this again. Nothing was installed."
+	exit 1
+fi
+# an update through the installed clockd: it is installed, runs, and starts at
+# boot; anything else puts the files in place (install.sh)
+UPDATE=
+[ -n "$INSTALLED" ] && [ -n "$HOOK" ] && [ -n "$RUNNING" ] && UPDATE=1
+if [ -n "$CHECK" ]; then
+	echo
+	if [ -n "$UPDATE" ]; then
+		echo "Ready for an update (with --release through the installed clockd: its checks, trial and rollback). Checked only (--check); nothing was changed on the clock."
+	elif [ -n "$INSTALLED" ]; then
+		echo "Ready to put clockd's files in place (it is not running). Checked only (--check); nothing was changed on the clock."
+	else
+		echo "Ready for a first install: clockd starts at boot in place of Alexa, and the clock restarts at the end. Checked only (--check); nothing was changed on the clock."
+	fi
+	exit 0
+fi
+echo
+if [ -z "$INSTALLED" ]; then
+	echo "This is a FIRST INSTALL: clockd replaces Alexa at boot, and the clock restarts at the end."
+elif [ -n "$UPDATE" ]; then
+	echo "This will UPDATE clockd. Settings, keys and wake words stay; clockd restarts."
+else
+	echo "This will update clockd's files in place (clockd is not running at the moment). Settings, keys and wake words stay."
+fi
+if [ -n "$RELEASE" ]; then
+	echo "Package: $RELEASE (clockd $PKGVER; $PKGCHECK)"
+	REPOVER=$(sed -n 's/^const version = "\(.*\)"$/\1/p' "$S/cmd/clockd/main.go")
+	[ "$REPOVER" = "$PKGVER" ] || [ -n "$UPDATE" ] || echo "Note: the install scripts come from this checkout ($REPOVER), the package is $PKGVER."
+fi
+if [ -z "$YES" ]; then
+	printf 'Install on this clock? Type y and press Enter: '
+	read -r ok || ok=
+	case "$ok" in y|Y|yes) ;; *) echo "Stopped. Nothing was changed on the clock."; exit 1 ;; esac
+fi
+
+if [ -n "$BUILD" ]; then
+	step "Building clockd"
+	# GOTOOLCHAIN=auto: an older Go (distro packages often set "local") fetches the one go.mod names
+	echo "(the first build downloads Go $(sed -n 's/^go //p' "$S/go.mod") if needed, and the libraries: a minute or two)"
+	(cd "$S" && GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o build/clockd-arm64 ./cmd/clockd)
+fi
+STAGE=$S/build/clockd-iris
+hook_new=
+if [ -n "$UPDATE" ]; then
+	step "Installing the release package"
+	# into RAM when it fits there: the flash keeps its room for the install itself
+	COPIED=
+	for P in /tmp/clockd-release.tar.gz /data/local/tmp/clockd-release.tar.gz; do
+		adb push "$RELEASE" $P >/dev/null 2>&1 && { COPIED=1; break; }
+		adb shell "rm -f $P" >/dev/null 2>&1
+	done
+	[ -n "$COPIED" ] || { echo "Copying the package to the clock failed. Nothing was installed; check the connection and try again."; exit 1; }
+	[ "$(on_clock "wc -c < $P" | tr -d ' ')" = "$(wc -c < "$RELEASE" | tr -d ' ')" ] || { echo "The package arrived incomplete. Nothing was installed; try again (USB is more reliable than Wi-Fi)."; adb shell "rm -f $P" >/dev/null 2>&1; exit 1; }
+	OUT=$(on_clock "/data/local/clockd/clockd -install $P")
+	adb shell "rm -f $P" >/dev/null 2>&1
+	echo "$OUT" | sed 's/^/  /'
+	case "$OUT" in # errors first: their text can contain the success words
+		*"not defined: -install"*) echo "Not installed: the clockd on the clock is older than its packages. Install once without --release."; exit 1 ;;
+		*"older than the installed"*) echo "Not installed: this package is older than the clockd on the clock."; exit 1 ;;
+		*"restart clockd to switch"*) OUT="$OUT restart.sh" ;;
+		*"nothing changed"*) START= ;;
+		*) echo "Not installed (reason above). The clock keeps its current clockd."; exit 1 ;;
+	esac
+	# the boot hook is the installer's, not the package's: this checkout's, when it changed
+	[ "$(on_clock "md5sum /etc/init.d/S46clockd" | cut -d' ' -f1)" = "$(md5 "$S/device/iris/S46clockd")" ] || hook_new=1
+else
+	if [ -n "$RELEASE" ]; then
+		# a first install from a package: this checkout's install scripts and boot
+		# hook, the package's files (what device/iris/stage.sh collects, without
+		# the license texts, which clockd has built in)
+		step "Packaging (from the release package)"
+		rm -rf "$STAGE" && mkdir -p "$STAGE"
+		cp "$S"/device/iris/install.sh "$S"/device/iris/uninstall.sh "$S"/device/iris/S46clockd "$STAGE/"
+		while read -r want f; do
+			mkdir -p "$STAGE/$(dirname "$f")"
+			cp "$PKGDIR/files/$f" "$STAGE/$f"
+		done <"$PKGDIR/sums"
+		echo "  ready: clockd $PKGVER, $(wc -l <"$PKGDIR/sums" | tr -d ' ') files"
+	else
+		step "Packaging"
+		sh "$S/device/iris/stage.sh" | grep -v -e '^  ' -e '^staged in' | sed 's/^/  /'
+		echo "  ready"
+	fi
+
+	step "Copying to the clock and installing"
+	# the staging folder goes to the clock's RAM, where there is room for it, else to /data
+	(cd "$STAGE" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$STAGE.list"
+	COPIED=
+	for P in /tmp/clockd-iris /data/local/tmp/clockd-iris; do
+		adb shell "rm -rf $P" >/dev/null 2>&1
+		adb push "$STAGE" $P >/dev/null 2>&1 && { COPIED=$P; break; }
+	done
+	[ -n "$COPIED" ] || { echo "Copying to the clock failed. Nothing was installed; check the connection and try again."; exit 1; }
+	# every file arrived whole: its size on the clock is its size here
+	SIZES=$(on_clock "cd $COPIED && wc -c $(tr '\n' ' ' < "$STAGE.list")")
+	BAD=
+	while read -r f; do
+		got=$(printf '%s\n' "$SIZES" | awk -v f="$f" '$2 == f { print $1 }')
+		[ "$got" = "$(wc -c < "$STAGE/$f" | tr -d ' ')" ] || BAD="$BAD $f(${got:-missing})"
+	done <"$STAGE.list"
+	rm -f "$STAGE.list"
+	if [ -n "$BAD" ]; then
+		echo "Some files arrived incomplete on the clock:$BAD. Nothing was installed; try again (USB is more reliable than Wi-Fi)."
+		adb shell "rm -rf $COPIED" >/dev/null 2>&1
+		exit 1
+	fi
+	OUT=$(on_clock "sh $COPIED/install.sh")
+	adb shell "rm -rf $COPIED" >/dev/null 2>&1
+	echo "$OUT" | grep -v '^installed;' | sed 's/^/  /' # the last line names what this script does itself
+	case "$OUT" in
+	*"installed;"*) ;;
+	*) echo "The install on the clock failed (output above). The clock keeps running what it had."; exit 1 ;;
+	esac
+	case "$OUT" in *"restart.sh"*) OUT="$OUT restart.sh" ;; esac
+fi
+if [ -n "$hook_new" ]; then
+	adb push "$S/device/iris/S46clockd" /etc/init.d/S46clockd.tmp >/dev/null 2>&1 && says_yes "chmod 755 /etc/init.d/S46clockd.tmp && mv -f /etc/init.d/S46clockd.tmp /etc/init.d/S46clockd && sync" || { echo "S46clockd could not be renewed (the update itself is installed; the hook works on as it is)."; exit 1; }
+	echo "  boot hook renewed"
+fi
+
+if [ -z "$START" ]; then
+	step "Installed, not started (--no-start)"
+elif echo "$OUT" | grep -q "restart.sh"; then
+	step "Restarting clockd"
+	on_clock "sh /data/local/clockd/restart.sh" | tail -n 1 | cut -c1-100 | sed 's/^/  /'
+else
+	FIRST=1
+	if [ -n "$YES" ]; then ok=y; else printf 'Restart the clock now? clockd starts about half a minute after it has booted. Type y and press Enter: '; read -r ok || ok=; fi
+	case "$ok" in
+	y|Y|yes) step "Restarting the clock"; adb shell "reboot" >/dev/null 2>&1 || adb reboot; echo "  The clock is restarting." ;;
+	*) step "Not restarted"; echo "  clockd starts at the next boot, or now by hand:  adb${SERIAL:+ -s $SERIAL} shell setsid sh /data/local/clockd/run.sh" ;;
+	esac
+fi
+step "Done. What to do next"
+n=1
+SFX=$(printf '%s' "$MAC" | tr -d ':' | tail -c 4)
+HOT=LenovoClock-$(printf '%s' "$SFX" | tr a-f A-F)
+WEB=http://${NAME:-lenovo-clock-$SFX}.local/
+if [ -n "$IP" ]; then
+	echo "$n. Open the clock's web page: http://$IP/ or $WEB"
+else
+	echo "$n. Put the clock on your Wi-Fi from its web page over the USB cable:"
+	echo "     adb${SERIAL:+ -s $SERIAL} forward tcp:8080 tcp:80   then   http://127.0.0.1:8080/"
+	if [ -f "$S/device/iris/setup-ap.sh" ]; then
+		echo "   or join its setup Wi-Fi \"$HOT\" from a phone once the clock is up, and open http://192.168.255.249/"
+	fi
+	echo "   After that the page is at $WEB"
+fi
+echo "   The login page shows which button on the clock to press."
+n=$((n + 1))
+KEY=$(on_clock "cat /data/local/clockd/api.key 2>/dev/null" | tr -d '\n')
+echo "$n. Add it to Home Assistant: Settings > Devices & services. The clock shows up as a discovered"
+echo "   ESPHome device; HA then asks for the ESPHome encryption key. Find the key on the clock's web page"
+echo "   (Home Assistant tab), or print it with:  adb${SERIAL:+ -s $SERIAL} shell cat /data/local/clockd/api.key"
+[ -n "$KEY" ] || echo "   (on a first install the key is created when clockd first starts)"
+n=$((n + 1))
+echo "$n. Back to the stock software:  satellite/install-clock-alexa.sh${SERIAL:+ -s $SERIAL} --uninstall, then restart the clock."
