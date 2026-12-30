@@ -2,16 +2,19 @@ package tui
 
 import (
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	"lenovo-satellite/internal/display"
 )
 
-// A short version of the luna teaser (cmd/clockd/teaser.go) on the
+// A short version of the clock's teaser (cmd/clockd/teaser.go) on the
 // terminal's four digits at start: the time starts to glitch, the noise
 // grows until nothing of the time is left, dies away into a dark face where
-// a lone segment sparks now and then, then the segments settle into "luna",
-// which holds for a moment before the clock comes back. Any key skips it.
+// a lone segment sparks now and then, then the segments settle into the
+// clock's word (teaserWord: "luna" on the Essential, "IrIS" on the Smart
+// Clock with Alexa), which holds for a moment before the clock comes back.
+// Any key skips it.
 //
 // teaserTiming: the phase boundaries, counted from the start. Zero fade and
 // dark skip those phases.
@@ -53,10 +56,25 @@ type Teaser struct {
 	start time.Time
 	seed  uint64
 	tm    teaserTiming
+	word  [4]byte
 }
 
-func NewTeaser(now time.Time) *Teaser {
-	return &Teaser{start: now, seed: rand.Uint64(), tm: teaserIntro}
+// NewTeaser is the intro for the clock on board (the status's "board"; none
+// or one not known here: the Essential's word).
+func NewTeaser(now time.Time, board string) *Teaser {
+	return &Teaser{start: now, seed: rand.Uint64(), tm: teaserIntro, word: teaserWord(board)}
+}
+
+// teaserWord is the word the segments settle into on a board: the clock's
+// own (cmd/clockd/teaser.go). "IrIS" on the Smart Clock with Alexa, its I
+// the 1's two right segments and its S the 5's; "luna" everywhere else.
+func teaserWord(board string) [4]byte {
+	if strings.EqualFold(board, "iris") {
+		return [4]byte{0x06, 0x50, 0x06, 0x6d}
+	}
+	var f display.Frame
+	f.Big("luna")
+	return [4]byte{f.A[0], f.A[1], f.A[2], f.A[3]}
 }
 
 // Frame is what the digits show t into the teaser, given the normal frame;
@@ -69,10 +87,7 @@ func (t *Teaser) Frame(normal [4]byte, now time.Time) ([4]byte, bool) {
 		return normal, false
 	}
 	rng := rand.New(rand.NewPCG(t.seed, uint64(d/tm.step)))
-	var luna [4]byte
-	var f display.Frame
-	f.Big("luna")
-	copy(luna[:], f.A[:4])
+	word := t.word
 	ramp := func(a, b time.Duration) float64 { return float64(d-a) / float64(b-a) }
 	switch {
 	case d < tm.calm:
@@ -108,15 +123,15 @@ func (t *Teaser) Frame(normal [4]byte, now time.Time) ([4]byte, bool) {
 		if tm.formFades {
 			p *= 1 - q
 		}
-		return blend(segNoise(rng, p), luna, rng, q), true
+		return blend(segNoise(rng, p), word, rng, q), true
 	case d < tm.hold:
-		out := luna
+		out := word
 		if rng.Float64() < 0.12 {
 			out[rng.IntN(4)] ^= 1 << rng.IntN(7)
 		}
 		return out, true
 	default:
-		return blend(glitch(luna, rng, 0.08), normal, rng, ease(ramp(tm.hold, tm.length))), true
+		return blend(glitch(word, rng, 0.08), normal, rng, ease(ramp(tm.hold, tm.length))), true
 	}
 }
 

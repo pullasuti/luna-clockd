@@ -20,8 +20,12 @@ const splashTotal = 1400 * time.Millisecond
 // first status is in).
 func (m *Model) startSplash(at time.Time) {
 	if m.Intro && m.Motion {
+		board := ""
+		if m.Status != nil {
+			board = m.Status.Board
+		}
 		m.SplashAt = at
-		m.teaser = NewTeaser(at)
+		m.teaser = NewTeaser(at, board)
 	}
 	m.Intro = false
 }
