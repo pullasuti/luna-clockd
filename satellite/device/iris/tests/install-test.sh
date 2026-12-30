@@ -248,6 +248,17 @@ ok "the package is removed from the clock" '[ ! -e "$FAKE/tmp/clockd-release.tar
 ok "an unchanged hook is left as it is" '! has "$T/calls" "push /etc/init.d/S46clockd.tmp"'
 kill $LAUNCHER 2>/dev/null; LAUNCHER=
 
+# the same version already: nothing changes, nothing restarts
+setup_installed
+cat > "$FAKE/data/local/clockd/clockd" <<EOC
+#!/bin/sh
+echo "clockd: already installed, nothing changed"
+EOC
+chmod 755 "$FAKE/data/local/clockd/clockd"
+run --release "$T/clockd-1.10.0-cd4n342y.tar.gz" --yes
+ok "nothing to install: said, and nothing restarted" 'has "$T/out.log" "Already installed" && ! has "$T/calls" "restart.sh" && ! has "$T/calls" "^reboot"'
+kill $LAUNCHER 2>/dev/null; LAUNCHER=
+
 # a changed boot hook (the clock's differs from this checkout's): renewed
 setup_installed; echo "# older hook" > "$FAKE/etc/init.d/S46clockd"
 run --release "$T/clockd-1.10.0-cd4n342y.tar.gz" --yes

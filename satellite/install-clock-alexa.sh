@@ -52,7 +52,7 @@
 set -e
 S=$(cd "$(dirname "$0")" && pwd -P) # the real folder, as in release.sh
 SERIAL=${ADB_SERIAL:-}
-BUILD=1 START=1 YES= RELEASE= CHECK= UNINST=
+BUILD=1 START=1 YES= RELEASE= CHECK= UNINST= UNCHANGED=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-s) SERIAL=$2; shift 2 ;;
@@ -69,6 +69,7 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$CHECK" ] || BUILD= RELEASE=
 [ -z "$UNINST" ] || BUILD= RELEASE= START=
+[ -z "$RELEASE" ] || [ -z "$BUILD" ] || { echo "--release and --build: one of them (a package is installed as it is)" >&2; exit 2; }
 
 if [ -n "$RELEASE" ]; then
 	[ -f "$RELEASE" ] || { echo "no such package: $RELEASE" >&2; exit 2; }
@@ -322,9 +323,9 @@ if [ -n "$UPDATE" ]; then
 		*"not defined: -install"*) echo "Not installed: the clockd on the clock is older than its packages. Install once without --release."; exit 1 ;;
 		*"older than the installed"*) echo "Not installed: this package is older than the clockd on the clock."; exit 1 ;;
 		*"restart clockd to switch"*) OUT="$OUT restart.sh" ;;
-		*"nothing changed"*) START= ;;
+		*"nothing changed"*) START=; UNCHANGED=1 ;;
 		*) echo "Not installed (reason above). The clock keeps its current clockd."; exit 1 ;;
-	esac
+		esac
 	# the boot hook is the installer's, not the package's: this checkout's, when it changed
 	[ "$(on_clock "md5sum /etc/init.d/S46clockd" | cut -d' ' -f1)" = "$(md5 "$S/device/iris/S46clockd")" ] || hook_new=1
 else
@@ -382,8 +383,16 @@ if [ -n "$hook_new" ]; then
 	echo "  boot hook renewed"
 fi
 
-if [ -z "$START" ]; then
+if [ -n "$UNCHANGED" ]; then
+	step "Already installed"
+	echo "  The clock runs this version's files already; nothing changed, nothing restarted."
+elif [ -z "$START" ]; then
 	step "Installed, not started (--no-start)"
+	if echo "$OUT" | grep -q "restart.sh"; then
+		echo "  Switch to the new clockd with:  adb${SERIAL:+ -s $SERIAL} shell sh /data/local/clockd/restart.sh"
+	else
+		echo "  clockd starts at the next boot, or now by hand:  adb${SERIAL:+ -s $SERIAL} shell setsid sh /data/local/clockd/run.sh"
+	fi
 elif echo "$OUT" | grep -q "restart.sh"; then
 	step "Restarting clockd"
 	on_clock "sh /data/local/clockd/restart.sh" | tail -n 1 | cut -c1-100 | sed 's/^/  /'
