@@ -24,11 +24,12 @@ import (
 // The Smart Clock with Alexa (board.Iris) is a clock to everything that is
 // not hardware: the Essential's names, state directory, Home Assistant
 // entities and status, its parts listed as present except the USB socket,
-// which carries adb there. None of the Essential's hardware paths runs on it
-// (the face's UARTs, the SN3112 LEDs, the night light's sysfs file, the
-// keypad, the playback device and the amp gate, the vendor microphone
-// service, the Bluetooth bring-up, release packages): each says so once and
-// otherwise does nothing. These tests stand where the board keeps each of
+// which carries adb there. Of the Essential's hardware paths none runs on it
+// (the face's UARTs, the SN3112 LEDs, the keypad, the playback device and
+// the amp gate, the vendor microphone service, the Bluetooth bring-up,
+// release packages): each says so once and otherwise does nothing. Its
+// buttons, mute switch and night light are driven, on their own files
+// (irisbuttons_test.go). These tests stand where the board keeps each of
 // those paths from it; the other boards' results are as before.
 
 const notYet = "not supported on this model yet"
@@ -114,6 +115,7 @@ func TestIrisStateDirAndParts(t *testing.T) {
 // the Essential's list.
 func TestIrisStatusAndEntities(t *testing.T) {
 	irisUSB(t)
+	irisNightLightRig(t) // buildPeripherals restores the last level: the Iris write is stood in
 	d := statusDaemon(t, board.Iris)
 	d.out = output.New(quietLog(&syncBuf{}))
 	b := &webBackend{d: d, tk: d.tk, usb: newUSBSock(t.TempDir(), d.log, nil)}
@@ -257,29 +259,6 @@ func TestIrisLEDs(t *testing.T) {
 	}
 }
 
-// The buttons: neither the Essential's keypad reader (this board's
-// /dev/input/event0 is the accelerometer) nor the Dots' runs; one line.
-func TestIrisButtons(t *testing.T) {
-	var r pathRig
-	r.standIn(t)
-	var buf syncBuf
-	d := statusDaemon(t, board.Iris)
-	d.log = quietLog(&buf)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() { d.runButtons(ctx); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(300 * time.Millisecond):
-		t.Fatal("a key reader started")
-	}
-	if got := r.paths(); len(got) != 0 {
-		t.Errorf("ran %q", got)
-	}
-	irisLines(t, &buf, "buttons")
-}
-
 // The microphones: neither source runs (not the Essential's hw:0,3 nor its
 // vendor service, not the Dots' array), one line, and the loop waits for ctx
 // like a source that is off. The web UI's mic status shows nothing running.
@@ -311,47 +290,6 @@ func TestIrisMics(t *testing.T) {
 	}
 	if act, err, filt, _, _ := ms.status(); act != "" || err != "" || filt {
 		t.Errorf("a source shows as running: %q %q %v", act, err, filt)
-	}
-}
-
-// The night light: the entity, the setting and the schedule keep their state
-// as on the Essential, but nothing is written to its sysfs file (which of
-// this board's LEDs is the night light is not settled): the write says so
-// once, from wherever it comes (the setting, the schedule's pulse, identify).
-// On the Essential the same writes reach the hardware.
-func TestIrisNightLight(t *testing.T) {
-	var writes []int
-	oldHW := nightLightHW
-	nightLightHW = func(level int) error { writes = append(writes, level); return nil }
-	t.Cleanup(func() { nightLightHW = oldHW })
-
-	var buf syncBuf
-	d := statusDaemon(t, board.Iris)
-	d.log = quietLog(&buf)
-	d.initSavers()
-	d.buildPeripherals() // restores the last level: the first write
-	d.setNightLightByHand(100)
-	d.setNightLight(40)
-	d.pulseNightLight(0.5)
-	d.endNightLightPulse()
-	if err := d.identifyLight(64); err != nil {
-		t.Error(err)
-	}
-	if len(writes) != 0 {
-		t.Errorf("the night light's hardware was written %v", writes)
-	}
-	irisLines(t, &buf, "night light")
-	// the state is kept: the entity shows the level
-	if l := d.hw.nightLight; l == nil || !l.Get().On {
-		t.Errorf("the night light entity %v", l)
-	}
-	// the Essential's write reaches the hardware
-	d.board = board.Luna
-	var buf2 syncBuf
-	d.log = quietLog(&buf2)
-	d.setNightLight(40)
-	if !slices.Equal(writes, []int{40}) || len(splitLines(buf2.String())) != 0 {
-		t.Errorf("the Essential: hardware %v, logged %q", writes, buf2.String())
 	}
 }
 

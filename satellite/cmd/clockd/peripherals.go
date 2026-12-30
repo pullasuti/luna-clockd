@@ -251,16 +251,15 @@ var (
 
 // runButtons reads the keys until ctx ends (retrying if the device goes
 // away); the board says which: both Echo Dots read theirs with the Dot's
-// reader (the same key codes, each its own mute file; dotbuttons.go). The
-// Smart Clock with Alexa's keys are GPIOs the stock's driver exports, with no
-// input device for them (its /dev/input/event0 is the accelerometer): nothing
-// is read there until its buttons are driven.
+// reader (the same key codes, each its own mute file; dotbuttons.go), the
+// Smart Clock with Alexa polls the GPIOs its kernel exports, with no input
+// device for them (irisbuttons.go), the Essential reads its keypad.
 func (d *daemon) runButtons(ctx context.Context) {
 	switch d.board {
 	case board.Biscuit, board.Donut:
 		dotButtons(d, ctx) // other keys on other devices (dotbuttons.go)
 	case board.Iris:
-		d.notYet("buttons")
+		d.runIrisButtons(ctx)
 	default:
 		clockButtons(d, ctx)
 	}
