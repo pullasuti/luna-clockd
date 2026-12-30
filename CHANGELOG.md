@@ -8,6 +8,13 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.7 (2026-12-30)
+
+The web page of the Smart Clock with Alexa shows that clock, with its cloth, its light bar and its mute symbol.
+
+- The cloth can be red or blue: Display > Clock face > Colour of the clock.
+- Its status LEDs are drawn as the one bar they are.
+
 ## 1.9.6 (2026-12-30)
 
 A clock that is also connected over a USB cable no longer sends Home Assistant to the cable's address.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A mock clockd for browser checks of the web UI.
 
-Serves index.html and answers the API the way a Lenovo clock or the Echo Dot 2
-("halo") would, so the page can be checked without a device. Nothing here is
+Serves index.html and answers the API the way a Lenovo clock, the Smart Clock
+with Alexa ("alexa") or the Echo Dot 2 ("halo") would, so the page can be checked without a device. Nothing here is
 clockd's code: the status keys
 are copied from webui.go (Status; the Dot's from cmd/clockd parts.go too: no USB
 socket, no night light, no proximity, no thermal zone, "without" naming them),
@@ -10,7 +10,7 @@ config.json is config.Defaults() (a test in internal/config keeps it current), a
 the ring's frames are a rough imitation of ring.go's shapes (enough to see the
 picture move).
 
-    uimock.py [PORT [clock|dot [PATH/TO/index.html [LOGFILE]]]]
+    uimock.py [PORT [clock|alexa|dot [PATH/TO/index.html [LOGFILE]]]]
 
 Without arguments: the clock, with this checkout's page, on http://localhost:8791/,
 no log. The page is read from the file for every request: edit it, then reload.
@@ -49,6 +49,11 @@ from urllib.parse import urlparse, parse_qs
 HERE = os.path.dirname(os.path.abspath(__file__))
 _args = dict(enumerate(sys.argv[1:]))
 PORT, KIND, LOG = int(_args.get(0, 8791)), _args.get(1, "clock"), _args.get(3)
+# the Smart Clock with Alexa answers as the clock does, except its name, its face (the LED bar, the
+# mute symbol) and what it lacks. UIMOCK_FACE=all shows every light.
+ALEXA = KIND == "alexa"
+if ALEXA:
+    KIND = "clock"
 HTML = _args.get(2, os.path.join(HERE, "..", "..", "internal", "web", "ui", "index.html"))
 PAGE_PATH = HTML
 
@@ -60,6 +65,8 @@ WORDS = {
     "dot": dict(board="halo", product="Echo Dot", model="Echo Dot 2", vendor="Amazon",
                 noun="speaker", Noun="Speaker", speaker="Speaker", hotspot="EchoDot"),
 }[KIND]
+if ALEXA:
+    WORDS.update(board="iris", model="Lenovo Smart Clock (Alexa)", vendor="Lenovo or Amazon")
 LOGIN = os.environ.get("UIMOCK_LOGIN", "")  # "", "welcome" or "login"
 # the state the status and the ring show (the Dot's front page hero): at start from UIMOCK_STATE, then
 # GET /__mock?state=<name>. The ring's state per page state (None: idle).
@@ -261,10 +268,12 @@ def status():
         "ambient_light": (94 if before else 80) if dot else 40, "ambient_raw": (213.0 if before else 185.0) if dot else 4.2,
         "display_brightness": 10 if KIND == "clock" else 0,
         "display_off": False, "face": "ok" if KIND == "clock" else "none", "lights": 4 if KIND == "clock" else 0,
-        "board": "luna" if KIND == "clock" else "halo", "night_active": False, "dnd": False,
+        "board": WORDS["board"], "night_active": False, "dnd": False,
         "setup": {"available": True, "active": True, "reason": "no saved network", "hotspot": WORDS["hotspot"] + "-5E6F", "secured": True} if page == "setup" else None,
         "mic_source": "webrtc", "mic_source_error": "", "aec_filtering": True,
     }
+    if ALEXA:
+        s["without"] = ["usb", "nightlight"]
     if dot:
         # what clockd reports on the Dot (webui.go Status, cmd/clockd parts.go): no USB socket,
         # no radio stick, no night light, no thermal zone we know of: the keys are absent
@@ -394,6 +403,12 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/config":
             with LOCK:
                 return self.send(200, {"config": STATE["config"], "wake_words": []})
+        if p == "/api/face" and ALEXA:
+            on = os.environ.get("UIMOCK_FACE") == "all"
+            return self.send(200, {
+                "live": True, "moving": False, "brightness": 16, "ms": 0, "leds": [[0, 0, 0]] * 4, "night_light": 0,
+                "a": [0x7f] * 6 if on else [0x06, 0x6f, 0x5b, 0x4f, 0, 0], "b": [0x7f] * 6 if on else [0x5b, 0, 0x0c, 0x11, 0x02, 0x08],
+                "bar": [[255, 0, 0]] * 5 if on else [[0, 0, 0]] * 5, "mute_symbol": on})
         if p == "/api/face":
             if KIND == "clock":
                 return self.send(200, {"live": True, "moving": False, "brightness": 10, "digits": "1234", "leds": [0, 0, 0, 0]})

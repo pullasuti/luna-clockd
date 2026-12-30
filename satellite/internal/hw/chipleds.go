@@ -1,6 +1,10 @@
 package hw
 
-import "lenovo-satellite/internal/is31"
+import (
+	"sync"
+
+	"lenovo-satellite/internal/is31"
+)
 
 // ChipLEDs drives the five RGB status LEDs of the Smart Clock with Alexa
 // through the IS31FL3279 that drives its face too (is31.Chip, one writer
@@ -10,6 +14,9 @@ import "lenovo-satellite/internal/is31"
 // them here.
 type ChipLEDs struct {
 	chip *is31.Chip
+
+	mu   sync.Mutex
+	last [5]RGB
 }
 
 // NewChipLEDs is the status LEDs on chip (nil: Set writes nothing).
@@ -26,6 +33,9 @@ func (l *ChipLEDs) Set(c [5]RGB) error {
 	if l == nil || l.chip == nil {
 		return nil
 	}
+	l.mu.Lock()
+	l.last = c
+	l.mu.Unlock()
 	var err error
 	for i, x := range c {
 		for ch, v := range [3]byte{x.R, x.G, x.B} {
@@ -35,6 +45,17 @@ func (l *ChipLEDs) Set(c [5]RGB) error {
 		}
 	}
 	return err
+}
+
+// Last is the frame last given to Set (dark before the first, or without the
+// chip): the web UI's picture of the bar.
+func (l *ChipLEDs) Last() [5]RGB {
+	if l == nil {
+		return [5]RGB{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.last
 }
 
 // Classic is the classic palette's colour of the i-th status LED from the

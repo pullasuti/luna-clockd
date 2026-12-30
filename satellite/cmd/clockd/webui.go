@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/baseupdate"
 	"math"
 	"net"
@@ -396,6 +397,15 @@ func (b *webBackend) Face() map[string]any {
 		"leds": leds, "night_light": b.d.nightLevel(),
 		"ms":     time.Now().Nanosecond() / 1e6,
 		"moving": !b.d.face.textIdle() || b.d.face.teaserOn() || b.d.face.animating() || (b.d.face.mood != nil && b.d.face.mood() != moodNone)}
+	if b.d.board == board.Iris { // its five LEDs behind one bar, and the symbol its mute switch lights
+		bar := [][3]int{}
+		for _, c := range b.d.hw.leds5.Last() {
+			bar = append(bar, [3]int{int(c.R), int(c.G), int(c.B)})
+		}
+		b.d.mu.Lock()
+		m["bar"], m["mute_symbol"] = bar, b.d.hwMuted
+		b.d.mu.Unlock()
+	}
 	if ring := b.d.ringSegments(); ring != nil { // the Echo Dot 2's twelve segments
 		m["ring"] = ring
 	}
@@ -887,6 +897,13 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 	case "off", "icon", "icon_blink", "small", "message":
 	default:
 		return fmt.Errorf("unknown connection-lost hint %q", c.Display.HALostHint)
+	}
+	switch c.Display.Cloth {
+	case "red", "blue":
+	case "": // a page or a backup from before the setting
+		c.Display.Cloth = "red"
+	default:
+		return fmt.Errorf("unknown cloth colour %q", c.Display.Cloth)
 	}
 	switch c.Display.TimerTick {
 	case "minus", "blink", "bar", "off":

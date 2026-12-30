@@ -312,3 +312,28 @@ func TestIrisNoNightLight(t *testing.T) {
 		t.Errorf("night light writes %v, entity %v; want none", writes, d.hw.nightLight)
 	}
 }
+
+// The page's picture gets this board's five LEDs and its mute symbol (lit by
+// the switch, not by the mute in software); other boards' answer is as before.
+func TestIrisFacePicture(t *testing.T) {
+	d, _, _, _ := heroDaemon(t, board.Iris)
+	b := &webBackend{d: d}
+	d.mu.Lock()
+	d.hwMuted, d.softMuted = false, true
+	d.mu.Unlock()
+	f := b.Face()
+	if bar, ok := f["bar"].([][3]int); !ok || len(bar) != 5 || f["mute_symbol"] != false {
+		t.Errorf("bar %v, mute symbol %v", f["bar"], f["mute_symbol"])
+	}
+	d.mu.Lock()
+	d.hwMuted = true
+	d.mu.Unlock()
+	if f = b.Face(); f["mute_symbol"] != true {
+		t.Error("the switch is on, the symbol is not")
+	}
+	d.board = board.Luna
+	f = b.Face()
+	if _, has := f["bar"]; has {
+		t.Error("the Essential's picture has a bar")
+	}
+}

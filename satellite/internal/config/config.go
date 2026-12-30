@@ -791,6 +791,9 @@ type Display struct {
 	// minutes go out briefly every 2 s), "bar" (the weekday marks shrink as
 	// the time runs out) or "off".
 	TimerTick string `json:"timer_tick"`
+	// Cloth is the colour of the Smart Clock with Alexa's cloth in the web
+	// UI's picture of it: "red" (default) or "blue". Other clocks ignore it.
+	Cloth string `json:"cloth"`
 }
 
 // The digit-change styles (Display.DigitAnim) as the settings offer them,
@@ -853,7 +856,7 @@ func Defaults() Config {
 		TimeSource:         TimeHomeAssistant,
 		NTPIntervalMinutes: 60,
 		WakeWords:          []string{"okay_nabu"},
-		Display:            Display{Enabled: true, Brightness: 10, Clock24h: true, ColonBlink: true, AutoBrightness: true, ScrollMs: 250, BrightnessMin: 1, Eyes: false, StartupAnimation: true, DigitAnim: DigitAnimOff, DigitAnimSpeed: DefaultAnimSpeed, HALostHint: "icon", TimerOnFace: true, TimerTick: "minus"},
+		Display:            Display{Enabled: true, Brightness: 10, Clock24h: true, ColonBlink: true, AutoBrightness: true, ScrollMs: 250, BrightnessMin: 1, Eyes: false, StartupAnimation: true, DigitAnim: DigitAnimOff, DigitAnimSpeed: DefaultAnimSpeed, HALostHint: "icon", TimerOnFace: true, TimerTick: "minus", Cloth: "red"},
 		Voice:              Voice{WakeSound: true, NoSpeechBeep: true, WakeVote: true, StopWord: true, StopCutoff: DefaultStopCutoff, AlarmSound: "gentle", SnoozeMinutes: 10, AlarmRepeats: 2, AlarmSpeechEvery: DefaultAlarmSpeechEvery, AlarmProfiles: []AlarmProfile{}, WakeSensitivity: "slight", WakeEasierPlaying: true, StartupSound: "arpeggio", MicSource: "webrtc", AttemptClips: true, Shush: false, ShowExchange: true},
 		LEDs:               DefaultLEDs(),
 		Sendspin:           Sendspin{Enabled: true, ShowNowPlaying: true},

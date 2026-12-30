@@ -452,6 +452,16 @@ ul.up-notes, .up-notes ul { padding-left:18px; margin:6px 0; max-height:12em; ov
 .face-svg .ln { stroke-width:6; }
 .face-svg .ln circle { stroke-width:3.5; }
 .face-svg .ln.fog { stroke-width:4.5; }
+/* the Smart Clock with Alexa's face (FACE_IRIS): its own line symbols and letters, the cloth in two colours */
+.face-svg .sg .s { fill:none; stroke-width:3.8; stroke-linecap:round; stroke-linejoin:round; }
+.face-svg .sg .s.thin { stroke-width:3.2; } .face-svg .sg .s.hair { stroke-width:2.1; }
+.face-svg.iris rect { stroke:none; }
+.face-svg.iris text { font-weight:500; font-size:34px; } .face-svg.iris text.db { font-size:24px; }
+.face-svg.iris { --c0:#d24e2f; --c1:#f28a68; --c2:#7a1f10; --c3:#ffd8c8; }
+.face-svg.iris[data-cloth="blue"] { --c0:#8ba5b1; --c1:#bccdd4; --c2:#46626f; --c3:#f0f4f4; }
+.face-svg.iris .c0 { fill:var(--c0); }
+.face-svg.iris .c1, .face-svg.iris .c2, .face-svg.iris .c3 { fill:none; stroke:var(--c1); stroke-width:1.5; stroke-linecap:round; }
+.face-svg.iris .c2 { stroke:var(--c2); stroke-width:1.3; } .face-svg.iris .c3 { stroke:var(--c3); stroke-width:1.7; }
 /* with the live picture: the picture leads, date / weather / status as one column beside it;
    the time is in the picture (and the header), so no second one here */
 /* the right column sits in the middle rows between two flexible ones, so it is centred on
@@ -565,6 +575,11 @@ body[data-style=luna] .swatches .on { outline:2px solid var(--lit); outline-offs
 html[data-scheme=light] body[data-style=luna] .swatches .on { outline-color:var(--acc); box-shadow:none; }
 .ledmini { display:inline-flex; gap:4px; padding:4px 6px; border-radius:99px; background:#111215; flex:0 0 auto; }
 .ledmini i { width:7px; height:7px; border-radius:50%; background:#24262b; }
+/* the Smart Clock with Alexa: its LEDs are one bar */
+html[data-board="iris"] .ledmini, html[data-board="iris"] .ledbar { gap:0; }
+html[data-board="iris"] .ledmini i, html[data-board="iris"] .ledbar i { border-radius:0; }
+html[data-board="iris"] :is(.ledmini, .ledbar) i:first-child { border-radius:99px 0 0 99px; }
+html[data-board="iris"] :is(.ledmini, .ledbar) i:last-child { border-radius:0 99px 99px 0; }
 /* the Echo Dot 2's ring (Light ring card): the Dot as on the front page, and a small ring per state, both
    imitating the state (as the Status LEDs card's bar does); the rim's unlit grey is the diffuser's */
 .ringsim { position:relative; overflow:hidden; background:#0d0e10; border-radius:14px; padding:18px 12px 12px; margin:4px 0 12px; text-align:center; }
@@ -1111,8 +1126,10 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
           <label class="tgl" title="24-hour clock (off: 12-hour with AM/PM)"><input type="checkbox" name="display.clock_24h"><svg class="ic"><use href="#i-clock"/></svg><span>24-hour</span></label>
           <label class="tgl" title="The colon blinks once a second"><input type="checkbox" name="display.colon_blink"><svg class="ic"><use href="#i-ellipsis-vertical"/></svg><span>Blinking colon</span></label>
           <label class="tgl" title="Animated eyes while the assistant is listening, thinking and speaking"><input type="checkbox" name="display.eyes"><svg class="ic"><use href="#i-eye"/></svg><span>Eyes</span></label>
-          <label class="tgl" title="The luna teaser plays once when clockd starts (after a restart)"><input type="checkbox" name="display.startup_animation"><svg class="ic"><use href="#i-sparkles"/></svg><span>Startup animation</span></label>
+          <label class="tgl" title="A short glitch animation plays once when clockd starts (after a restart)"><input type="checkbox" name="display.startup_animation"><svg class="ic"><use href="#i-sparkles"/></svg><span>Startup animation</span></label>
         </div>
+        <div data-needs="iris"><label for="cf-cloth">Colour of the clock</label>
+        <select name="display.cloth" id="cf-cloth" data-seg><option value="red">Red</option><option value="blue">Blue</option></select></div>
         <div class="hint" id="face-tgl-hint">Turning the clock face off or on takes effect after a restart.</div>
         <label for="cf-anim">Digit change</label>
         <select name="display.digit_anim" id="cf-anim">
@@ -2350,6 +2367,8 @@ function hasPart(need) {
   if (need === 'leds') return lastStatus.lights !== 0;
   if (need === 'ring') return !!(lastStatus.ring && lastStatus.ring.present);
   if (need === 'clock') return lastStatus.board !== 'halo';
+  if (need === 'iris') return lastStatus.board === 'iris'; // the Smart Clock with Alexa's own (the cloth's colour)
+  if (need === 'classic') return lastStatus.board !== 'iris'; // four colours side by side: its LEDs are one bar
   if (need === 'halo') return lastStatus.board === 'halo'; // the Echo Dot 2's own (its front page hero)
   return !(lastStatus.without || []).includes(need);
 }
@@ -2375,7 +2394,7 @@ function needsUI() {
     sec.querySelectorAll('.gridgroup').forEach(g => setHidden(g, gone(g.textContent)));
   }
   // the hero names the device kind (luna the clock, halo the Dot); the Display tab is the lights' on a device without a face
-  setText($('.hero .brand span'), lastStatus.board === 'halo' ? 'halo' : 'luna');
+  setText($('.hero .brand span'), lastStatus.board || 'luna');
   const nav = $('nav button[data-tab="display"]'); // the tab's button (not body, which carries the open tab's name too)
   if (nav) nav.querySelectorAll('.lbl, .short').forEach(sp => setText(sp, has('face') ? 'Display' : 'Lights'));
   const navIcon = nav && nav.querySelector('use'), want = has('face') ? '#i-alarm-clock' : '#i-lightbulb';
@@ -2835,6 +2854,7 @@ let faceN = 0;
 function buildFace(el) {
   if (!el || el._built) return;
   const u = 'face' + (++faceN) + '-';
+  if (irisFace()) { buildIris(el, u); return; }
   const parts = FACE.map(([chip, grid, mask, svg], i) => `<g class="sg" data-i="${i}">${svg}</g>`).join('');
   el.innerHTML = `<svg viewBox="-60 -70 1120 690" class="face-svg" role="img" aria-label="The clock face">
     <defs>
@@ -2853,6 +2873,7 @@ function buildFace(el) {
 }
 function paintFace(el, f) {
   buildFace(el);
+  if (irisFace()) { paintIris(el, f); return; }
   // each part is written only when it changed: rewriting the LED fills and glows re-renders
   // their blurs even when nothing changed (heavy on zoomed phones); a colon blink then only
   // toggles the colon segments
@@ -2869,6 +2890,108 @@ function paintFace(el, f) {
     c.style.filter = lit ? `drop-shadow(0 0 8px rgb(${r},${g},${b}))` : '';
   });
   if (changed('nl', f.night_light)) el.querySelector('.f-night').setAttribute('opacity', ((f.night_light || 0) / 255).toFixed(2));
+}
+// ---- the Smart Clock with Alexa's face ----
+// Panel units again (1000 x 593 the glass), measured from photos of the clock with everything lit.
+// The same frame bytes as above. Its status LEDs sit behind one bar, and its red mute symbol is
+// lit by the switch itself. [chip, grid, mask, svg]; chip 't': lit only by the test pattern.
+const irisFace = () => document.documentElement.dataset.board === 'iris';
+const FACE_IRIS = (() => {
+  const el = [];
+  const hseg = (a, b, y, t) => `<polygon points="${a},${y} ${a + t / 2},${y - t / 2} ${b - t / 2},${y - t / 2} ${b},${y} ${b - t / 2},${y + t / 2} ${a + t / 2},${y + t / 2}"/>`;
+  const vseg = (x, a, b, t) => `<polygon points="${x},${a} ${x + t / 2},${a + t / 2} ${x + t / 2},${b - t / 2} ${x},${b} ${x - t / 2},${b - t / 2} ${x - t / 2},${a + t / 2}"/>`;
+  const segs = (x, y, w, h, t, g = t * .29) => {
+    const L = x + t / 2, R = x + w - t / 2, T = y + t / 2, B = y + h - t / 2, M = (T + B) / 2;
+    return {a: hseg(L + g, R - g, T, t), b: vseg(R, T + g, M - g, t), c: vseg(R, M + g, B - g, t), d: hseg(L + g, R - g, B, t),
+            e: vseg(L, M + g, B - g, t), f: vseg(L, T + g, M - g, t), g: hseg(L + g, R - g, M, t)};
+  };
+  const digit = (chip, grid, ...box) => { const s = segs(...box); 'abcdefg'.split('').forEach((k, bit) => el.push([chip, grid, 1 << bit, s[k]])); };
+  const pick = (s, keys) => keys.split('').map(k => s[k]).join('');
+  [187.2, 336.7, 542.2, 690.6].forEach((x, i) => digit('a', i, x, 191.6, 121.7, 197.4, 20.6));
+  digit('a', 4, 482.2, 420.3, 49.4, 84.8, 9.2); digit('a', 5, 546.1, 420.3, 49.4, 84.8, 9.2);
+  digit('b', 0, 721.8, 422.5, 49.8, 84.8, 9.3); digit('b', 1, 786.2, 422.5, 49.8, 84.8, 9.3);
+  const lit = (grid, mask, svg) => el.push(['b', grid, mask, svg]), test = svg => el.push(['t', 0, 0, svg]);
+  const line = (d, c = '') => `<path class="s${c}" d="${d}"/>`;
+  const word = (x0, x1, y, t) => `<text x="${x0}" y="${y}" textLength="${x1 - x0}" lengthAdjust="spacingAndGlyphs">${t}</text>`;
+  const cloud = (x, y) => `M${x + 8} ${y + 19}a6.6 6.6 0 0 1-.6-13.1h1.6a11.4 11.4 0 0 1 21.6-3.6a8.4 8.4 0 0 1 1.6 16.7`;
+  const flake = (x, y) => `M${x} ${y - 4.6}v9.2M${x - 4} ${y - 2.3}l8 4.6M${x - 4} ${y + 2.3}l8-4.6`;
+  const o = (x, y) => pick(segs(x, y, 12.8, 23, 3.4, 1.1), 'abfg'); // the small square of % and the degree sign
+  lit(2, 0x01, line('M129.5 219.6a17.6 17.6 0 1 0 35.2 0a17.6 17.6 0 1 0-35.2 0M147 211v9.5h7M129.5 206.5l6-5M164.7 206.5l-6-5')); // alarm
+  lit(2, 0x0c, '<rect x="488.9" y="237.8" width="21.5" height="21.5"/><rect x="488.9" y="321.1" width="21.5" height="21.5"/>'); // colon
+  lit(2, 0x10, word(831, 884, 231.2, 'AM')); lit(2, 0x20, word(830, 882.5, 381.2, 'PM'));
+  lit(3, 0x01, hseg(648.3, 681.6, 464.1, 9.4)); // minus
+  lit(3, 0x06, vseg(702.2, 431.7, 460, 9.7) + vseg(702.2, 469.4, 497.8, 9.7)); // "1" of 1xx
+  lit(3, 0x08, o(847.2, 423.3) + pick(segs(864.4, 421.1, 28.9, 44.5, 7, 2), 'afeg')); // °F
+  lit(3, 0x10, o(847.2, 473.3) + pick(segs(864.4, 471.1, 28.9, 38.4, 7, 2), 'afed')); // °C
+  lit(3, 0x20, line('M396 420.5h26.5M396 432h26M396 443.3h26')); // fog
+  lit(3, 0x40, line('M394.7 492.7a14.5 14.5 0 1 0 29 0a14.5 14.5 0 1 0-29 0M409.2 485.6v8.4M409.2 499.2v.1')); // warning
+  lit(4, 0x01, line('M333.4 431.8a9.1 9.1 0 1 0 18.2 0a9.1 9.1 0 1 0-18.2 0M342.3 415.2v4M342.3 444.4v4M325.3 431.8h4M355.3 431.8h4M330.4 420l2.8 2.8M351.5 440.9l2.8 2.8M330.4 443.7l2.8-2.8M351.5 422.7l2.8-2.8')); // sun
+  lit(4, 0x02, line('M267.5 431a10.8 10.8 0 1 1 18.4 1.2M265 448.8a6.2 6.2 0 0 1 .4-12.4a10.6 10.6 0 0 1 20.2.6a6 6 0 0 1 .6 11.8z')); // cloudy
+  lit(4, 0x04, line('M325 485.6h15.6a3.4 3.4 0 1 0-2.6-5.4M325 491.8h28a5.3 5.3 0 1 0-4.6-8M333.5 498h12.6a4.3 4.3 0 1 1-3.8 6.3')); // wind
+  lit(4, 0x08, line(cloud(257.2, 480.5) + flake(266, 504) + flake(283.8, 504), ' thin')); // snow
+  lit(4, 0x10, line(cloud(188.6, 482.5) + 'M196.3 504.5l-2.8 3.2M208 504.5l-2.8 3.2M219.8 504.5l-2.8 3.2')); // rain
+  lit(4, 0x20, line(cloud(188.6, 420) + 'M193 441.5l-1.5 2.6M221 441.5l-1.5 2.6') + '<path d="M208 428.5l-9.5 11.5h6.5l-3 9.5l12-13h-6.8l4.4-8z"/>'); // thunder
+  test(line('M441 434l15.5-16.4l15.5 16.4h-4.5v12.9h-22v-12.9z')); // house
+  test(o(606.5, 469.4) + o(624.2, 487.2) + line('M627.6 472.6l-11.8 22.8', ' thin')); // %
+  test(line('M645.5 485v4.4M649.2 482v10.6M652.9 485v5M656.6 479v17M660.3 482v11M664 479v17M667.7 484v8', ' hair') + '<text class="db" x="677" y="508" text-anchor="middle">dB</text>');
+  [[216.5, 271.5, 'Sun'], [299, 362.5, 'Mon'], [390.5, 442.5, 'Tue'], [470.5, 535, 'Wed'], [562, 618.5, 'Thu'], [655.5, 692.5, 'Fri'], [735, 783, 'Sat']].forEach(([a, b, d], i) =>
+    lit(5, 1 << i, word(a, b, 161.6, d)));
+  return el;
+})();
+function buildIris(el, u) {
+  const body = 'M62-15H938A81 81 0 0 1 1019 66V703A40 40 0 0 1 979 743H21A40 40 0 0 1-19 703V66A81 81 0 0 1 62-15Z';
+  el.innerHTML = `<svg viewBox="-50 -45 1100 818" class="face-svg iris" role="img" aria-label="The clock">
+    <defs>
+      <linearGradient id="${u}fb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1c1f"/><stop offset=".08" stop-color="#111214"/><stop offset="1" stop-color="#08080a"/></linearGradient>
+      <pattern id="${u}w" width="22" height="12" patternUnits="userSpaceOnUse"><rect class="c0" width="22" height="12"/>
+        <path class="c2" d="M2.8 6l2.7 1.4L8.2 6M13.8 0l2.7 1.400L19.2 0M13.8 12l2.7 1.400L19.2 12M5.5 9v2.400M16.5 3v2.4"/>
+        <path class="c1" d="M5.5 3L.8 5.600M5.5 3l4.7 2.600M5.5 3L.8.4M5.5 3l4.7-2.600M16.5 9l-4.7 2.600M16.5 9l4.7 2.600M16.5 9l-4.7-2.600M16.5 9l4.7-2.6"/>
+        <path class="c3" d="M5.5 1.800v2.200M16.5 7.800v2.2"/></pattern>
+      <linearGradient id="${u}sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".04" stop-color="#fff" stop-opacity="0"/><stop offset=".82" stop-color="#000" stop-opacity=".02"/><stop offset="1" stop-color="#000" stop-opacity=".36"/></linearGradient>
+      <linearGradient id="${u}sd" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity=".32"/><stop offset=".04" stop-color="#000" stop-opacity="0"/><stop offset=".96" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".32"/></linearGradient>
+      <linearGradient id="${u}bar" gradientUnits="userSpaceOnUse" x1="427" y1="0" x2="570" y2="0">${[0, 1, 2, 3, 4].map(i => `<stop offset="${(.1 + i * .2).toFixed(1)}"/>`).join('')}</linearGradient>
+      <filter id="${u}glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <filter id="${u}bg" x="-40%" y="-300%" width="180%" height="700%"><feGaussianBlur stdDeviation="9"/></filter>
+    </defs>
+    ${['w', 'sh', 'sd'].map(k => `<path d="${body}" fill="url(#${u}${k})"/>`).join('')}
+    <path d="M99 687h166a5 5 0 0 1 5 5v51h-176v-51a5 5 0 0 1 5-5z" fill="#55565a"/><path d="M99 689h166" stroke="#fff" stroke-opacity=".18" stroke-width="2"/>
+    <rect width="1000" height="593" rx="76" fill="url(#${u}fb)"/>
+    <circle cx="179" cy="68" r="6"/><circle cx="821" cy="68" r="6"/>
+    <rect class="f-barglow" x="427" y="80" width="143" height="18" rx="9" fill="url(#${u}bar)" filter="url(#${u}bg)" opacity="0"/>
+    <rect class="f-bar" x="427" y="80" width="143" height="18" rx="9" fill="#17181b"/>
+    <g class="f-segs" filter="url(#${u}glow)">${FACE_IRIS.map(([, , , svg]) => `<g class="sg">${svg}</g>`).join('')}
+      <g class="f-mute" fill="none" stroke="#ff3a2c" stroke-width="3.8" stroke-linecap="round" opacity="0"><circle cx="148" cy="359.5" r="13.5"/><path d="M131.8 375l32.4-31"/></g></g>
+  </svg>`;
+  el._built = true; el._u = u;
+  el._segs = el.querySelectorAll('.f-segs .sg');
+}
+// the bar: every LED lights all of it, most at its own place, so neighbouring colours mix
+const BARMIX = [1, .55, .38, .28, .22];
+function barColours(leds) {
+  return leds.map((_, i) => {
+    let sum = 0; const c = [0, 0, 0];
+    leds.forEach((l, j) => { const w = BARMIX[Math.abs(i - j)]; sum += w; for (let k = 0; k < 3; k++) c[k] += w * (l[k] || 0); });
+    return shown(c.map(v => v / sum));
+  });
+}
+function paintIris(el, f) {
+  if (el._paintedSegs !== el._segs) { el._paintedSegs = el._segs; el._p = {}; }
+  const p = el._p, changed = (k, v) => { v = JSON.stringify(v); if (p[k] === v) return false; p[k] = v; return true; };
+  const test = f.a.every(v => v === 0x7f); // the test pattern lights the symbols nothing else uses
+  FACE_IRIS.forEach(([chip, grid, mask], i) => {
+    const v = chip === 't' ? 0 : (chip === 'a' ? f.a : f.b)[grid] || 0;
+    el._segs[i].classList.toggle('on', chip === 't' ? test : (v & mask) === mask);
+  });
+  if (changed('br', f.brightness)) el.querySelector('.f-segs').style.opacity = (0.45 + 0.55 * Math.max(0, (f.brightness || 16) - 1) / 15).toFixed(2);
+  if (changed('bar', f.bar)) {
+    const c = f.bar && f.bar.length === 5 ? barColours(f.bar) : [], lit = c.some(x => x[0] + x[1] + x[2] > 6);
+    el.querySelectorAll('linearGradient[id$="-bar"] stop').forEach((s, i) => s.setAttribute('stop-color', lit ? `rgb(${c[i]})` : '#000'));
+    el.querySelector('.f-bar').setAttribute('fill', lit ? `url(#${el._u}bar)` : '#17181b');
+    el.querySelector('.f-barglow').setAttribute('opacity', lit ? '.55' : '0');
+  }
+  if (changed('mute', !!f.mute_symbol)) el.querySelector('.f-mute').setAttribute('opacity', f.mute_symbol ? '1' : '0');
+  const cloth = (cfg && cfg.display && cfg.display.cloth) || 'red';
+  if (changed('cloth', cloth)) el.querySelector('svg').dataset.cloth = cloth;
 }
 // live pictures: the dashboard and the Clock face card, polled while one is on screen
 // polled 4x a second while the face moves (scrolling text, eyes), otherwise twice a second,
@@ -3339,8 +3462,8 @@ const LEDPAL = [['#ffffff', 'White'], ['#333333', 'White, dim']];
 $('#ledrows').insertAdjacentHTML('afterend', `<div class="ledpick" id="ledpick">
   <div class="ledpick-h"><b id="ledpick-state"></b> <span id="ledpick-val"></span></div>
   <div class="swatches" role="radiogroup" aria-label="Colours">
-    <button type="button" class="sw-led" data-pick="classic" title="Classic: blue, red, amber, green" aria-label="Classic"><i style="background:#0000ff"></i><i style="background:#ff0000"></i><i style="background:#ffb400"></i><i style="background:#00ff00"></i></button>
-    <button type="button" class="sw-led dim" data-pick="classic_dim" title="Classic, dim" aria-label="Classic, dim"><i style="background:#0000ff"></i><i style="background:#ff0000"></i><i style="background:#ffb400"></i><i style="background:#00ff00"></i></button>
+    <button type="button" data-needs="classic" class="sw-led" data-pick="classic" title="Classic: blue, red, amber, green" aria-label="Classic"><i style="background:#0000ff"></i><i style="background:#ff0000"></i><i style="background:#ffb400"></i><i style="background:#00ff00"></i></button>
+    <button type="button" data-needs="classic" class="sw-led dim" data-pick="classic_dim" title="Classic, dim" aria-label="Classic, dim"><i style="background:#0000ff"></i><i style="background:#ff0000"></i><i style="background:#ffb400"></i><i style="background:#00ff00"></i></button>
     <button type="button" class="sw-led" data-pick="#ffffff" title="White" aria-label="White"><i></i><i></i><i></i><i></i></button>
     <button type="button" class="sw-led dim" data-pick="#333333" title="White, dim" aria-label="White, dim"><i></i><i></i><i></i><i></i></button>
     <span class="sw-sep" aria-hidden="true"></span>

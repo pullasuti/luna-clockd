@@ -21,7 +21,8 @@
     "digit_anim_speed": 120,
     "ha_lost_hint": "icon",
     "timer_on_face": true,
-    "timer_tick": "minus"
+    "timer_tick": "minus",
+    "cloth": "red"
   },
   "voice": {
     "wake_sound": true,

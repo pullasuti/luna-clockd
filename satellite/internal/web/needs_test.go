@@ -12,7 +12,7 @@ import (
 // never hide. "clock" is the Lenovo clock's own; "halo" the Echo Dot 2's own
 // (its front page hero); "usb", "proximity" and "soc_temp" are what the Echo
 // Dot 2 lacks (cmd/clockd parts.go lists them in the status's "without").
-var pageNeeds = []string{"face", "nightlight", "leds", "ring", "clock", "halo", "usb", "proximity", "soc_temp"}
+var pageNeeds = []string{"face", "nightlight", "leds", "ring", "clock", "halo", "usb", "proximity", "soc_temp", "iris", "classic"}
 
 func TestPageNeeds(t *testing.T) {
 	b, err := fs.ReadFile(uiFiles, "ui/index.html")
