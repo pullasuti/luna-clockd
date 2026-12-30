@@ -94,13 +94,13 @@ func (c *Chip) start() error {
 	}
 	for reg := 0; reg < 256; reg++ {
 		if LEDReg(byte(reg)) || FaceReg(byte(reg)) {
-			c.Set(byte(reg), 0) // a failure: logged once, the register unknown
+			_ = c.Set(byte(reg), 0) // a failure: logged once there, the register left unknown
 		}
 	}
 	return nil
 }
 
-// Close releases the device file. The face blanks itself before (Display's
+// Close releases the device file. The face blanks itself before (Matrix's
 // Close); the status LEDs keep their last frame, as the Essential's do.
 func (c *Chip) Close() error {
 	c.mu.Lock()

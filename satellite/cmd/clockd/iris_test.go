@@ -417,17 +417,18 @@ func TestIrisLEDs(t *testing.T) {
 	for i := 0; i < 12 && !(on && off); i++ {
 		dev.Reset()
 		d.updateLEDs()
-		zero := true
-		for _, x := range dev.Writes() {
-			zero = zero && x[1] == 0
+		for _, x := range dev.Writes() { // full brightness whatever the setting (10 %): 0 or 255 only
+			if !is31.LEDReg(x[0]) || x[1] != 0 && x[1] != 255 {
+				t.Errorf("ringing wrote %#02x=%#02x", x[0], x[1])
+			}
 		}
 		switch b := dev.Value(0x4f); {
-		case b == 255 && len(dev.Writes()) == 5:
+		case b == 255:
 			on = true
-		case b == 0 && zero:
+		case b == 0:
 			off = true
 		default:
-			t.Errorf("ringing wrote %v", dev.Writes())
+			t.Errorf("ringing: LED 5's blue at %#02x, want 0 or 255 (the brightness setting is 10%%)", b)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

@@ -42,9 +42,10 @@ func OpenMatrix(chip *is31.Chip) (*Matrix, error) {
 	return &Matrix{chip: chip, level: 10}, nil
 }
 
-// Show sends a frame: every register gets its value (lit, the brightness's
-// PWM; else 0) and the chip writes the ones that changed. A register the
-// chip did not take stays unknown there, so the next Show writes it again.
+// Show sends a frame: each register gets its value (the brightness's PWM
+// while its bit is on, else 0) and the chip writes the ones that changed. A
+// register the chip did not take stays unknown there, so the next Show
+// writes it again.
 func (m *Matrix) Show(f Frame) {
 	m.frame = f
 	m.draw()
