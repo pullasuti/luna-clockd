@@ -748,6 +748,8 @@ clockd is licensed under the GNU GPL version 3 or later (releases up to 1.0.0: A
 - HTTPS: Mozilla's CA certificate list, as published by [curl](https://curl.se/docs/caextract.html)
   (MPL-2.0, `satellite/internal/certs/cacert.pem`, unmodified), embedded next to the
   firmware's own list for checking Home Assistant's and GitHub's certificates.
+- Smart Clock with Alexa (CD-4N342Y): [lmaertin](https://github.com/lmaertin) worked out which light
+  of the display is where, and did the first research on that clock.
 - Icons: [Lucide](https://lucide.dev) (ISC, `satellite/internal/web/LICENSE-lucide.txt`),
   embedded so nothing loads from the internet.
 - [webrtc-audio-processing](https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing)
