@@ -8,6 +8,14 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.4 (2026-12-30)
+
+First code for the Lenovo Smart Clock with Alexa (CD-4N342Y); there is no package for that model yet.
+
+- clockd recognises that clock and has code for its face, its five status LEDs, buttons, mute switch,
+  speaker and microphones. None of it has been tried on the clock yet.
+- The Wi-Fi watchdog no longer restarts a clock when it can't tell how long the clock has been running.
+
 ## 1.9.3 (2026-12-26)
 
 Every program in the package can now be rebuilt from the public source and compared with it, byte for byte.
