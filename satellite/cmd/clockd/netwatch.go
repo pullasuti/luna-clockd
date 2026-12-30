@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -59,7 +60,7 @@ func (n *netWatch) tick() {
 	if time.Since(n.downSince) < 5*time.Minute || time.Since(n.lastAction) < 15*time.Minute {
 		return
 	}
-	if !recentDHDCrash(time.Now()) {
+	if !recentDHDCrash() {
 		return
 	}
 	n.lastAction = time.Now()
@@ -94,7 +95,7 @@ func hasWLANAddress() bool {
 
 // recentDHDCrash looks for a dhd/Broadcom driver crash line in the kernel log
 // no older than maxAge (dmesg timestamps are seconds since boot).
-func recentDHDCrash(now time.Time) bool {
+func recentDHDCrash() bool {
 	out, err := exec.Command("/bin/dmesg").Output()
 	if err != nil {
 		if out2, err2 := exec.Command("/sbin/busybox", "dmesg").Output(); err2 == nil {
@@ -104,8 +105,17 @@ func recentDHDCrash(now time.Time) bool {
 	if err != nil {
 		return false
 	}
-	uptime := uptimeSeconds(now)
-	for _, l := range strings.Split(string(out), "\n") {
+	uptime, ok := uptimeSeconds()
+	if !ok { // a line's age is unknown then: never restart on a guess
+		return false
+	}
+	return freshCrash(string(out), uptime)
+}
+
+// freshCrash looks for a driver crash line in a kernel log that is less than
+// ten minutes old at the given uptime (seconds).
+func freshCrash(dmesg string, uptime float64) bool {
+	for _, l := range strings.Split(dmesg, "\n") {
 		if !strings.Contains(l, "halting operation") && !strings.Contains(l, "chip crash") {
 			continue
 		}
@@ -122,15 +132,16 @@ func recentDHDCrash(now time.Time) bool {
 	return false
 }
 
-func uptimeSeconds(_ time.Time) float64 {
-	b, err := exec.Command("/sbin/busybox", "cat", "/proc/uptime").Output()
+// uptimeSeconds is how long the kernel has been up; false when it can't tell.
+func uptimeSeconds() (float64, bool) {
+	b, err := os.ReadFile("/proc/uptime")
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	f := strings.Fields(string(b))
 	if len(f) == 0 {
-		return 0
+		return 0, false
 	}
-	v, _ := strconv.ParseFloat(f[0], 64)
-	return v
+	v, err := strconv.ParseFloat(f[0], 64)
+	return v, err == nil
 }
