@@ -18,7 +18,9 @@ import (
 const setupIface = "uap0"
 
 // usbIface is a network over the USB cable to one computer (the Smart Clock
-// with Alexa's stock software has it).
+// with Alexa's stock software has it). Never advertised, not even while it is
+// the only address: at boot it is there seconds before the Wi-Fi's, and Home
+// Assistant keeps the host it was told.
 const usbIface = "usb0"
 
 // lanIPs returns the addresses worth advertising: IPv4 first, then routable
@@ -41,20 +43,23 @@ func lanIPs() []net.IP {
 }
 
 // advertisedIPs picks the addresses to advertise from each interface's. The
-// setup hotspot's and the USB cable's addresses only while there is no other
-// IPv4 address: next to the home network's they would send Home Assistant to
-// an address it can't reach
+// USB cable's never (usbIface), the setup hotspot's only while there is no
+// other IPv4 address: next to the home network's it would send Home Assistant
+// to an address it can't reach
 // (HA takes the host from the last discovery when a device is set up or
 // reconfigured, e.g. after the setup ends and the key is entered).
 func advertisedIPs(byIface map[string][]net.IP) []net.IP {
 	var v4, v6, setup []net.IP
 	for name, ips := range byIface {
+		if name == usbIface {
+			continue
+		}
 		for _, ip := range ips {
 			if ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 				continue
 			}
 			switch ip4 := ip.To4(); {
-			case name == setupIface || name == usbIface:
+			case name == setupIface:
 				if ip4 != nil {
 					setup = append(setup, ip4)
 				}

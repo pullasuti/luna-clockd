@@ -27,9 +27,10 @@ func TestAdvertisedIPs(t *testing.T) {
 		{map[string][]net.IP{"uap0": {ip("192.168.255.249")}, "wlan0": {ip("192.0.2.10"), ip("fe80::2"), ip("2001:db8::5")}},
 			"[192.0.2.10 2001:db8::5]"},
 		{map[string][]net.IP{"wlan0": {ip("192.0.2.10")}, "lo": {ip("127.0.0.1")}}, "[192.0.2.10]"},
-		// the USB cable's network: only while there is no other
+		// the USB cable's network: never, also not before the Wi-Fi has its address
 		{map[string][]net.IP{"usb0": {ip("198.51.100.1")}, "wlan0": {ip("192.0.2.10")}}, "[192.0.2.10]"},
-		{map[string][]net.IP{"usb0": {ip("198.51.100.1")}, "wlan0": {ip("fe80::2")}}, "[198.51.100.1]"},
+		{map[string][]net.IP{"usb0": {ip("198.51.100.1")}, "wlan0": {ip("fe80::2")}}, "[]"},
+		{map[string][]net.IP{"usb0": {ip("198.51.100.1")}}, "[]"},
 		{map[string][]net.IP{}, "[]"},
 	} {
 		if got := fmt.Sprint(advertisedIPs(c.in)); got != c.want {

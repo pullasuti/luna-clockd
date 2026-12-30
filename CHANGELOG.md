@@ -8,6 +8,10 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.12 (2026-12-30)
+
+The Smart Clock with Alexa no longer sends Home Assistant to its USB cable's address after a restart.
+
 ## 1.9.11 (2026-12-30)
 
 The Smart Clock with Alexa shows the humidity beside the temperature.
