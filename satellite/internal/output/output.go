@@ -1,10 +1,11 @@
 // Package output owns the speaker (hw:0,2 on the Lenovo clock, hw:0,23 on the
-// Echo Dot 2, hw:0,6 on the Echo Dot 3). It mixes any number of sources,
+// Echo Dot 2, hw:0,6 on the Echo Dot 3, hw:0,0 on the Smart Clock with Alexa).
+// It mixes any number of sources,
 // writes continuously (silence when idle, so the AEC reference never stops)
 // and serves the Cast mixer-service loopback that iot_audio_capture uses as
 // its echo-cancellation reference (abstract socket @/tmp/mixer-service). What
-// differs between the devices is in one profile per board (profile, dot.go,
-// donut.go); a profile with no device opens nothing at all.
+// differs between the devices is in one profile per board (luna here, dot.go,
+// donut.go, iris.go); a profile with no device opens nothing at all.
 package output
 
 import (
@@ -124,6 +125,12 @@ func (p profile) devFormat() devFormat {
 	return devFormat{rate: rate, format: p.format, sample: p.sample, period: p.period, buffer: p.buffer, ring: p.ring}
 }
 
+// String is what a session asks the device for, as the log says it when the
+// device refuses.
+func (f devFormat) String() string {
+	return fmt.Sprintf("%s %d Hz, %d ch, period %d, buffer %d", f.format, f.rate, Channels, f.period, f.buffer)
+}
+
 // mixPeriod is the frames a mix step: the device's period, or the board's
 // own where the device runs at another rate.
 func (p profile) mixPeriod() int {
@@ -192,7 +199,7 @@ var luna = profile{
 func (p profile) latency() time.Duration { return p.devFormat().latency() }
 
 // profileFor is the playback hardware of a board: the Dot 2's, the Dot 3's,
-// the Smart Clock with Alexa's (none driven yet: iris.go), else the clock's.
+// the Smart Clock with Alexa's (iris.go), else the clock's.
 func profileFor(k board.Kind) profile {
 	switch k {
 	case board.Biscuit:
@@ -695,7 +702,11 @@ func (o *Output) Run(ctx context.Context) error {
 	// recover from (the clock's: an underrun leaves it in a state
 	// yobert/alsa cannot re-prepare), so playback problems never stop the
 	// daemon. Every reopen waits reopenWait: never a tight loop, whatever
-	// ended the session (the Dot 3's ring guard included, donut.go).
+	// ended the session (the Dot 3's ring guard included, donut.go). A device
+	// another program holds (EBUSY at the open: the stock player on a board
+	// clockd is new on) is waited for quietly instead: said once, then a try
+	// every busyWait with nothing in the log until it is clockd's.
+	busy := false
 	for ctx.Err() == nil {
 		err := o.session(ctx, func(at time.Time, msg []byte) {
 			select {
@@ -706,14 +717,24 @@ func (o *Output) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		if errors.Is(err, errReroute) {
+		wait, isBusy := reopenWait, errors.Is(err, unix.EBUSY)
+		switch {
+		case errors.Is(err, errReroute):
 			o.Log.Info("playback: the output changed, opening the device again in its format")
-		} else {
+		case isBusy:
+			if busy {
+				o.Log.Debug("playback: the device is still another program's, waiting", "err", err)
+			} else {
+				o.Log.Warn("playback: another program holds the device, waiting for it", "device", o.prof.name, "err", err)
+			}
+			wait = busyWait
+		default:
 			o.Log.Warn("playback session ended, reopening", "err", err)
 		}
+		busy = isBusy
 		select {
 		case <-ctx.Done():
-		case <-time.After(reopenWait):
+		case <-time.After(wait):
 		}
 	}
 	return ctx.Err()
@@ -722,6 +743,10 @@ func (o *Output) Run(ctx context.Context) error {
 // reopenWait is how long Run waits between a session's end and the next
 // open.
 const reopenWait = 200 * time.Millisecond
+
+// busyWait is how long Run waits between two tries on a device another
+// program holds; a variable for the tests.
+var busyWait = 2 * time.Second
 
 // errReroute ends a session because the board's jack switch asked for the
 // other output (the Dot 3): the next session writes that route after this
@@ -981,7 +1006,9 @@ var openCards = alsa.OpenCards
 // commits f to it (commit). A step that fails hands the cards and the
 // device back: Run opens the device again every time a session ends, and a
 // failure here that left them open would run the clock out of file
-// descriptors in minutes.
+// descriptors in minutes. A device that refuses f says what it was asked for
+// and what it offers instead (HWOffer): what the log needs the first time a
+// board's parameters meet its hardware.
 func openDevice(p profile, f devFormat) (*alsa.Device, []*alsa.Card, error) {
 	cards, err := openCards()
 	if err != nil {
@@ -1000,9 +1027,10 @@ func openDevice(p profile, f devFormat) (*alsa.Device, []*alsa.Card, error) {
 				alsa.CloseCards(cards)
 				return nil, nil, err
 			}
+			offer := HWOffer(d)
 			if err := commit(alsaDev{d}, f); err != nil {
 				alsa.CloseCards(cards) // commit closed the device
-				return nil, nil, err
+				return nil, nil, fmt.Errorf("%s refuses %s: %w (the device offers %s)", p.name, f, err, offer)
 			}
 			return d, cards, nil
 		}
