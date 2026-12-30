@@ -66,9 +66,10 @@ type face struct {
 	alarmSet     bool       // an alarm is on (or snoozed): the alarm icon stays lit
 	av           *alarmView // setting or browsing alarms on the clock (alarmset.go)
 	testUntil    time.Time  // every segment lit at full brightness (photographing the overlay)
-	teaserStart  time.Time  // a luna teaser runs (teaser.go)
+	teaserStart  time.Time  // a teaser runs (teaser.go)
 	teaserSeed   uint64
 	teaserV      teaserTiming
+	teaserB      teaserBoard   // the board's word and mask for it
 	anim         digitAnim     // the digit-change animation (digitanim.go)
 	shown        display.Frame // last frame sent to the chips, for the web UI picture
 	shownAt      time.Time
@@ -560,7 +561,7 @@ func (f *face) run(ctx context.Context) {
 		f.mu.Lock()
 		testing := time.Now().Before(f.testUntil)
 		if !f.teaserStart.IsZero() {
-			if out, ok := teaserFrame(fr, time.Since(f.teaserStart), f.teaserSeed, f.teaserV); ok {
+			if out, ok := teaserFrame(fr, time.Since(f.teaserStart), f.teaserSeed, f.teaserV, f.teaserB); ok {
 				fr = out
 			} else {
 				f.teaserStart = time.Time{}

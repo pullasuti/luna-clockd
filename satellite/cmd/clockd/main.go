@@ -327,6 +327,12 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	// the settings follow this board's rules (the Smart Clock with Alexa
+	// takes no classic LED colour set); the file is rewritten only if that
+	// changed a value
+	if err := cfg.SetBoard(board.Current()); err != nil {
+		log.Warn("settings: the board's LED colours not written back", "err", err)
+	}
 	if *wakeIDs != "" {
 		cfg.Update(func(c *config.Config) { c.WakeWords = strings.Split(*wakeIDs, ",") })
 	}

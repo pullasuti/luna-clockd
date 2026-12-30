@@ -62,6 +62,8 @@ type Status struct {
 	AmbientLight      *float64    `json:"ambient_light"`
 	DisplayBrightness int         `json:"display_brightness"`
 	DisplayOff        bool        `json:"display_off"`
+	Board             string      `json:"board"`   // the device's nickname: luna, halo, iris (older servers send none)
+	Without           []string    `json:"without"` // the parts this device lacks, as the status names them (usb, nightlight, proximity, soc_temp)
 	NightActive       bool        `json:"night_active"`
 	RoomDark          bool        `json:"room_dark"`
 	Dnd               bool        `json:"dnd"`

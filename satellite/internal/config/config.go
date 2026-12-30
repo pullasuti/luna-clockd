@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"lenovo-satellite/internal/alarms"
+	"lenovo-satellite/internal/board"
 )
 
 // Time sources.
@@ -469,7 +470,8 @@ func (v Voice) StopThreshold() float64 {
 }
 
 // LEDs colours are "classic" (blue/red/yellow/green), "classic_dim",
-// "#rrggbb" (all four LEDs) or "" (off).
+// "#rrggbb" (all four LEDs) or "" (off). On the Smart Clock with Alexa the
+// two classic sets load and save as white and dim white (OneColourLEDs).
 type LEDs struct {
 	Brightness int    `json:"brightness"` // 0..100 % for all states (0 = LEDs off)
 	Animate    bool   `json:"animate"`    // pulse while listening, run while thinking
@@ -918,6 +920,8 @@ type Store struct {
 	mu   sync.Mutex
 	cfg  Config
 	last []byte // the file as last read or written: an unchanged config isn't rewritten
+	// board is the device the settings run on (SetBoard; zero: the Essential's rules)
+	board board.Kind
 }
 
 // Load reads the file, filling defaults; a missing file is created.
@@ -1040,6 +1044,7 @@ func (s *Store) Update(fn func(*Config)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fn(&s.cfg)
+	s.settle()
 	return s.save()
 }
 
@@ -1051,6 +1056,7 @@ func (s *Store) Apply(fn func(*Config)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fn(&s.cfg)
+	s.settle()
 }
 
 // Save writes the config unless it is unchanged since the last write.

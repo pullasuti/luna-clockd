@@ -154,7 +154,8 @@ func (m *Model) controls() []control {
 				m.Act, m.ActName = actSleep, "timer:"+strconv.Itoa(n)
 			}},
 		{name: "night_light", label: "Night light", kind: ctlSlider, min: 0, max: 255, step: 13, get: nightLightCtl,
-			text: func(_ *Model, v float64) string { return strconv.Itoa(int(v/2.55+.5)) + "%" }},
+			available: func(m *Model) bool { return !m.without(partNightLight) }, // the Smart Clock with Alexa has none
+			text:      func(_ *Model, v float64) string { return strconv.Itoa(int(v/2.55+.5)) + "%" }},
 		{name: "dnd", label: "Do not disturb", kind: ctlSwitch,
 			get:  func(m *Model) float64 { return float64(boolInt(m.Status.Dnd)) },
 			text: func(_ *Model, v float64) string { return onOff(v) + " (by hand until the schedule changes)" }},

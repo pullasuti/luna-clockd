@@ -12,9 +12,11 @@ import (
 // colour and animation (ledFrame, from updateLEDs) are the same on every
 // board with status LEDs; the Essential's four take the frame as it is (the
 // SN3112), and the Smart Clock with Alexa's five take it with the four LEDs'
-// levels interpolated and the classic palette's fifth colour (ledLevel,
-// setLEDs). The Dots have no status LEDs: their ring draws the states its
-// own way (ring.go).
+// levels interpolated (ledLevel, setLEDs). A classic colour set never
+// reaches them: its settings turn one into white (config.OneColourLEDs),
+// since the five sit behind one diffuser; ledPalette knows the palette's
+// fifth colour for completeness. The Dots have no status LEDs: their ring
+// draws the states its own way (ring.go).
 
 // ledsN is how many status LEDs a device has: the Essential's four, the
 // Smart Clock with Alexa's five. The page and the API keep the four there
