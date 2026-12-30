@@ -1,4 +1,5 @@
-// seg: TM1652 segment display tool for the Lenovo Smart Clock Essential.
+// seg: TM1652 segment display tool for the Lenovo Smart Clock Essential
+// (and, with -matrix, the LED chip of the Smart Clock with Alexa).
 //
 // The clock face is driven by two TM1652 chips, one per UART (ttyS2, ttyS3),
 // 19200 baud 8O1, write-only. Commands are framed by idle gaps:
@@ -14,6 +15,11 @@
 //	seg raw <chip 2|3> <hex>...    send one frame, e.g.: seg raw 2 08 ff ff ff ff ff
 //	seg walk <seconds>             light one icon bit at a time; the digits show its
 //	                               code C-GB (chip, grid, bit) for visual mapping
+//	seg -matrix <register|all|walk|off>
+//	                               the Smart Clock with Alexa's face (an IS31FL3279 behind its
+//	                               LED class, two bytes per register): one register at 0xd4
+//	                               with the rest off ("1a"), all 84 face registers, a walk
+//	                               through them (1.5 s each, register and name printed), or off
 package main
 
 import (
@@ -82,6 +88,8 @@ func main() {
 		die("usage: seg sniff <seconds> | seg raw <2|3> <hex bytes...>")
 	}
 	switch os.Args[1] {
+	case "-matrix": // the Smart Clock with Alexa's LED chip (matrix.go)
+		matrix(os.Args[2])
 	case "raw":
 		fd, err := openUART("/dev/ttyS" + os.Args[2])
 		if err != nil {

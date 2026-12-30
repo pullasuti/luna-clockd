@@ -54,8 +54,9 @@ type peripherals struct {
 	roomSwitch   *esphome.Switch
 	soundEv      *esphome.Event // the heard sounds and their switch (soundevents.go)
 	soundSwitch  *esphome.Switch
-	idleColour   [4]hw.RGB // what Home Assistant set the status LEDs to
-	speech       speechEnv // follows the spoken answer for the speaking animation
+	idleColour   [4]hw.RGB    // what Home Assistant set the status LEDs to
+	leds5        *hw.ChipLEDs // the Smart Clock with Alexa's five status LEDs on its LED chip (nil elsewhere, and when the chip did not open)
+	speech       speechEnv    // follows the spoken answer for the speaking animation
 	errorUntil   time.Time
 	nlPulsing    atomic.Bool // the night light is following the voice (restore when done)
 	// web UI preview of a state
@@ -859,24 +860,10 @@ func (d *daemon) onStopWord() {
 	}
 }
 
-// ledColours renders a config colour.
+// ledColours renders a config colour (ledPalette on the four LEDs).
 func ledColours(spec string) [4]hw.RGB {
-	switch spec {
-	case "classic":
-		return hw.ClassicColours
-	case "classic_dim":
-		var c [4]hw.RGB
-		for i, g := range hw.ClassicColours {
-			c[i] = g.Scale(0.2)
-		}
-		return c
-	case "":
-		return [4]hw.RGB{}
-	}
-	var r, g, b uint8
-	fmt.Sscanf(spec, "#%02x%02x%02x", &r, &g, &b)
-	x := hw.RGB{R: r, G: g, B: b}
-	return [4]hw.RGB{x, x, x, x}
+	c := ledPalette(spec, 4)
+	return [4]hw.RGB{c[0], c[1], c[2], c[3]}
 }
 
 // LED states, also the preview indexes used by the web UI.
@@ -1009,15 +996,16 @@ func (e *speechEnv) step(rms float32) [4]float64 {
 
 // runLEDs animates the status LEDs (writes only happen when a frame changes).
 // The Echo Dot 2 has no status LEDs: its ring has a loop of its own (ring.go).
-// The Smart Clock with Alexa has five, on the chip that drives its face (not
-// the Essential's SN3112): nothing is written there until that chip is driven.
+// The Smart Clock with Alexa has five, on the chip that drives its face
+// (is31.Chip, one writer for both): the same loop, the frame on five LEDs
+// (setLEDs); without the chip, which the daemon opened, nothing runs.
 func (d *daemon) runLEDs(ctx context.Context) {
 	switch {
 	case d.board.Headless():
 		d.runRing(ctx)
 		return
-	case d.board == board.Iris:
-		d.notYet("status LEDs")
+	case d.board == board.Iris && d.hw.leds5 == nil:
+		d.log.Info("status LEDs: no LED chip on this device", "board", d.board)
 		return
 	}
 	t := time.NewTicker(40 * time.Millisecond)
@@ -1125,16 +1113,18 @@ func (d *daemon) previewableLEDs(i int) bool {
 	return d.board.Headless() && (i == ledError || i == ledSetup || i == ledLost || i == ledVolume)
 }
 
-// updateLEDs shows the assistant state on the four status LEDs. Called
-// straight after state changes too: on the Echo Dot 2 it only wakes the
-// ring's loop, which draws in its own time. On the Smart Clock with Alexa it
-// does nothing: its LEDs are not driven yet (runLEDs said so once).
+// updateLEDs shows the assistant state on the status LEDs: the state's frame
+// (ledFrame) on this device's LEDs, at the LED brightness (ledColors,
+// setLEDs). Called straight after state changes too: on the Echo Dot 2 it
+// only wakes the ring's loop, which draws in its own time; on the Smart
+// Clock with Alexa without its LED chip it does nothing (runLEDs said so
+// once).
 func (d *daemon) updateLEDs() {
 	if d.board.Headless() {
 		d.ledRing.wake()
 		return
 	}
-	if d.board == board.Iris {
+	if d.board == board.Iris && d.hw.leds5 == nil {
 		return
 	}
 	state := d.ledState()
@@ -1143,74 +1133,60 @@ func (d *daemon) updateLEDs() {
 	d.mu.Unlock()
 	lc := d.cfg.Get().LEDs
 	now := time.Duration(time.Now().UnixNano())
-	var c [4]hw.RGB
+	fr := d.ledFrame(state, now, lc, idle)
+	if state != ledRinging && (state != ledSpeaking || !lc.Animate || !lc.SpeakNightLight) {
+		d.endNightLightPulse()
+	}
+	d.setLEDs(ledColors(fr, state, lc, ledsN(d.board)))
+}
+
+// ledFrame is the status LEDs' frame for a state at now: the state's colour
+// and, for the animated states, the animation's levels (the speaking ones
+// come from the answer's loudness: speakLevels; the night light follows
+// them there).
+func (d *daemon) ledFrame(state int, now time.Duration, lc config.LEDs, idle [4]hw.RGB) ledFrame {
 	switch state {
 	case ledError:
-		c = ledColours("#ff0000")
+		return oneColour("#ff0000")
 	case ledStock:
 		// warm amber, one more LED every 3 s
-		n := 1 + int(d.stockHeld()/(3*time.Second))
-		amber := ledColours("#ff8000")
-		for i := 0; i < min(n, 4); i++ {
-			c[i] = amber[i]
-		}
+		return ledFrame{spec: "#ff8000", lit: 1 + int(d.stockHeld()/(3*time.Second))}
 	case ledRinging:
 		// blink 0.5 s on / 0.5 s off at full brightness: it has to be noticed
 		if (now/(500*time.Millisecond))%2 == 0 {
-			c = ledColours(lc.Ringing)
+			return oneColour(lc.Ringing)
 		}
-		if err := d.hw.leds.Set(c); err != nil {
-			d.log.Debug("status LEDs", "err", err)
-		}
-		return
+		return thatColour([4]hw.RGB{})
 	case ledListening:
-		c = ledColours(lc.Listening)
+		fr := oneColour(lc.Listening)
 		if lc.Animate {
-			f := pulse(now)
-			for i := range c {
-				c[i] = c[i].Scale(f)
-			}
+			fr.levels = spread(pulse(now))
 		}
+		return fr
 	case ledThinking:
-		c = ledColours(lc.Thinking)
+		fr := oneColour(lc.Thinking)
 		if lc.Animate {
-			l := chase(now)
-			for i := range c {
-				c[i] = c[i].Scale(l[i])
-			}
+			fr.levels = chase(now)
 		}
+		return fr
 	case ledSpeaking:
-		c = ledColours(lc.Responding)
+		fr := oneColour(lc.Responding)
 		if lc.Animate {
-			l := d.speakLevels(now)
-			for i := range c {
-				c[i] = c[i].Scale(l[i])
-			}
+			fr.levels = d.speakLevels(now)
 			if lc.SpeakNightLight {
-				d.pulseNightLight((l[1] + l[2]) / 2)
+				d.pulseNightLight((fr.levels[1] + fr.levels[2]) / 2)
 			}
 		}
+		return fr
 	case ledNotify:
-		c = d.notifyFrame(now)
+		return thatColour(d.notifyFrame(now))
 	case ledMuted:
-		c = ledColours(lc.Muted)
 		if lc.Muted == "" {
-			c = idle
+			return thatColour(idle)
 		}
-	default:
-		c = idle
+		return oneColour(lc.Muted)
 	}
-	if state != ledSpeaking || !lc.Animate || !lc.SpeakNightLight {
-		d.endNightLightPulse()
-	}
-	if lc.Brightness < 100 {
-		for i := range c {
-			c[i] = c[i].Scale(float64(lc.Brightness) / 100)
-		}
-	}
-	if err := d.hw.leds.Set(c); err != nil {
-		d.log.Debug("status LEDs", "err", err)
-	}
+	return thatColour(idle)
 }
 
 // Night light pulse while speaking: up to nlPulseDepth steps (of 255) above

@@ -17,6 +17,9 @@ import (
 
 	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
+	"lenovo-satellite/internal/hw"
+	"lenovo-satellite/internal/is31"
+	"lenovo-satellite/internal/is31/is31test"
 	"lenovo-satellite/internal/output"
 	"lenovo-satellite/internal/release"
 )
@@ -27,9 +30,11 @@ import (
 // which carries adb there. None of the Essential's hardware paths runs on it
 // (the face's UARTs, the SN3112 LEDs, the night light's sysfs file, the
 // keypad, the playback device and the amp gate, the vendor microphone
-// service, the Bluetooth bring-up, release packages): each says so once and
-// otherwise does nothing. These tests stand where the board keeps each of
-// those paths from it; the other boards' results are as before.
+// service, the Bluetooth bring-up, release packages): the face and the
+// status LEDs go through its own LED chip instead (is31; ledframe_test.go,
+// the tests below), and each other part says so once and otherwise does
+// nothing. These tests stand where the board keeps each of those paths from
+// it; the other boards' results are as before.
 
 const notYet = "not supported on this model yet"
 
@@ -188,21 +193,28 @@ func TestIrisUSBSocket(t *testing.T) {
 	}
 }
 
-// The face: the Smart Clock with Alexa has one, but not on the Essential's
-// UARTs. The loop returns at once, says so once, and the face shows as off,
-// never as none (the page keeps its face cards, as on the Essential).
+// The face: on the Smart Clock with Alexa the loop drives the LED chip the
+// daemon opened (display.Matrix), with the frames the Essential's face
+// draws; without the chip it returns as a clock whose display is missing,
+// and the face shows as off, never as none (the page keeps its face cards,
+// as on the Essential). The Essential's UARTs are never opened.
 func TestIrisFace(t *testing.T) {
 	var buf bytes.Buffer
 	f := newFace(t, &buf, board.Iris)
 	if started := runFace(t, f, true); started {
-		t.Fatal("the face loop started")
+		t.Fatal("the face loop started without the chip")
 	}
 	lines := logLines(&buf)
-	if len(lines) != 1 || !strings.Contains(lines[0], "clock face: "+notYet) || !strings.Contains(lines[0], "board=iris") {
-		t.Errorf("logged %q, want one line saying the face is not driven yet", lines)
+	if len(lines) != 1 || !strings.Contains(lines[0], "display unavailable") || !strings.Contains(lines[0], "board=iris") {
+		t.Errorf("logged %q, want one line saying the display is unavailable", lines)
 	}
 	if st := f.state(); st != "off" {
 		t.Errorf("face state %q, want off", st)
+	}
+	// the display off in the settings: nothing at all, chip or not
+	buf.Reset()
+	if started := runFace(t, f, false); started || len(logLines(&buf)) != 0 {
+		t.Errorf("display off: started %v, logged %q", started, logLines(&buf))
 	}
 	// the setters stay harmless: a message is queued as on any board, and
 	// nothing tries the hardware
@@ -214,6 +226,43 @@ func TestIrisFace(t *testing.T) {
 	if lines := logLines(&buf); len(lines) != 1 || !strings.Contains(lines[0], "display message queued") {
 		t.Errorf("the setters must stay harmless: %q", lines)
 	}
+
+	// with the chip (a stand-in): the loop runs, the time reaches the chip's
+	// face registers at the set brightness, the face is on, and it blanks
+	// when the loop ends
+	dev := is31test.New()
+	buf.Reset()
+	f = newFace(t, &buf, board.Iris)
+	f.chip = startedChip(dev)
+	f.tk = newTimeKeeper(f.log, f.cfg, filepath.Join(t.TempDir(), "state.json"))
+	dev.Reset()
+	if started := runFace(t, f, true); !started {
+		t.Fatal("the face loop did not start with the chip")
+	}
+	if st := f.state(); st != "off" {
+		t.Errorf("after the loop: face state %q, want off", st)
+	}
+	writes := dev.Writes()
+	face := 0
+	for _, w := range writes {
+		if !is31.FaceReg(w[0]) {
+			t.Errorf("%#02x written by the face: not one of the face's registers", w[0])
+		}
+		if w[1] != 0 {
+			face++
+		}
+	}
+	if face < 10 || len(litRegs(dev)) != 0 {
+		t.Errorf("%d of %d writes lit a register; %d lit after the loop (want the face blanked)", face, len(writes), len(litRegs(dev)))
+	}
+	if !strings.Contains(buf.String(), "clock face running") {
+		t.Errorf("logged %q, want the running line", logLines(&buf))
+	}
+	for _, l := range logLines(&buf) {
+		if strings.Contains(l, "level=WARN") || strings.Contains(l, "level=ERROR") {
+			t.Errorf("a problem logged with the chip: %s", l)
+		}
+	}
 	// the Essential's and the Dots' faces are as before
 	buf.Reset()
 	if started := runFace(t, newFace(t, &buf, board.Biscuit), true); started || len(logLines(&buf)) != 1 || !strings.Contains(logLines(&buf)[0], "has no display") {
@@ -221,9 +270,23 @@ func TestIrisFace(t *testing.T) {
 	}
 }
 
-// The status LEDs: no loop, no writes from updateLEDs (which other code calls
-// after every state change), one line. The Essential's LEDs are the SN3112's,
-// which this board does not have.
+// litRegs is the set of the registers lit on the stand-in chip.
+func litRegs(dev *is31test.Chip) []byte {
+	var r []byte
+	for reg := 0; reg < 256; reg++ {
+		if dev.Value(byte(reg)) != 0 {
+			r = append(r, byte(reg))
+		}
+	}
+	return r
+}
+
+// The status LEDs: without the LED chip no loop runs and updateLEDs (which
+// other code calls after every state change) writes nothing, one line; the
+// Essential's SN3112 is never written. With the chip the five LEDs take the
+// state's frame (LED 1 leftmost = row 4, red d, green e, blue f), the LED
+// brightness applies as on the Essential, and the page sees them as the four
+// 1, 2, 4 and 5.
 func TestIrisLEDs(t *testing.T) {
 	var buf syncBuf
 	d := statusDaemon(t, board.Iris)
@@ -235,9 +298,12 @@ func TestIrisLEDs(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(300 * time.Millisecond):
-		t.Fatal("the LED loop started")
+		t.Fatal("the LED loop started without the chip")
 	}
-	irisLines(t, &buf, "status LEDs")
+	all := splitLines(buf.String())
+	if len(all) != 1 || !strings.Contains(all[0], `msg="status LEDs: no LED chip on this device"`) || !strings.Contains(all[0], "board=iris") {
+		t.Errorf("logged %q, want one line saying there is no chip", all)
+	}
 	var buf2 syncBuf // debug level too: the Essential's write attempt would show here
 	d.log = slog.New(slog.NewTextHandler(&buf2, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	d.updateLEDs()
@@ -246,16 +312,136 @@ func TestIrisLEDs(t *testing.T) {
 	d.notifyLEDs("red", 1, "pulse")
 	d.clearLEDNotify()
 	for _, l := range splitLines(buf2.String()) {
-		// the notification's own line is state, as on any board; a write attempt
-		// (the Essential's, at debug level on a PC) or a problem must not be
 		if strings.Contains(l, `msg="status LEDs"`) || strings.Contains(l, "level=WARN") || strings.Contains(l, "level=ERROR") {
 			t.Errorf("the LED setters logged %q, want no write attempt", l)
 		}
 	}
+	if d.hw.leds.Last() != [4]hw.RGB{} {
+		t.Errorf("LEDs reported %v without the chip", d.hw.leds.Last())
+	}
 	if d.ledRing != nil {
 		t.Error("a ring on a board with status LEDs")
 	}
+
+	// with the chip (a stand-in, as Open leaves it): the loop runs
+	dev := is31test.New()
+	d = statusDaemon(t, board.Iris) // a daemon of its own: no preview or error flash pending
+	d.log = quietLog(&syncBuf{})
+	d.hw.leds5 = hw.NewChipLEDs(startedChip(dev))
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	done2 := make(chan struct{})
+	go func() { d.runLEDs(ctx2); close(done2) }()
+	select {
+	case <-done2:
+		t.Fatal("the LED loop returned with the chip")
+	case <-time.After(300 * time.Millisecond):
+		cancel2()
+		<-done2
+	}
+
+	// one colour on all five, at the brightness: listening, red, steady
+	d.cfg.Update(func(c *config.Config) {
+		c.LEDs.Animate, c.LEDs.Listening, c.LEDs.Brightness = false, "#ff0000", 50
+	})
+	d.mu.Lock()
+	d.st = stListening
+	d.mu.Unlock()
+	dev.Reset()
+	d.updateLEDs()
+	red := hw.RGB{R: 255}.Scale(0.5)
+	for i, reg := range []byte{0x4d, 0x3d, 0x2d, 0x1d, 0x0d} {
+		if dev.Value(reg) != red.R {
+			t.Errorf("LED %d red %#02x, want %#02x", i+1, dev.Value(reg), red.R)
+		}
+	}
+	for _, reg := range []byte{0x4e, 0x4f, 0x3e, 0x3f, 0x2e, 0x2f, 0x1e, 0x1f, 0x0e, 0x0f} {
+		if dev.Value(reg) != 0 {
+			t.Errorf("%#02x lit by a red frame", reg)
+		}
+	}
+	if w := dev.Writes(); len(w) != 5 {
+		t.Errorf("%d writes for five red LEDs: %v", len(w), w)
+	}
+	if last := d.hw.leds.Last(); last != [4]hw.RGB{red, red, red, red} {
+		t.Errorf("the page's four: %v", last)
+	}
+	dev.Reset()
+	d.updateLEDs()
+	if w := dev.Writes(); len(w) != 0 {
+		t.Errorf("the same frame wrote %v", w)
+	}
+
+	// the classic palette (a setting's colour) on the five: blue, red,
+	// yellow, green, blue; the page sees LEDs 1, 2, 4 and 5
+	d.cfg.Update(func(c *config.Config) { c.LEDs.Brightness, c.LEDs.Listening = 100, "classic" })
+	dev.Reset()
+	d.updateLEDs()
+	classic := [5]hw.RGB{hw.Classic(0), hw.Classic(1), hw.Classic(2), hw.Classic(3), hw.Classic(4)}
+	for i, x := range classic {
+		if dev.Value(ledReg(i, 0)) != x.R || dev.Value(ledReg(i, 1)) != x.G || dev.Value(ledReg(i, 2)) != x.B {
+			t.Errorf("LED %d: % x, want %v", i+1, [3]byte{dev.Value(ledReg(i, 0)), dev.Value(ledReg(i, 1)), dev.Value(ledReg(i, 2))}, x)
+		}
+	}
+	if last := d.hw.leds.Last(); last != [4]hw.RGB{classic[0], classic[1], classic[3], classic[4]} {
+		t.Errorf("the page's four of the classic five: %v", last)
+	}
+
+	// an animation on the five: the thinking chase, interpolated, writes
+	// registers in the LED range only, each lit
+	d.cfg.Update(func(c *config.Config) {
+		c.LEDs.Animate, c.LEDs.Thinking, c.LEDs.Brightness = true, "#ffffff", 100
+	})
+	d.mu.Lock()
+	d.st = stResponding
+	d.speaking = false
+	d.mu.Unlock()
+	dev.Reset()
+	d.updateLEDs()
+	w := dev.Writes()
+	if len(w) == 0 || len(w) > 15 {
+		t.Errorf("%d writes for the chase on five", len(w))
+	}
+	for _, x := range w {
+		if !is31.LEDReg(x[0]) || x[1] == 0 {
+			t.Errorf("the chase wrote %#02x=%#02x", x[0], x[1])
+		}
+	}
+
+	// ringing: full brightness whatever the setting, blink 0.5 s on / off
+	d.cfg.Update(func(c *config.Config) { c.LEDs.Brightness, c.LEDs.Ringing = 10, "#0000ff" })
+	d.mu.Lock()
+	d.st = stIdle
+	d.alarm = &output.Voice{}
+	d.mu.Unlock()
+	on, off := false, false
+	for i := 0; i < 12 && !(on && off); i++ {
+		dev.Reset()
+		d.updateLEDs()
+		zero := true
+		for _, x := range dev.Writes() {
+			zero = zero && x[1] == 0
+		}
+		switch b := dev.Value(0x4f); {
+		case b == 255 && len(dev.Writes()) == 5:
+			on = true
+		case b == 0 && zero:
+			off = true
+		default:
+			t.Errorf("ringing wrote %v", dev.Writes())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !on || !off {
+		t.Errorf("ringing: on %v off %v (last writes %v)", on, off, dev.Writes())
+	}
+	d.mu.Lock()
+	d.alarm = nil
+	d.mu.Unlock()
 }
+
+// ledReg is LED i's (0 = the leftmost) register of a channel: 0 red,
+// 1 green, 2 blue.
+func ledReg(i, channel int) byte { return is31.Reg(4-i, 0xd+channel) }
 
 // The buttons: neither the Essential's keypad reader (this board's
 // /dev/input/event0 is the accelerometer) nor the Dots' runs; one line.
