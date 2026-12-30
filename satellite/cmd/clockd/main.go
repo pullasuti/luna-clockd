@@ -45,6 +45,8 @@ import (
 	"lenovo-satellite/internal/certs"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/haapi"
+	"lenovo-satellite/internal/hw"
+	"lenovo-satellite/internal/is31"
 	"lenovo-satellite/internal/output"
 	"lenovo-satellite/internal/sendspin"
 	"lenovo-satellite/internal/wake"
@@ -186,6 +188,7 @@ type daemon struct {
 	board                board.Kind   // the device: the Lenovo clock (also when not recognised, and in the tests) or the Echo Dot 2 (headless: no display; its ring is the lights)
 	undriven             sync.Map     // the parts said not supported on this model yet, once each: a set of part names (notYet, parts.go)
 	ledRing              *ringDisplay // the Echo Dot 2's LED ring (nil on the clock and in the tests until a test builds one)
+	ledChip              *is31.Chip   // the Smart Clock with Alexa's LED chip: its face and its five status LEDs, one writer for both (nil elsewhere, and when it did not open)
 	setup                *setupMode
 	micMu                sync.Mutex  // serializes onMic
 	resetDets            atomic.Bool // endTurn: reset the detectors on the mic goroutine
@@ -389,12 +392,23 @@ func main() {
 	d.board = board.Detect() // before anything that asks what this device has (the face, the lights)
 	// rescue mode as the daemon (rescue.go's is the Essential's own, above):
 	// the web UI and what the board has besides audio and Home Assistant,
-	// the Dots' ring; the Smart Clock with Alexa, whose face, LEDs and buttons
-	// are not driven yet, keeps the web UI and SSH
+	// the Dots' ring; the Smart Clock with Alexa, whose buttons are not
+	// driven yet, keeps the web UI and SSH
 	d.rescue = *rescueRun && (d.board.Headless() || d.board == board.Iris)
 	d.cfg = cfg
 	if d.board.Headless() {
 		d.ledRing = newRingDisplay(d) // the ring is the Dot's lights (ring.go); blank until the loop runs
+	}
+	if d.board == board.Iris {
+		// its LED chip drives the face and the five status LEDs: one writer
+		// for both (is31), closed when the loops are done
+		if chip, err := is31.Open(is31.Device, log); err != nil {
+			log.Warn("LED chip unavailable (is the stock's LED program still running?)", "err", err)
+		} else {
+			defer chip.Close()
+			d.ledChip = chip
+			d.hw.leds5 = hw.NewChipLEDs(chip)
+		}
 	}
 	d.statePath = tk.statePath
 	d.tk = tk
@@ -493,7 +507,7 @@ func main() {
 	d.dnd = newDNDCtl(d)
 	sun := &sunInfo{log: log}
 	d.night.sun = sun
-	d.face = &face{log: log, cfg: cfg, tk: tk, wx: wx, amb: d.amb, nt: d.night, eyes: newEyes(), kind: d.board}
+	d.face = &face{log: log, cfg: cfg, tk: tk, wx: wx, amb: d.amb, nt: d.night, eyes: newEyes(), kind: d.board, chip: d.ledChip}
 	d.fw = newFirmware(log, cfg)
 	d.alarms = newAlarmCtl(d, filepath.Join(*stateDir, "alarms.json"))
 	d.alarmUI = newAlarmUI(d)

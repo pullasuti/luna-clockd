@@ -13,6 +13,7 @@ import (
 	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/display"
+	"lenovo-satellite/internal/is31"
 )
 
 // face drives the LED clock face: time, colon, weekday, status icons and
@@ -27,9 +28,13 @@ type face struct {
 	amb *ambient
 	nt  *nightCtl
 	// kind is the device: on a headless one (the Echo Dot 2) run returns at
-	// once and never opens the display; the same on the Smart Clock with Alexa
-	// until its display is driven (run)
+	// once and never opens the display; on the Smart Clock with Alexa it
+	// drives the face through the LED chip the daemon opened (chip), which it
+	// shares with the status LEDs
 	kind board.Kind
+	// chip is the Smart Clock with Alexa's LED chip (is31.Chip; nil on the
+	// other boards, and when it did not open: then the face stays off)
+	chip *is31.Chip
 	// mood reports what the assistant is doing (moodNone, moodListening, ...).
 	mood func() int
 	eyes *eyes
@@ -266,26 +271,33 @@ func (f *face) state() string {
 // it returns at once: there is no display, and whatever sits on the UARTs the
 // clock's TM1652 chips use must not get their frames. The log line names the
 // product (board.Kind.Product): "the Echo Dot 3 has no display" there. The
-// Smart Clock with Alexa has a face, but not on those UARTs (an IS31FL3279
-// behind the LED class, driving the status LEDs too), so until its display
-// is driven the loop returns at once as well and says so once: nothing is
-// opened, the setters below stay harmless and the page shows the face as off.
+// Smart Clock with Alexa has a face on an IS31FL3279 behind its LED class,
+// driven through the same frames (display.Matrix) by the chip the daemon
+// opened; without it the loop returns like a clock whose display is missing,
+// and the page shows the face as off.
 func (f *face) run(ctx context.Context) {
-	switch {
-	case f.kind.Headless():
+	if f.kind.Headless() {
 		f.log.Info("clock face: none on this device (the "+f.kind.Product()+" has no display)", "board", f.kind)
-		return
-	case f.kind == board.Iris:
-		f.log.Info("clock face: not supported on this model yet", "board", f.kind)
 		return
 	}
 	if !f.cfg.Get().Display.Enabled {
 		return
 	}
-	disp, err := display.Open()
-	if err != nil {
-		f.log.Warn("display unavailable (is lenovo_alarm still running?)", "err", err)
-		return
+	var disp display.Face
+	if f.kind == board.Iris {
+		m, err := display.OpenMatrix(f.chip)
+		if err != nil {
+			f.log.Warn("display unavailable (the LED chip did not open)", "board", f.kind)
+			return
+		}
+		disp = m
+	} else {
+		d, err := display.Open()
+		if err != nil {
+			f.log.Warn("display unavailable (is lenovo_alarm still running?)", "err", err)
+			return
+		}
+		disp = d
 	}
 	defer disp.Close()
 	f.running.Store(true)
