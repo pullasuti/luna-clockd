@@ -127,7 +127,7 @@ func (m *Model) cardFields(i int) []settingsRow {
 	cfg := m.cfgValues()
 	var rows []settingsRow
 	for j := range c.fields {
-		if c.fields[j].shown(cfg) {
+		if c.fields[j].shown(cfg) && m.settingShown(&c.fields[j]) {
 			rows = append(rows, settingsRow{f: &c.fields[j]})
 		}
 	}
@@ -375,9 +375,10 @@ func (m *Model) keySettings(e Event) {
 			st.Typing, st.Text = true, s
 		case "led":
 			cur, _ := m.cfgGet(f.path).(string)
+			presets := m.ledChoices()
 			labels := []string{}
 			at := -1
-			for i, p := range ledPresets {
+			for i, p := range presets {
 				labels = append(labels, p[1])
 				if strings.EqualFold(p[0], cur) {
 					at = i
@@ -385,9 +386,9 @@ func (m *Model) keySettings(e Event) {
 			}
 			labels = append(labels, "Custom colour…", "Off", "Show it on the clock")
 			if cur == "" {
-				at = len(ledPresets) + 1
+				at = len(presets) + 1
 			} else if at < 0 {
-				at = len(ledPresets)
+				at = len(presets)
 			}
 			state := 0
 			for i := range settingsExtra {
@@ -397,11 +398,11 @@ func (m *Model) keySettings(e Event) {
 			}
 			m.dropdown(f.label+" lights", labels, at, func(m *Model, i int) {
 				switch {
-				case i < len(ledPresets):
-					m.cfgSet(f.path, ledPresets[i][0])
-				case i == len(ledPresets):
+				case i < len(presets):
+					m.cfgSet(f.path, presets[i][0])
+				case i == len(presets):
 					m.Set.Typing, m.Set.Text = true, cur
-				case i == len(ledPresets)+1:
+				case i == len(presets)+1:
 					m.cfgSet(f.path, "")
 				default:
 					m.fire("led_preview", float64(state)) // what is saved now, shown for a moment
