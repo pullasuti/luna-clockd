@@ -411,13 +411,29 @@ func (s *btSession) bringUp() error {
 	if err != nil {
 		return err
 	}
-	hf := os.NewFile(uintptr(sock), "hci0") // hf owns the fd from here
+	hf, err := btSocketFile(sock) // hf owns the fd from here
+	if err != nil {
+		return err
+	}
 	defer hf.Close()
 
 	s.b.setState("waiting", "")
 	d.log.Info("bluetooth: proxy ready", "subscribed", s.b.proxy.Subscribed())
 
 	return s.loop(hf)
+}
+
+// btSocketFile makes the HCI socket a file whose read deadlines work: Go keeps
+// them only for a non-blocking fd. On a blocking one the loop's read waited
+// for the next event for ever, and with the scan stopped (Home Assistant
+// gone) none comes: the scan never started again and switching the proxy off
+// hung.
+func btSocketFile(sock int) (*os.File, error) {
+	if err := unix.SetNonblock(sock, true); err != nil {
+		unix.Close(sock)
+		return nil, fmt.Errorf("hci socket: %w", err)
+	}
+	return os.NewFile(uintptr(sock), "hci0"), nil
 }
 
 // loop is the single owner of the HCI socket: it applies the wanted scanner

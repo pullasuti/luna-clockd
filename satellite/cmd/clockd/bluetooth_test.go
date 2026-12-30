@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
+	"io"
+	"log/slog"
 	"testing"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 	"github.com/ygelfand/go-esphome-device/api"
+	"golang.org/x/sys/unix"
 )
 
 // The HCI constants are ioctl/socket numbers the kernel checks exactly.
@@ -169,5 +174,36 @@ func TestScannerStateMapping(t *testing.T) {
 		if got := btScannerState(st); got != want {
 			t.Errorf("state %q -> %v, want %v", st, got, want)
 		}
+	}
+}
+
+// A radio that says nothing (the scan is stopped) must not hold the session:
+// it still ends when the proxy is switched off.
+func TestBluetoothLoopEndsOnSilentSocket(t *testing.T) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0) // blocking, as the HCI socket is made
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fds[1])
+	hf, err := btSocketFile(fds[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := newBluetooth(&daemon{log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	s := &btSession{b: b, ctx: ctx, cancel: cancel, ctrl: make(chan btDesire, 1)}
+	done := make(chan error, 1)
+	go func() { done <- s.loop(hf) }()
+	time.Sleep(250 * time.Millisecond) // well into a read
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+		hf.Close()
+	case <-time.After(3 * time.Second):
+		t.Fatal("the session hangs in a read")
 	}
 }

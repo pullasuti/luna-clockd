@@ -8,6 +8,12 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.14 (2026-12-30)
+
+The Bluetooth proxy starts again by itself after Home Assistant was away.
+
+- It used to stay off until clockd restarted, and saving its setting then hung.
+
 ## 1.9.13 (2026-12-30)
 
 The Bluetooth proxy works on the Smart Clock with Alexa too (Home Assistant > Bluetooth proxy, off by default).
