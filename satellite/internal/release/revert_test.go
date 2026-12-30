@@ -97,7 +97,7 @@ func TestRevert(t *testing.T) {
 		return "0.79.1", nil
 	}
 	// not during the trial
-	if _, err := Revert(dir, "0.80.0", check); err == nil {
+	if _, err := Revert(dir, Model, "0.80.0", check); err == nil {
 		t.Fatal("went back during the trial")
 	}
 	if _, err := Commit(dir); err != nil {
@@ -110,10 +110,10 @@ func TestRevert(t *testing.T) {
 	if _, ok := PrevVersion(dir, "0.80.1"); ok {
 		t.Error("offered to go back from a version the update didn't install")
 	}
-	if _, err := Revert(dir, "0.80.0", func(string) (string, error) { return "0.75.0", nil }); err == nil {
+	if _, err := Revert(dir, Model, "0.80.0", func(string) (string, error) { return "0.75.0", nil }); err == nil {
 		t.Error("went back to a clockd reporting the wrong version")
 	}
-	to, err := Revert(dir, "0.80.0", check)
+	to, err := Revert(dir, Model, "0.80.0", check)
 	if err != nil || to != "0.79.1" {
 		t.Fatalf("Revert = %q, %v", to, err)
 	}

@@ -48,11 +48,7 @@ type onlineCheck struct {
 	cfg    *config.Store
 	client *http.Client
 	api    string // releases/latest URL (tests point it elsewhere)
-	arch   string // the package architecture this device takes (release.Arch: arm64, armv7)
-	// packages: the releases have a package for this device. The Smart Clock
-	// with Alexa has none yet (packageRefused, update.go): the check reports
-	// the latest release there and offers nothing to download.
-	packages bool
+	tag    string // what this device's packages are named by (release.PackageTag: arm64, armv7, cd4n342y)
 
 	mu       sync.Mutex
 	checked  time.Time
@@ -83,9 +79,8 @@ func newOnlineCheck(log *slog.Logger, cfg *config.Store) *onlineCheck {
 	// (Mozilla's plus the firmware's: the firmware's alone is from 2021)
 	tr := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: haapi.Roots()}}
 	return &onlineCheck{log: log, cfg: cfg, client: &http.Client{Transport: tr},
-		api:      "https://api.github.com/repos/" + strings.TrimPrefix(projectURL, "https://github.com/") + "/releases/latest",
-		arch:     release.Arch(),
-		packages: packageRefused(board.Current()) == nil}
+		api: "https://api.github.com/repos/" + strings.TrimPrefix(projectURL, "https://github.com/") + "/releases/latest",
+		tag: release.PackageTag(packageModel(board.Current()))}
 }
 
 func (o *onlineCheck) enabled() bool { return o.cfg.Get().UpdateCheck }
@@ -185,20 +180,21 @@ func (o *onlineCheck) fetch(ctx context.Context) (latestRelease, error) {
 	if strings.HasPrefix(rel.URL, projectURL+"/") {
 		r.url = rel.URL
 	}
-	if o.packages {
-		if a, ok := packageAsset(rel.Assets, v, o.arch); ok {
-			r.asset, r.size = a.URL, a.Size
-		}
+	if a, ok := packageAsset(rel.Assets, v, o.tag); ok {
+		r.asset, r.size = a.URL, a.Size
 	}
 	return r, nil
 }
 
 // packageAsset picks the release's package for this device from the assets:
-// clockd-<version>-<arch>.tar.gz, arch being the running architecture's
-// (arm64 on the clock, armv7 on the Echo Dot 2). The other architecture's
-// package is skipped: its clockd would not run here.
-func packageAsset(assets []githubAsset, v, arch string) (githubAsset, bool) {
-	name := release.PackageName(v, arch)
+// clockd-<version>-<tag>.tar.gz, the tag being what this device's packages
+// are named by (release.PackageTag): its architecture (arm64 on the
+// Essential, armv7 on the Echo Dot 2), or on the Smart Clock with Alexa its
+// model, since that package carries its own scripts. The others' packages
+// are skipped: another architecture's binaries would not run here, and the
+// Essential's scripts not on the Smart Clock with Alexa.
+func packageAsset(assets []githubAsset, v, tag string) (githubAsset, bool) {
+	name := release.PackageName(v, tag)
 	for _, a := range assets {
 		if a.Name == name && strings.HasPrefix(a.URL, "https://") {
 			return a, true
@@ -260,9 +256,6 @@ func (o *onlineCheck) download(ctx context.Context) (body io.ReadCloser, size in
 	o.mu.Unlock()
 	if !o.enabled() {
 		return nil, 0, "", errors.New("checking online is off")
-	}
-	if !o.packages {
-		return nil, 0, "", errNoPackage
 	}
 	if asset == "" {
 		return nil, 0, "", errors.New("no package to download: check first")

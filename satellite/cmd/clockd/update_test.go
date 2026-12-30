@@ -79,10 +79,24 @@ func TestCreateUploadLink(t *testing.T) {
 // testPackage is a signed package whose clockd is a script that says v.
 func testPackage(t *testing.T, v string, key ed25519.PrivateKey) []byte {
 	t.Helper()
+	return testPackageFor(t, v, release.Model, key)
+}
+
+// testPackageFor is testPackage for a model's package, with the script that
+// model's packages carry next to clockd (start.sh, or run.sh on the Smart
+// Clock with Alexa): a package without it would be one no device's stage
+// makes.
+func testPackageFor(t *testing.T, v, model string, key ed25519.PrivateKey) []byte {
+	t.Helper()
 	d := t.TempDir()
 	os.WriteFile(filepath.Join(d, "clockd"), []byte("#!/bin/sh\necho "+v+"\n"), 0o755)
+	script := "start.sh"
+	if model == release.ModelAlexa {
+		script = "run.sh"
+	}
+	os.WriteFile(filepath.Join(d, script), []byte("#!/bin/sh\n"), 0o755)
 	var b bytes.Buffer
-	if _, err := release.Pack(&b, d, v, key, nil); err != nil {
+	if _, err := release.PackModel(&b, d, v, model, key, nil); err != nil {
 		t.Fatal(err)
 	}
 	return b.Bytes()

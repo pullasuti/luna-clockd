@@ -7,23 +7,44 @@
 # bind mount of a script that does nothing. S48avs starts Alexa and everything
 # around it, the vendor's updater included, so none of that ever runs.
 #
+# This script is the installer's (install-clock-alexa.sh), not the package's:
+# an update can never break the start at boot. run.sh is the package's. When
+# an update left it missing or broken (sh -n fails), the previous version's is
+# started while the update kept it (update/prev), and that one rolls the
+# update back. A missing clockd was taken by an update cut off in the middle
+# of its swap: run.sh puts it back. Without a run.sh that parses, nothing
+# starts and the stock software boots untouched.
+#
 # Back to the stock software:  touch /data/local/clockd/use-stock  and restart.
 F=${CLOCKD_DIR:-/data/local/clockd}
 INITD=${CLOCKD_INITD:-/etc/init.d}
+LOG=${CLOCKD_TMP:-/tmp}/clockd.log
 
 # btmanagerd, ace_eventmgr, Amazon's setup test server, Alexa's database, Alexa
 # itself, the vendor's time sync, a DHCP server on wlan0, Spotify
 STOCK="S47btmanagerd S47eventmgr S47ffstestserver S47kvs S48avs S49ntp S80dnsmasq S81spotify"
 
+parses() { [ -f "$1" ] && sh -n "$1" 2>/dev/null; }
+
 case "$1" in
 start)
 	[ -e "$F/use-stock" ] && exit 0
-	[ -x "$F/clockd" ] && [ -f "$F/run.sh" ] && [ -x "$F/noop.sh" ] || exit 0
+	[ -x "$F/noop.sh" ] || exit 0
+	RUN=$F/run.sh
+	if ! parses "$RUN"; then
+		RUN=$F/update/prev/run.sh
+		parses "$RUN" || { echo "$(date) S46clockd: no run.sh that parses in $F: not starting clockd" >> "$LOG"; exit 0; }
+		echo "$(date) S46clockd: run.sh is broken: starting the previous version's" >> "$LOG"
+	fi
+	if [ ! -x "$F/clockd" ] && [ ! -f "$F/update/swapping" ]; then
+		echo "$(date) S46clockd: no clockd in $F: not starting clockd" >> "$LOG"
+		exit 0
+	fi
 	for s in $STOCK; do
 		[ -f "$INITD/$s" ] && mount -o bind "$F/noop.sh" "$INITD/$s"
 	done
 	# never hold up the boot: adb and the network come from the scripts around us
-	setsid sh "$F/run.sh" </dev/null >/dev/null 2>&1 &
+	setsid sh "$RUN" </dev/null >/dev/null 2>&1 &
 	;;
 stop)
 	[ -f "$F/run.sh" ] && sh "$F/run.sh" stop

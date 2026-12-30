@@ -50,6 +50,11 @@
 #   build    clockd for arm64 (release.sh's build) and for armv7 (the Echo
 #            Dot 2's package), and, if cmd/clocktui exists, clocktui for
 #            arm64 and for this PC
+#   shell    the on-clock shell scripts on the PC, with fakes in PATH and no
+#            clock: the Smart Clock with Alexa's boot script and supervisor
+#            (device/iris/tests/run-test.sh: the update trial and its
+#            rollback, the way back from a broken run.sh) and its installer
+#            with a fake adb (device/iris/tests/install-test.sh). Plain sh.
 #
 # MICBENCH: recordings replayed through the microphone chain (cmd/micbench).
 # micbench -base prints per capture one row for what the clock produced live
@@ -81,7 +86,7 @@ ALLOW=release-check.allow
 UI=internal/web/ui
 RACE_PKGS="./cmd/clockd ./internal/web ./internal/tui ./internal/config ./internal/alarms"
 ARM32_SKIP='^(TestReplay|TestMicHelperGain|TestLevel|TestProcesses|TestPreviewReplace|TestAlarmRingSpeechRestarts)$'
-ALL="gofmt vet test race arm32 js ids tui micbench licenses helpers build"
+ALL="gofmt vet test shell race arm32 js ids tui micbench licenses helpers build"
 
 usage() {
 	echo "usage: release-check.sh [--quick | --only step,step...]" >&2
@@ -150,6 +155,16 @@ step_vet() {
 step_test() {
 	go test -count=1 ./... || { WHY="go test"; return 1; }
 	WHY="ok ($(grep -c '^ok' "$OUT/test.log" | tr -d ' ') packages)"
+}
+step_shell() {
+	# every *-test.sh under device/iris/tests, in name order: each ends with
+	# "all ok" and exits 1 otherwise
+	n=0
+	for t in device/iris/tests/*-test.sh; do
+		sh "$t" || { WHY="$t (see $OUT/shell.log)"; return 1; }
+		n=$((n + 1))
+	done
+	WHY="ok ($n scripts)"
 }
 step_race() {
 	CGO_ENABLED=1 go test -race -count=1 $RACE_PKGS || { WHY="go test -race"; return 1; }

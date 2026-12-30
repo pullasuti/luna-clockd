@@ -9,7 +9,25 @@
 # It restarts clockd when it exits: after 3 s for a restart on purpose (exit
 # 0), and with a doubling pause (up to 60 s) while it keeps failing. After 5
 # failures within a minute of starting it runs clockd -rescue (web UI, SSH and
-# buttons) until the next restart of the clock. The log is in RAM.
+# buttons) until the next restart of the clock, or until an update is
+# installed from its web UI. The log is in RAM.
+#
+# Updates (clockd -install, internal/release): the replaced files wait in
+# update/prev and update/trial marks the new version until clockd has run a
+# minute (it then removes the marker). If clockd keeps exiting before that,
+# or the clock lost power in the middle of the swap (update/swapping), the
+# old files go back, as the Essential's start.sh and the Echo Dot's halo-run
+# do it.
+#
+# run.sh is part of the release package, so an update replaces it: the new
+# one is written beside it and renamed over it (the running shell keeps its
+# old copy open), and the whole script is main below, read before any of it
+# runs, so nothing is read from the file after that. A new run.sh takes
+# effect at the next boot. S46clockd is not in the package: an update can
+# never break the start at boot.
+#
+# Everything is plain sh for the stock's busybox (no stat): the tests run it
+# on the PC with fakes (device/iris/tests).
 F=${CLOCKD_DIR:-/data/local/clockd}
 R=${CLOCKD_TMP:-/tmp}
 LOG=$R/clockd.log
@@ -18,7 +36,10 @@ CPID=$R/clockd.pid
 NET=${CLOCKD_NET:-/sys/class/net}
 LOG_MAX=${CLOCKD_LOG_MAX:-2000000}
 TICK=${CLOCKD_TICK:-1} # seconds per second (tests: 0)
+U=$F/update
+TRIAL_KILL=${CLOCKD_TRIAL_KILL:-300} # an update on trial still running: killed (0: never)
 
+main() {
 say() { echo "$(date) run.sh: $*" >> "$LOG"; }
 nap() { sleep $(($1 * TICK)); }
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
@@ -39,10 +60,12 @@ echo $$ > "$PID"
 # The stock programs: the updater first, then the loops that start others again,
 # then the rest. At boot S46clockd has kept most of them from starting. wifisvc,
 # dhcpcd and dnsmasq: clockd does the Wi-Fi, and a DHCP server has no business
-# on a home network. Kept: adbd, wpa_supplicant, dbus, bluetoothd, syslogd.
+# on a home network. inetd: its config offers telnetd as root. Kept: adbd,
+# wpa_supplicant, dbus, bluetoothd, syslogd. adb itself is never touched
+# (/data/disable_adb, adbd): it is the way in when nothing else runs.
 STOCK="tonly_ota avs_moniter.sh ffsd-check.sh SampleApp ffsd_test ledscreen ledmngr tonly_button tonly_base
  StateMach tonly_program lpsensor gsensor MRMApp tl_miniplayer intercom ace_eventmgr ffs_test_server
- wifisvc dhcpcd dnsmasq"
+ wifisvc dhcpcd dnsmasq inetd"
 quiet() { for p in $STOCK; do killall "$p" 2>/dev/null; done; }
 
 # The address: our udhcpc, once wpa_supplicant runs (the stock's S42wifi loads
@@ -53,8 +76,56 @@ address() {
 	sh "$F/udhcpc.sh" start >> "$LOG" 2>&1
 }
 
+# Our dropbear (key-only logins as root, port 22) beside adb, as the
+# Essential's start.sh runs it: there whenever keys are installed, so ssh
+# does not depend on clockd running (clockd starts and stops it too, as the
+# web UI's setting says, by the same pid file). Host keys are made on first
+# start (-R).
+ssh_up() {
+	[ -s "$F/ssh/authorized_keys" ] && [ -x "$F/bin/dropbearmulti" ] && [ ! -e "$F/ssh/disabled" ] || return 0
+	[ -f "$R/dropbear.pid" ] && kill -0 "$(cat "$R/dropbear.pid")" 2>/dev/null && return 0
+	"$F/bin/dropbearmulti" dropbear -R -s -g -D "$F/ssh" -P "$R/dropbear.pid" </dev/null >>"$LOG" 2>&1
+}
+
+# Updates: the replaced files wait in update/prev and update/trial marks the
+# new version until clockd has run a minute (it then removes the marker). If
+# clockd keeps exiting before that, or the power went in the middle of the
+# swap (update/swapping), the old files go back.
+rollback() {
+	say "update $(cat $U/trial $U/swapping 2>/dev/null) failed ($1): rolling back"
+	if [ -d $U/prev ]; then
+		( cd $U/prev && find . -type f ) | while read -r f; do
+			f=${f#./}
+			case $f in */*) mkdir -p "$F/${f%/*}" ;; esac
+			mv -f "$U/prev/$f" "$F/$f"
+		done
+	fi
+	# files the update added (the old version had none)
+	[ -f $U/added ] && while read -r f; do
+		[ -n "$f" ] && rm -f "$F/$f"
+	done < $U/added
+	# "from to date reason" (the web UI shows it)
+	echo "$(cat $U/trial $U/swapping 2>/dev/null) $(date +%Y-%m-%dT%H:%M) $1" > $U/failed
+	rm -rf $U/prev $U/added $U/trial $U/swapping $U/tries
+	sync
+	short=0 # the old version gets its own tries
+}
+check_update() {
+	if [ -f $U/swapping ]; then
+		rollback "interrupted"
+	elif [ -f $U/trial ]; then
+		t=$(( $(cat $U/tries 2>/dev/null || echo 0) + 1 ))
+		if [ $t -gt 3 ]; then
+			rollback "clockd exited 3 times"
+		else
+			echo $t > $U/tries
+		fi
+	fi
+}
+
 say "supervisor started"
 quiet
+ssh_up
 # the boot is still going on: again until it has settled
 ( for i in 1 2 3 4 5 6 7 8 9 10 11 12; do nap 5; quiet; address; nap 5; done ) &
 
@@ -74,14 +145,35 @@ short=0
 pause=3
 mode=
 while :; do
+	check_update
 	[ "$(wc -c < "$LOG")" -gt "$LOG_MAX" ] && mv -f "$LOG" "$LOG.1" # no stat in this system
-	say "starting clockd $mode (run $n)"
+	if [ $short -ge 5 ] && [ -z "$mode" ]; then
+		say "clockd failed $short times within a minute of starting: rescue mode until the clock restarts"
+		mode=-rescue
+	fi
+	note=
+	[ -f $U/trial ] && note=" (update $(cat $U/trial) on trial)"
+	say "starting clockd $mode (run $n)$note"
 	( cd "$F" && exec ./clockd $mode >> "$LOG" 2>&1 ) &
 	pid=$!
 	echo $pid > "$CPID"
+	timer=
+	if [ -f $U/trial ] && [ "$TRIAL_KILL" -gt 0 ]; then
+		# an update on trial that hangs instead of exiting: clockd confirms a
+		# healthy update after a minute and exits by itself if its health check
+		# still fails after four; a frozen process gets killed here after
+		# TRIAL_KILL (each kill counts as a try, the third rolls back; 0: never)
+		( nap $TRIAL_KILL
+		  if [ -f $U/trial ] && kill -0 $pid 2>/dev/null; then
+			  say "update $(cat $U/trial) still not confirmed after $TRIAL_KILL s: killing clockd"
+			  kill -9 $pid
+		  fi ) &
+		timer=$!
+	fi
 	t0=$(uptime_s)
 	wait $pid
 	rc=$?
+	[ -n "$timer" ] && kill $timer 2>/dev/null
 	say "clockd $mode exited with $rc"
 	if [ $rc -ne 0 ] && [ $(($(uptime_s) - t0)) -lt 60 ]; then
 		short=$((short + 1))
@@ -89,12 +181,19 @@ while :; do
 		short=0
 		pause=3
 	fi
-	if [ $short -ge 5 ] && [ -z "$mode" ]; then
-		say "clockd failed $short times within a minute of starting: rescue mode until the clock restarts"
-		mode=-rescue
+	# an update installed from rescue mode's web UI: the next start tries it,
+	# with its own tries (as the Dot's halo-run does)
+	if [ -n "$mode" ] && [ -f $U/trial ]; then
+		say "update $(cat $U/trial) installed from rescue mode: trying it"
+		mode=
+		short=0
+		pause=3
 	fi
 	n=$((n + 1))
 	nap $pause
 	[ $short -gt 0 ] && pause=$((pause * 2))
 	[ $pause -gt 60 ] && pause=60
 done
+}
+
+main "$@"

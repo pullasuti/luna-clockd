@@ -126,10 +126,10 @@ func TestAllowed(t *testing.T) {
 		"clockd": true, "start.sh": true, "aec/apmd": true, "models/okay_nabu.json": true,
 		"config.json": false, "api.key": false, "../clockd": false, "/clockd": false,
 		"models/../api.key": false, "aec/x/y": false, "system/cast_cli": false, "models/.hidden": false,
-		"install.sh": false,
+		"install.sh": false, "run.sh": false, "udhcpc.sh": false, "noop.sh": false, "S46clockd": false,
 	} {
-		if Allowed(p) != want {
-			t.Errorf("Allowed(%q) = %v", p, !want)
+		if Allowed(Model, p) != want {
+			t.Errorf("Allowed(Model, %q) = %v", p, !want)
 		}
 	}
 }
@@ -165,7 +165,7 @@ func TestInstallUpdateAndCommit(t *testing.T) {
 	}, "0.78.0", priv)
 
 	var checked string
-	pl, err := Check(bytes.NewReader(p), dir, []ed25519.PublicKey{pub}, "0.79.0")
+	pl, err := Check(bytes.NewReader(p), dir, []ed25519.PublicKey{pub}, "0.79.0", Model)
 	if err != nil || strings.Join(pl.Changed, ",") != "aec/apmd,clockd,models/b.json" || !pl.Downgrade || pl.Manifest.Version != "0.78.0" {
 		t.Fatalf("Check = %+v, %v", pl, err)
 	}
@@ -219,7 +219,7 @@ func TestInstallUpdateAndCommit(t *testing.T) {
 		t.Errorf("second Commit = %q", got)
 	}
 	// the same package again changes nothing
-	if pl, err := Check(bytes.NewReader(p), dir, []ed25519.PublicKey{pub}, "0.78.0"); err != nil || len(pl.Changed) != 0 || pl.Downgrade {
+	if pl, err := Check(bytes.NewReader(p), dir, []ed25519.PublicKey{pub}, "0.78.0", Model); err != nil || len(pl.Changed) != 0 || pl.Downgrade {
 		t.Errorf("Check after install: %+v %v", pl, err)
 	}
 	res, err = Install(bytes.NewReader(p), dir, Options{Keys: []ed25519.PublicKey{pub}, Current: "0.78.0"})

@@ -8,8 +8,14 @@
 //
 // Install unpacks into <dir>/update/new, keeps the files it replaces in
 // <dir>/update/prev and leaves <dir>/update/trial behind. clockd removes the
-// trial marker once it has run for a while (Commit); start.sh rolls the files
-// back if clockd keeps exiting while the marker is there (see start.sh).
+// trial marker once it has run for a while (Commit); the device's start
+// script (start.sh on the Essential, run.sh on the Smart Clock with Alexa,
+// halo-run on the Echo Dots) rolls the files back if clockd keeps exiting
+// while the marker is there.
+//
+// A device takes only the package made for its model (Model, ModelAlexa):
+// the Essential's and the Dots' packages carry the Essential's scripts, the
+// Smart Clock with Alexa's its own, and neither runs with the other's.
 package release
 
 import (
@@ -37,8 +43,20 @@ import (
 	"time"
 )
 
-// Model is the only device a package installs on (ro.product.model suffix).
-const Model = "CD-4N341Y"
+// Model is the Lenovo Smart Clock Essential, as ro.product.model spells it
+// (the suffix). The Echo Dots' packages say it too: they carry what the
+// Essential's do (clockd, restart.sh, models, apmd) and run on its scripts'
+// format. ModelAlexa is the Smart Clock with Alexa's: its package carries
+// the scripts of its own system (run.sh, udhcpc.sh, noop.sh), so a device
+// takes only its own model's package (reader), and the online update picks
+// the file by its name (PackageName).
+const (
+	Model      = "CD-4N341Y"
+	ModelAlexa = "CD-4N342Y"
+)
+
+// KnownModel reports whether model is one clockd packages are made for.
+func KnownModel(model string) bool { return model == Model || model == ModelAlexa }
 
 const format = 1
 
@@ -70,15 +88,29 @@ type File struct {
 	Mode   uint32 `json:"mode"`
 }
 
-// Allowed reports whether a package may carry this path: only what install.sh
-// installs into the clockd directory (never settings, keys or /system).
-func Allowed(p string) bool {
-	if p == "" || path.Clean(p) != p || path.IsAbs(p) || strings.HasPrefix(p, "../") || strings.Contains(p, "/../") || p == ".." {
+// Allowed reports whether a package for model may carry this path: only
+// what install.sh installs into the clockd directory (never settings, keys
+// or /system). The Essential's start.sh and the Smart Clock with Alexa's
+// run.sh, udhcpc.sh and noop.sh are allowed in their own model's package
+// only; for a model clockd knows no package of, nothing is allowed.
+func Allowed(model, p string) bool {
+	if !KnownModel(model) || p == "" || path.Clean(p) != p || path.IsAbs(p) || strings.HasPrefix(p, "../") || strings.Contains(p, "/../") || p == ".." {
 		return false
 	}
 	switch p {
-	case "clockd", "start.sh", "restart.sh", "setup-ap.sh":
+	case "clockd", "restart.sh", "setup-ap.sh":
 		return true
+	}
+	switch model {
+	case Model:
+		if p == "start.sh" {
+			return true
+		}
+	case ModelAlexa:
+		switch p {
+		case "run.sh", "udhcpc.sh", "noop.sh":
+			return true
+		}
 	}
 	dir, name := path.Split(p)
 	if name == "" || strings.HasPrefix(name, ".") {
@@ -112,16 +144,27 @@ func buildTime() (time.Time, error) {
 	return time.Unix(n, 0).UTC(), nil
 }
 
-// Pack signs a package of the allowed files under dir and writes it to w.
+// Pack signs the Essential's package (model Model; the Echo Dots' is the
+// same with other binaries) of the allowed files under dir and writes it to
+// w.
 func Pack(w io.Writer, dir, version string, key ed25519.PrivateKey, notes []Note) (*Manifest, error) {
+	return PackModel(w, dir, version, Model, key, notes)
+}
+
+// PackModel signs a package for model (Model, ModelAlexa) of the files under
+// dir that the model's package may carry (Allowed) and writes it to w.
+func PackModel(w io.Writer, dir, version, model string, key ed25519.PrivateKey, notes []Note) (*Manifest, error) {
 	if _, err := ParseVersion(version); err != nil {
 		return nil, err
+	}
+	if !KnownModel(model) {
+		return nil, fmt.Errorf("no package for model %q", model)
 	}
 	when, err := buildTime()
 	if err != nil {
 		return nil, err
 	}
-	m := &Manifest{Format: format, Product: "clockd", Version: version, Model: Model,
+	m := &Manifest{Format: format, Product: "clockd", Version: version, Model: model,
 		Created: when.Format(time.RFC3339), Notes: notes}
 	err = filepath.WalkDir(dir, func(p string, e os.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
@@ -129,7 +172,7 @@ func Pack(w io.Writer, dir, version string, key ed25519.PrivateKey, notes []Note
 		}
 		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
-		if !Allowed(rel) {
+		if !Allowed(model, rel) {
 			return nil
 		}
 		fi, err := e.Info()
@@ -207,8 +250,9 @@ func (m *Manifest) has(p string) bool {
 // ---- reading and checking ----
 
 // reader opens a package and returns its verified manifest; the tar reader is
-// positioned at the first file.
-func reader(r io.Reader, keys []ed25519.PublicKey) (*Manifest, *tar.Reader, error) {
+// positioned at the first file. The package must be made for model; "" takes
+// any model's (a tool that only checks a package, as tools/release does).
+func reader(r io.Reader, keys []ed25519.PublicKey, model string) (*Manifest, *tar.Reader, error) {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return nil, nil, fmt.Errorf("not a clockd release package: %w", err)
@@ -253,15 +297,18 @@ func reader(r io.Reader, keys []ed25519.PublicKey) (*Manifest, *tar.Reader, erro
 	if m.Format != format || m.Product != "clockd" {
 		return nil, nil, fmt.Errorf("unsupported package (format %d, product %q)", m.Format, m.Product)
 	}
-	if m.Model != Model {
-		return nil, nil, fmt.Errorf("package is for model %q, not %s", m.Model, Model)
+	if !KnownModel(m.Model) {
+		return nil, nil, fmt.Errorf("package is for model %q, not a clockd clock", m.Model)
+	}
+	if model != "" && m.Model != model {
+		return nil, nil, fmt.Errorf("package is for model %q, not %s", m.Model, model)
 	}
 	if _, err := ParseVersion(m.Version); err != nil {
 		return nil, nil, err
 	}
 	seen := map[string]bool{}
 	for _, f := range m.Files {
-		if !Allowed(f.Path) || seen[f.Path] || f.Size < 0 || len(f.SHA256) != 64 {
+		if !Allowed(m.Model, f.Path) || seen[f.Path] || f.Size < 0 || len(f.SHA256) != 64 {
 			return nil, nil, fmt.Errorf("manifest: bad entry %q", f.Path)
 		}
 		seen[f.Path] = true
@@ -272,10 +319,10 @@ func reader(r io.Reader, keys []ed25519.PublicKey) (*Manifest, *tar.Reader, erro
 	return &m, tr, nil
 }
 
-// Verify checks a package completely (signature and every file's hash)
-// without installing it.
+// Verify checks a package of any model completely (signature and every
+// file's hash) without installing it.
 func Verify(r io.Reader, keys []ed25519.PublicKey) (*Manifest, error) {
-	m, tr, err := reader(r, keys)
+	m, tr, err := reader(r, keys, "")
 	if err != nil {
 		return nil, err
 	}
@@ -321,10 +368,11 @@ type Plan struct {
 	Downgrade bool     // older than the running version
 }
 
-// Check verifies a package completely (signature, every hash) and works out
-// which files it would change in dir, without writing anything.
-func Check(r io.Reader, dir string, keys []ed25519.PublicKey, current string) (*Plan, error) {
-	m, tr, err := reader(r, keys)
+// Check verifies a package made for model completely (signature, every
+// hash) and works out which files it would change in dir, without writing
+// anything. model "" takes any model's.
+func Check(r io.Reader, dir string, keys []ed25519.PublicKey, current, model string) (*Plan, error) {
+	m, tr, err := reader(r, keys, model)
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +435,8 @@ func CompareVersions(a, b string) int {
 }
 
 // Arch is the running architecture as the package names spell it: "arm64" on
-// the clock (GOARCH arm64), "armv7" on the Echo Dot 2 (GOARCH arm).
+// the clocks (GOARCH arm64: the Essential and the Smart Clock with Alexa),
+// "armv7" on the Echo Dot 2 (GOARCH arm).
 func Arch() string { return archName(runtime.GOARCH) }
 
 func archName(goarch string) string {
@@ -397,11 +446,28 @@ func archName(goarch string) string {
 	return goarch
 }
 
-// PackageName is a release package's file name for a version built for arch
-// (Arch): clockd-<version>-arm64.tar.gz, clockd-<version>-armv7.tar.gz. A
-// clock looks for its own: the online update picks the asset by this name,
-// and CheckELF refuses the other architecture's binaries.
-func PackageName(version, arch string) string { return "clockd-" + version + "-" + arch + ".tar.gz" }
+// PackageName is a release package's file name for a version built for tag
+// (PackageTag): clockd-<version>-arm64.tar.gz, clockd-<version>-armv7.tar.gz,
+// clockd-<version>-cd4n342y.tar.gz. A clock looks for its own: the online
+// update picks the asset by this name, and the model and the ELF checks
+// refuse the others'.
+func PackageName(version, tag string) string { return "clockd-" + version + "-" + tag + ".tar.gz" }
+
+// PackageTag is what the packages for a device's model are named by: the
+// model for the Smart Clock with Alexa (modelAlexaTag), whose package is the
+// arm64 build with its own scripts (so its name differs from the Essential's,
+// whose scripts would not run there); the architecture for the others (Arch).
+func PackageTag(model string) string {
+	if model == ModelAlexa {
+		return modelAlexaTag
+	}
+	return Arch()
+}
+
+// modelAlexaTag is the Smart Clock with Alexa's model as its package names
+// spell it: the model without the hyphen, in lower case
+// (clockd-<version>-cd4n342y.tar.gz).
+const modelAlexaTag = "cd4n342y"
 
 // CheckELF checks that p is a Linux executable for the architecture clockd
 // runs on: aarch64 (ELFCLASS64) on the clock, ARM (ELFCLASS32) on the Echo
@@ -447,8 +513,11 @@ type Options struct {
 	Keys           []ed25519.PublicKey
 	Current        string // running clockd version
 	AllowDowngrade bool
+	// Model is the device the package must be made for (Model, ModelAlexa);
+	// "" is Model, which the Echo Dots' packages carry too.
+	Model string
 	// Arch is the GOARCH the package's executables must be built for ("" =
-	// the one running: arm64 on the clock, arm on the Echo Dot 2; tests set both).
+	// the one running: arm64 on the clocks, arm on the Echo Dot 2; tests set both).
 	Arch string
 	// CheckClockd runs the staged clockd (e.g. "clockd -version") and must
 	// return the version it reports. Nil skips that check (tests).
@@ -471,8 +540,8 @@ const (
 	addedFile   = "update/added"    // files the update added (removed by a rollback)
 	swapMarker  = "update/swapping" // files are being swapped right now
 	trialMarker = "update/trial"    // installed, not yet confirmed by a running clockd
-	triesFile   = "update/tries"    // start.sh: starts since the update
-	failedFile  = "update/failed"   // start.sh: the last update was rolled back
+	triesFile   = "update/tries"    // the start script: starts since the update
+	failedFile  = "update/failed"   // the start script: the last update was rolled back
 	lastFile    = "update/last"     // the last confirmed update
 	lockFile    = "update/.lock"
 )
@@ -503,7 +572,11 @@ func Install(r io.Reader, dir string, o Options) (*Result, error) {
 		}
 	}
 
-	m, tr, err := reader(r, o.Keys)
+	model := o.Model
+	if model == "" {
+		model = Model
+	}
+	m, tr, err := reader(r, o.Keys, model)
 	if err != nil {
 		return nil, err
 	}
@@ -512,8 +585,9 @@ func Install(r io.Reader, dir string, o Options) (*Result, error) {
 		return nil, fmt.Errorf("%w (%s < %s)", ErrDowngrade, m.Version, o.Current)
 	}
 
-	// The last update's old files are only kept for start.sh's rollback, which
-	// is over once its trial ended (checked above): free their space first.
+	// The last update's old files are only kept for the start script's
+	// rollback, which is over once its trial ended (checked above): free
+	// their space first.
 	stage := filepath.Join(dir, stageDir)
 	os.RemoveAll(stage)
 	defer os.RemoveAll(stage)
@@ -627,8 +701,8 @@ func Install(r io.Reader, dir string, o Options) (*Result, error) {
 	return res, nil
 }
 
-// swapFailed: the swap marker stays, so start.sh restores update/prev when
-// clockd restarts.
+// swapFailed: the swap marker stays, so the start script restores update/prev
+// when clockd restarts.
 func swapFailed(err error) error {
 	return fmt.Errorf("installing failed half-way, the old version comes back on restart: %w", err)
 }
@@ -636,7 +710,7 @@ func swapFailed(err error) error {
 // Status of the last update, for the log and the web UI.
 type Status struct {
 	Trial  string // "from to" while an update waits for confirmation
-	Failed string // set by start.sh when it rolled an update back
+	Failed string // set by the start script when it rolled an update back
 	Last   string // the last confirmed update
 }
 
@@ -761,10 +835,14 @@ func PrevVersion(dir, current string) (string, bool) {
 
 // Revert puts the previous version's files back (System > Update, "go back").
 // The previous version ran here before, so it is not put on trial. If the
-// power goes in the middle, the swap marker makes start.sh finish the same
-// move (its rollback) at the next start. check runs the old clockd with
-// -version first. The caller restarts clockd.
-func Revert(dir, current string, check func(string) (string, error)) (string, error) {
+// power goes in the middle, the swap marker makes the start script finish
+// the same move (its rollback) at the next start. model is the device's
+// (Options.Model; "" is Model): the kept files must be its package's. check
+// runs the old clockd with -version first. The caller restarts clockd.
+func Revert(dir, model, current string, check func(string) (string, error)) (string, error) {
+	if model == "" {
+		model = Model
+	}
 	lf, err := os.OpenFile(filepath.Join(dir, lockFile), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return "", err
@@ -799,7 +877,7 @@ func Revert(dir, current string, check func(string) (string, error)) (string, er
 			return err
 		}
 		rel, _ := filepath.Rel(prev, p)
-		if !Allowed(filepath.ToSlash(rel)) {
+		if !Allowed(model, filepath.ToSlash(rel)) {
 			return fmt.Errorf("unexpected file in update/prev: %s", rel)
 		}
 		files = append(files, rel)
@@ -824,7 +902,7 @@ func Revert(dir, current string, check func(string) (string, error)) (string, er
 	// files the update added: the previous version had none
 	if b, err := os.ReadFile(filepath.Join(dir, addedFile)); err == nil {
 		for _, p := range strings.Split(string(b), "\n") {
-			if p = strings.TrimSpace(p); p != "" && Allowed(p) {
+			if p = strings.TrimSpace(p); p != "" && Allowed(model, p) {
 				os.Remove(filepath.Join(dir, filepath.FromSlash(p)))
 			}
 		}
