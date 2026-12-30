@@ -2,12 +2,15 @@
 // machine only; the private key never goes to a clock or into git).
 //
 //	go run ./tools/release keygen [-key FILE]
-//	go run ./tools/release pack -version 0.78.0 [-key FILE] [-dir build/clockd-device] -o FILE
+//	go run ./tools/release pack -version 0.78.0 [-model CD-4N341Y] [-key FILE] [-dir build/clockd-device] -o FILE
 //	go run ./tools/release verify FILE
 //
 // keygen prints the public key to add to internal/release/keys.go; pack
-// refuses a key clockd doesn't trust. satellite/release.sh does build, stage
-// and pack in one go.
+// refuses a key clockd doesn't trust. A package is made for one model: the
+// Lenovo Smart Clock Essential's (the default; the Echo Dots' packages say
+// it too) or the Smart Clock with Alexa's (CD-4N342Y: its own scripts). Only
+// the files that model's package may carry are packed (release.Allowed).
+// satellite/release.sh does build, stage and pack in one go.
 package main
 
 import (
@@ -45,6 +48,7 @@ func main() {
 		check(keygen(*key))
 	case "pack":
 		version := fs.String("version", "", "clockd version (must match the staged clockd)")
+		model := fs.String("model", release.Model, "the clock the package is for: "+release.Model+" (the Smart Clock Essential; the Echo Dots' packages too) or "+release.ModelAlexa+" (the Smart Clock with Alexa)")
 		dir := fs.String("dir", "build/clockd-device", "staged tree (device/stage.sh)")
 		out := fs.String("o", "", "package file to write")
 		notes := fs.String("notes", "", "CHANGELOG.md: its first paragraph per version becomes the release notes")
@@ -52,7 +56,7 @@ func main() {
 		if *version == "" || *out == "" {
 			usage()
 		}
-		check(pack(*key, *dir, *version, *out, *notes))
+		check(pack(*key, *dir, *version, *model, *out, *notes))
 	case "verify":
 		fs.Parse(args)
 		if fs.NArg() != 1 {
@@ -65,7 +69,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: release keygen [-key FILE] | pack -version V -o FILE [-key FILE] [-dir DIR] [-notes CHANGELOG.md] | verify FILE")
+	fmt.Fprintln(os.Stderr, "usage: release keygen [-key FILE] | pack -version V -o FILE [-model MODEL] [-key FILE] [-dir DIR] [-notes CHANGELOG.md] | verify FILE")
 	os.Exit(2)
 }
 
@@ -108,7 +112,7 @@ func loadKey(path string) (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
-func pack(keyPath, dir, version, out, notesFrom string) error {
+func pack(keyPath, dir, version, model, out, notesFrom string) error {
 	var notes []release.Note
 	if notesFrom != "" {
 		b, err := os.ReadFile(notesFrom)
@@ -138,7 +142,7 @@ func pack(keyPath, dir, version, out, notesFrom string) error {
 	if err != nil {
 		return err
 	}
-	m, err := release.Pack(f, dir, version, key, notes)
+	m, err := release.PackModel(f, dir, version, model, key, notes)
 	if err == nil {
 		err = f.Close()
 	} else {
@@ -152,7 +156,7 @@ func pack(keyPath, dir, version, out, notesFrom string) error {
 		return err
 	}
 	fi, _ := os.Stat(out)
-	fmt.Printf("%s: clockd %s, %d files, %.1f MB\n", out, m.Version, len(m.Files), float64(fi.Size())/1e6)
+	fmt.Printf("%s: clockd %s for %s, %d files, %.1f MB\n", out, m.Version, m.Model, len(m.Files), float64(fi.Size())/1e6)
 	return nil
 }
 

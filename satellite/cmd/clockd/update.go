@@ -19,43 +19,44 @@ import (
 )
 
 // commitAfter: an update counts as good once clockd has run this long and
-// passes its health check. start.sh rolls it back if clockd exits three times
-// before that. A clockd that hangs instead of exiting: it gives up on itself
-// after trialGiveUp (exits, so start.sh counts a try), and start.sh kills a
-// clockd still on trial after 5 minutes (a whole-process freeze).
+// passes its health check. The device's start script (start.sh on the
+// Essential, run.sh on the Smart Clock with Alexa, halo-run on the Echo Dots)
+// rolls it back if clockd exits three times before that. A clockd that hangs
+// instead of exiting: it gives up on itself after trialGiveUp (exits, so the
+// script counts a try), and the script kills a clockd still on trial after
+// 5 minutes (a whole-process freeze).
 const (
 	commitAfter = 60 * time.Second
 	trialGiveUp = 4 * time.Minute
 )
 
-// errNoPackage is what the update paths answer on a board no release package
-// exists for yet: a package carries the Essential's start scripts and helper
-// programs along with clockd (release.Model), and the Smart Clock with
-// Alexa's system is not the Essential's. Nothing is installed there, by the
-// web UI, by Home Assistant or by clockd -install, until its package exists.
-var errNoPackage = errors.New("no release package for this model yet: updates are not installed on the Smart Clock with Alexa")
-
-// packageRefused is errNoPackage on a board without a release package, else nil.
-func packageRefused(k board.Kind) error {
+// packageModel is the model the release package of a board is made for
+// (release.Model, ModelAlexa): the Smart Clock with Alexa has its own, with
+// the scripts of its system; the Essential and the Echo Dots share the
+// Essential's.
+func packageModel(k board.Kind) string {
 	if k == board.Iris {
-		return errNoPackage
+		return release.ModelAlexa
 	}
-	return nil
+	return release.Model
 }
 
 // installCLI is "clockd -install FILE": check a signed release package and
 // install it into dir. It doesn't restart anything; restart.sh does.
 func installCLI(file, dir string, allowDowngrade bool) error {
-	if err := packageRefused(board.Current()); err != nil {
-		return err
-	}
 	f, err := os.Open(file)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	res, err := release.Install(f, dir, release.Options{
-		Keys: release.Trusted(), Current: version, AllowDowngrade: allowDowngrade,
+	return installPackage(f, dir, packageModel(board.Current()), allowDowngrade)
+}
+
+// installPackage is installCLI's work for a device of model: the package
+// must be made for it.
+func installPackage(r io.Reader, dir, model string, allowDowngrade bool) error {
+	res, err := release.Install(r, dir, release.Options{
+		Keys: updateKeys(), Current: version, AllowDowngrade: allowDowngrade, Model: model,
 		CheckClockd: runVersion,
 	})
 	if err != nil {
@@ -84,13 +85,13 @@ func runVersion(path string) (string, error) {
 
 // watchUpdate logs how the last update went and confirms one on trial once
 // clockd has run for commitAfter and healthy() passes. A trial still failing
-// the check at trialGiveUp exits clockd (exit code 3) for start.sh to retry
-// and, the third time, roll back.
+// the check at trialGiveUp exits clockd (exit code 3) for the start script to
+// retry and, the third time, roll back.
 func watchUpdate(ctx context.Context, log *slog.Logger, dir string, healthy func() error) {
 	dropUpload(dir) // an upload never installed before the last restart
 	st := release.ReadStatus(dir)
 	if st.Failed != "" {
-		log.Warn("update rolled back by start.sh", "update", st.Failed)
+		log.Warn("update rolled back by the start script", "update", st.Failed)
 	}
 	if st.Trial == "" {
 		return
@@ -109,7 +110,7 @@ func watchUpdate(ctx context.Context, log *slog.Logger, dir string, healthy func
 			break
 		}
 		if time.Since(start) >= trialGiveUp {
-			log.Error("update failed its health check: exiting for start.sh to retry or roll back", "update", st.Trial, "err", err)
+			log.Error("update failed its health check: exiting for the start script to retry or roll back", "update", st.Trial, "err", err)
 			os.Exit(3)
 		}
 		log.Warn("update not healthy yet", "err", err)
@@ -129,7 +130,7 @@ func watchUpdate(ctx context.Context, log *slog.Logger, dir string, healthy func
 // alarm sound budget full could not update. A restart drops it (watchUpdate),
 // as it does one on /data, where a package goes when its size is unknown or
 // /tmp has no room for it. (Tests point uploadRAM elsewhere and sign with
-// their own key.)
+// their own key through updateKeys, which clockd -install uses too.)
 var (
 	uploadRAM  = "/tmp/clockd-upload.tar.gz"
 	updateKeys = release.Trusted
@@ -231,9 +232,7 @@ type savedNotes struct {
 func (b *webBackend) UpdateUpload(r io.Reader, size int64) (map[string]any, error) {
 	b.updMu.Lock()
 	defer b.updMu.Unlock()
-	if err := packageRefused(b.d.board); err != nil {
-		return nil, err // nothing is stored, and what waited stays as it was
-	}
+	model := packageModel(b.d.board)
 	b.upd, b.base = nil, nil
 	os.Remove(baseTarPath(b.dir))
 	f, room, err := createUpload(b.dir, size)
@@ -262,7 +261,7 @@ func (b *webBackend) UpdateUpload(r io.Reader, size int64) (map[string]any, erro
 	if err != nil {
 		return nil, err
 	}
-	plan, err := release.Check(f, b.dir, updateKeys(), version)
+	plan, err := release.Check(f, b.dir, updateKeys(), version, model)
 	f.Close()
 	if err != nil {
 		os.Remove(p)
@@ -277,9 +276,6 @@ func (b *webBackend) UpdateUpload(r io.Reader, size int64) (map[string]any, erro
 func (b *webBackend) UpdateInstall(allowDowngrade bool) (map[string]any, error) {
 	b.updMu.Lock()
 	defer b.updMu.Unlock()
-	if err := packageRefused(b.d.board); err != nil {
-		return nil, err
-	}
 	if b.base != nil {
 		return b.baseInstall(allowDowngrade)
 	}
@@ -293,7 +289,7 @@ func (b *webBackend) UpdateInstall(allowDowngrade bool) (map[string]any, error) 
 	}
 	notes := release.NotesSince(b.upd.Manifest.Notes, version)
 	res, err := release.Install(f, b.dir, release.Options{
-		Keys: updateKeys(), Current: version, AllowDowngrade: allowDowngrade,
+		Keys: updateKeys(), Current: version, AllowDowngrade: allowDowngrade, Model: packageModel(b.d.board),
 		CheckClockd: runVersion, Log: b.d.log.Info,
 	})
 	f.Close()
@@ -337,10 +333,7 @@ func (b *webBackend) UpdateDismiss() error { return release.Dismiss(b.dir) }
 func (b *webBackend) UpdateRevert() (map[string]any, error) {
 	b.updMu.Lock()
 	defer b.updMu.Unlock()
-	if err := packageRefused(b.d.board); err != nil {
-		return nil, err
-	}
-	to, err := release.Revert(b.dir, version, runVersion)
+	to, err := release.Revert(b.dir, packageModel(b.d.board), version, runVersion)
 	if err != nil {
 		b.d.log.Warn("going back failed", "err", err)
 		return nil, err

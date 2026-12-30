@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"io"
 	"log/slog"
@@ -30,11 +31,11 @@ import (
 // which carries adb there. None of the Essential's hardware paths runs on it
 // (the face's UARTs, the SN3112 LEDs, the night light's sysfs file, the
 // keypad, the playback device and the amp gate, the vendor microphone
-// service, the Bluetooth bring-up, release packages). The face and the
-// status LEDs go through its own LED chip instead (is31; ledframe_test.go,
-// the tests below), its buttons and mute switch through their
-// own files (irisbuttons_test.go). These tests stand where the board keeps
-// each of those paths from it; the other boards' results are as before.
+// service, the Bluetooth bring-up); its release package is its own model's.
+// The face and the status LEDs go through its own LED chip instead (is31;
+// ledframe_test.go, the tests below), its buttons and mute switch through
+// their own files (irisbuttons_test.go). These tests stand where the board
+// keeps each of those paths from it; the other boards' results are as before.
 
 const notYet = "not supported on this model yet"
 
@@ -524,72 +525,142 @@ func TestIrisBluetooth(t *testing.T) {
 	}
 }
 
-// No release package exists for the Smart Clock with Alexa (the packages
-// carry the Essential's system files): an upload, an install, going back and
-// the download are refused with one message, nothing is stored, and the
-// online check reports the latest release without offering a package. The
-// other boards install as before.
-func TestIrisUpdatesRefused(t *testing.T) {
-	if err := packageRefused(board.Iris); !errors.Is(err, errNoPackage) {
-		t.Errorf("the Smart Clock with Alexa: %v", err)
+// Updates on the Smart Clock with Alexa: it takes its own model's package
+// (System > Update: upload, install, going back; clockd -install), refuses
+// the Essential's with the model named before anything is written, and the
+// online check offers the package by its own name and never the Essential's.
+// The Essential and the Echo Dots refuse the Smart Clock with Alexa's package
+// the same way and take theirs as before.
+func TestIrisUpdates(t *testing.T) {
+	pub, key, _ := ed25519.GenerateKey(nil)
+	oldK := updateKeys
+	t.Cleanup(func() { updateKeys = oldK })
+	updateKeys = func() []ed25519.PublicKey { return []ed25519.PublicKey{pub} }
+	if packageModel(board.Iris) != release.ModelAlexa {
+		t.Errorf("the Smart Clock with Alexa's packages are for %q", packageModel(board.Iris))
 	}
 	for _, k := range []board.Kind{board.Luna, board.Biscuit, board.Donut, board.Kind(9)} {
-		if err := packageRefused(k); err != nil {
-			t.Errorf("%v: %v", k, err)
+		if packageModel(k) != release.Model {
+			t.Errorf("%v: packages for %q, want the Essential's", k, packageModel(k))
 		}
 	}
-	dir := t.TempDir()
-	d := statusDaemon(t, board.Iris)
-	d.log = quietLog(&syncBuf{})
-	b := &webBackend{d: d, dir: dir, restart: func() { t.Error("restarted") }}
-	pkg := []byte("not a package")
-	if _, err := b.UpdateUpload(bytes.NewReader(pkg), int64(len(pkg))); !errors.Is(err, errNoPackage) {
-		t.Errorf("upload: %v", err)
+	alexa := testPackageFor(t, "99.0.0", release.ModelAlexa, key)
+	essential := testPackageFor(t, "99.0.0", release.Model, key)
+
+	// the Smart Clock with Alexa: the Essential's package is refused, nothing stored
+	ram, dir := uploadDirs(t)
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "clockd"), []byte("old"), 0o755)
+	b := &webBackend{d: statusDaemon(t, board.Iris), dir: dir, restart: func() { t.Error("restarted") }}
+	if _, err := b.UpdateUpload(bytes.NewReader(essential), int64(len(essential))); err == nil || !strings.Contains(err.Error(), release.ModelAlexa) {
+		t.Errorf("the Essential's package: %v", err)
 	}
-	if _, err := b.UpdateInstall(false); !errors.Is(err, errNoPackage) {
-		t.Errorf("install: %v", err)
+	if exists(ram) || exists(uploadFlash(dir)) {
+		t.Error("the refused package was stored")
 	}
-	if _, err := b.UpdateRevert(); !errors.Is(err, errNoPackage) {
+	// its own: uploaded, installed with its script, the Essential's not
+	b.restart = func() {}
+	if m, err := b.UpdateUpload(bytes.NewReader(alexa), int64(len(alexa))); err != nil || m["pending"].(map[string]any)["version"] != "99.0.0" {
+		t.Fatalf("upload: %v %v", m, err)
+	}
+	if m, err := b.UpdateInstall(false); err != nil || m["restarting"] != true {
+		t.Fatalf("install: %v %v", m, err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "clockd")); !strings.Contains(string(raw), "echo 99.0.0") || !exists(filepath.Join(dir, "run.sh")) || exists(filepath.Join(dir, "start.sh")) {
+		t.Errorf("clockd is %q, run.sh %v, start.sh %v", raw, exists(filepath.Join(dir, "run.sh")), exists(filepath.Join(dir, "start.sh")))
+	}
+	// going back: not during the trial (run.sh would roll it back before);
+	// after it, nothing to go back to: the running clockd is not the one the
+	// update installed (the package's version is a test's), as on a clock
+	// whose clockd was copied in by adb since
+	if _, err := b.UpdateRevert(); err == nil {
+		t.Error("went back during the trial")
+	}
+	if _, err := release.Commit(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.UpdateRevert(); err == nil || !strings.Contains(err.Error(), "no previous version kept") {
 		t.Errorf("going back: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "update")); err == nil {
-		t.Error("an update directory was made")
+	// clockd -install (the running board's model, whichever this PC is): its
+	// own package installs, the other's is refused; and for the Smart Clock
+	// with Alexa, as its clockd calls it
+	p := filepath.Join(t.TempDir(), "clockd-99.0.0.tar.gz")
+	mine, other, otherName := essential, alexa, release.ModelAlexa
+	if packageModel(board.Current()) == release.ModelAlexa {
+		mine, other, otherName = alexa, essential, release.Model
+	}
+	os.WriteFile(p, other, 0o644)
+	if err := installCLI(p, dir, false); err == nil || !strings.Contains(err.Error(), otherName) {
+		t.Errorf("-install took the other model's package: %v", err)
+	}
+	os.WriteFile(p, mine, 0o644)
+	if err := installCLI(p, dir, false); err != nil {
+		t.Errorf("-install of this board's package: %v", err)
+	}
+	fresh := filepath.Join(t.TempDir(), "clockd")
+	os.MkdirAll(fresh, 0o755)
+	os.WriteFile(filepath.Join(fresh, "clockd"), []byte("old"), 0o755)
+	if err := installPackage(bytes.NewReader(alexa), fresh, release.ModelAlexa, false); err != nil || !exists(filepath.Join(fresh, "run.sh")) {
+		t.Errorf("-install for the Smart Clock with Alexa: %v", err)
 	}
 
-	// the online check: the release is reported, no package is offered
-	f := &fakeReleases{status: http.StatusOK, tag: "v999.0.0", assets: []githubAsset{
-		{Name: release.PackageName("999.0.0", release.Arch()), URL: "https://example.invalid/pkg.tar.gz", Size: 9000000}}}
+	// the online check: the Smart Clock with Alexa is offered its package by its name
+	assets := []githubAsset{
+		{Name: "SHA256SUMS", URL: "https://x/SHA256SUMS", Size: 94},
+		{Name: "clockd-999.0.0-arm64.tar.gz", URL: "https://example.invalid/essential.tar.gz", Size: 9000000},
+		{Name: release.PackageName("999.0.0", "armv7"), URL: "https://example.invalid/dot.tar.gz", Size: 8800000},
+		{Name: release.PackageName("999.0.0", release.PackageTag(release.ModelAlexa)), URL: "https://example.invalid/alexa.tar.gz", Size: 8700000},
+	}
+	f := &fakeReleases{status: http.StatusOK, tag: "v999.0.0", assets: assets}
 	o := newCheck(t, f.serve(t))
-	o.packages = false
+	o.tag = release.PackageTag(release.ModelAlexa)
 	o.cfg.Update(func(c *config.Config) { c.UpdateCheck = true })
 	ctx := context.Background()
 	if err := o.check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if st := o.status(); st["latest"] != "999.0.0" || st["available"] != false || st["size"] != int64(0) {
-		t.Errorf("a package offered: %v", st)
+	if st := o.status(); st["latest"] != "999.0.0" || st["available"] != true || st["size"] != int64(8700000) {
+		t.Errorf("the Smart Clock with Alexa's check: %v", st)
 	}
-	if _, ok := o.newer(); ok {
-		t.Error("newer reports a release to install")
-	}
-	if _, _, _, err := o.download(ctx); !errors.Is(err, errNoPackage) {
-		t.Errorf("download: %v", err)
-	}
-	b.online = o
-	if _, err := b.UpdateDownload(); !errors.Is(err, errNoPackage) {
-		t.Errorf("UpdateDownload: %v", err)
-	}
-	// a check on this machine (the Essential) is offered the package as before
-	o = newCheck(t, f.serve(t))
-	o.cfg.Update(func(c *config.Config) { c.UpdateCheck = true })
-	if !o.packages {
-		t.Error("a board with packages is offered none")
-	}
-	if err := o.check(ctx); err != nil {
-		t.Fatal(err)
+	o.mu.Lock()
+	asset := o.asset
+	o.mu.Unlock()
+	if asset != "https://example.invalid/alexa.tar.gz" {
+		t.Errorf("offered %s", asset)
 	}
 	if _, ok := o.newer(); !ok {
-		t.Error("the Essential is offered no newer package")
+		t.Error("newer reports no release to install")
+	}
+	// the Essential (arm64 on the clock) and the Echo Dot 2 are offered theirs, never that one
+	for tag, want := range map[string]int64{"arm64": 9000000, "armv7": 8800000} {
+		f := &fakeReleases{status: http.StatusOK, tag: "v999.0.0", assets: assets}
+		o := newCheck(t, f.serve(t))
+		o.tag = tag
+		o.cfg.Update(func(c *config.Config) { c.UpdateCheck = true })
+		if err := o.check(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if st := o.status(); st["size"] != want {
+			t.Errorf("%s: offered %v, want %d bytes", tag, st["size"], want)
+		}
+	}
+
+	// the Essential and the Echo Dots: the Smart Clock with Alexa's package is refused before anything is written
+	for _, k := range []board.Kind{board.Luna, board.Biscuit, board.Donut} {
+		dir := filepath.Join(t.TempDir(), "clockd")
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "clockd"), []byte("old"), 0o755)
+		b := &webBackend{d: statusDaemon(t, k), dir: dir, restart: func() { t.Errorf("%v: restarted", k) }}
+		if _, err := b.UpdateUpload(bytes.NewReader(alexa), int64(len(alexa))); err == nil || !strings.Contains(err.Error(), release.Model) {
+			t.Errorf("%v took the Smart Clock with Alexa's package: %v", k, err)
+		}
+		if raw, _ := os.ReadFile(filepath.Join(dir, "clockd")); string(raw) != "old" {
+			t.Errorf("%v: clockd is %q", k, raw)
+		}
+		if _, err := b.UpdateUpload(bytes.NewReader(essential), int64(len(essential))); err != nil {
+			t.Errorf("%v: the Essential's package refused: %v", k, err)
+		}
 	}
 }
 

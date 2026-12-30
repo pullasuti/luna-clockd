@@ -56,7 +56,7 @@ func TestOnlineCheck(t *testing.T) {
 	f := &fakeReleases{status: http.StatusOK}
 	o := newCheck(t, f.serve(t))
 	ctx := context.Background()
-	pkg := func(v string) string { return release.PackageName(v, o.arch) } // this machine's architecture, as on a device
+	pkg := func(v string) string { return release.PackageName(v, o.tag) } // what this machine's packages are named by, as on a device
 
 	if st := o.status(); st["enabled"] != false {
 		t.Fatalf("on by default: %v", st)
@@ -114,7 +114,7 @@ func TestOnlineCheckPackagePerArch(t *testing.T) {
 		// and through the whole check: a device of that architecture is offered its own package
 		f := &fakeReleases{status: http.StatusOK, tag: "v999.0.0", assets: assets}
 		o := newCheck(t, f.serve(t))
-		o.arch = arch
+		o.tag = arch
 		o.cfg.Update(func(c *config.Config) { c.UpdateCheck = true })
 		if err := o.check(context.Background()); err != nil {
 			t.Fatal(err)
