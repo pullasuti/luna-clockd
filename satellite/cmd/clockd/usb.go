@@ -71,8 +71,9 @@ type usbSock struct {
 	dir string // clockd's directory (busybox at dir/bin/busybox)
 	log *slog.Logger
 
-	// none: this device has no USB socket (the Echo Dot 2: its micro-USB is
-	// the serial console). Nothing is switched, mounted, listed or watched,
+	// none: this device has no USB socket clockd may switch (the Echo Dot 2:
+	// its micro-USB is the serial console; the Smart Clock with Alexa: its
+	// port carries adb). Nothing is switched, mounted, listed or watched,
 	// and the status poll does not run the clock's register read.
 	none bool
 
@@ -91,8 +92,9 @@ type usbSock struct {
 	plugged func(mounted bool)
 }
 
-// usbNone reports a device without a USB socket; a variable for the tests.
-var usbNone = func() bool { return board.Current().Headless() }
+// usbNone reports a device without a USB socket (the Echo Dots, the Smart
+// Clock with Alexa: noUSBSocket, parts.go); a variable for the tests.
+var usbNone = func() bool { return noUSBSocket(board.Current()) }
 
 // errNoUSB is what the USB calls answer on a device without a socket.
 var errNoUSB = errors.New("this device has no USB socket")

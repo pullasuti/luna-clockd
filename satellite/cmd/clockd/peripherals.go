@@ -251,11 +251,16 @@ var (
 
 // runButtons reads the keys until ctx ends (retrying if the device goes
 // away); the board says which: both Echo Dots read theirs with the Dot's
-// reader (the same key codes, each its own mute file; dotbuttons.go).
+// reader (the same key codes, each its own mute file; dotbuttons.go). The
+// Smart Clock with Alexa's keys are GPIOs the stock's driver exports, with no
+// input device for them (its /dev/input/event0 is the accelerometer): nothing
+// is read there until its buttons are driven.
 func (d *daemon) runButtons(ctx context.Context) {
 	switch d.board {
 	case board.Biscuit, board.Donut:
 		dotButtons(d, ctx) // other keys on other devices (dotbuttons.go)
+	case board.Iris:
+		d.notYet("buttons")
 	default:
 		clockButtons(d, ctx)
 	}
@@ -1004,9 +1009,15 @@ func (e *speechEnv) step(rms float32) [4]float64 {
 
 // runLEDs animates the status LEDs (writes only happen when a frame changes).
 // The Echo Dot 2 has no status LEDs: its ring has a loop of its own (ring.go).
+// The Smart Clock with Alexa has five, on the chip that drives its face (not
+// the Essential's SN3112): nothing is written there until that chip is driven.
 func (d *daemon) runLEDs(ctx context.Context) {
-	if d.board.Headless() {
+	switch {
+	case d.board.Headless():
 		d.runRing(ctx)
+		return
+	case d.board == board.Iris:
+		d.notYet("status LEDs")
 		return
 	}
 	t := time.NewTicker(40 * time.Millisecond)
@@ -1116,10 +1127,14 @@ func (d *daemon) previewableLEDs(i int) bool {
 
 // updateLEDs shows the assistant state on the four status LEDs. Called
 // straight after state changes too: on the Echo Dot 2 it only wakes the
-// ring's loop, which draws in its own time.
+// ring's loop, which draws in its own time. On the Smart Clock with Alexa it
+// does nothing: its LEDs are not driven yet (runLEDs said so once).
 func (d *daemon) updateLEDs() {
 	if d.board.Headless() {
 		d.ledRing.wake()
+		return
+	}
+	if d.board == board.Iris {
 		return
 	}
 	state := d.ledState()
@@ -1226,7 +1241,7 @@ func (d *daemon) pulseNightLight(v float64) {
 	// near full brightness there is no room above: the pulse moves down so it
 	// still spans its whole depth (at 255 it swings between 145 and 255)
 	lo := min(base, 255-depth)
-	if err := hw.SetNightLight(lo + int(math.Round(float64(depth)*v))); err == nil {
+	if err := d.writeNightLight(lo + int(math.Round(float64(depth)*v))); err == nil {
 		d.hw.nlPulsing.Store(true)
 	}
 }
@@ -1235,7 +1250,7 @@ func (d *daemon) endNightLightPulse() {
 	if !d.hw.nlPulsing.Swap(false) {
 		return
 	}
-	hw.SetNightLight(d.nightLevel())
+	d.writeNightLight(d.nightLevel())
 }
 
 // notifyFrame is the notification's LED frame at time now (its style

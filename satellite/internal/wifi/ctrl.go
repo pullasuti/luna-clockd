@@ -27,12 +27,20 @@ const CtrlSocket = "/dev/socket/wpa_wlan0"
 // each time, which is where a crash on the Dot came from (2026-12-04).
 const DotCtrlSocket = "/run/wpa/wlan0"
 
+// IrisCtrlSocket is the Smart Clock with Alexa's: the stock's wpa_supplicant
+// (a Buildroot system, not the Essential's Android build) on wlan0 with
+// ctrl_interface=/var/run/wpa_supplicant, read from the live unit.
+const IrisCtrlSocket = "/var/run/wpa_supplicant/wlan0"
+
 // current is the board (tests stand in for it).
 var current = board.Current
 
 // socket is this board's control socket.
 func socket(k board.Kind) string {
-	if k.Dot() {
+	switch {
+	case k == board.Iris:
+		return IrisCtrlSocket
+	case k.Dot():
 		return DotCtrlSocket
 	}
 	return CtrlSocket

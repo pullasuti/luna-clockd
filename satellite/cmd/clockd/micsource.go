@@ -134,11 +134,18 @@ var (
 
 // run is the microphone source until ctx ends; the board says which: both
 // Echo Dots run theirs (runArray: runLocal's "array" is the Dot 2's array
-// or the Dot 3's TDM), the clock its own sources.
+// or the Dot 3's TDM), the clock its own sources. The Smart Clock with
+// Alexa's microphones are card 0's PDM capture (hw:0,2: two mics and the
+// speaker signal in one stream; hw:0,1 the raw pair), not the Essential's
+// hw:0,3 nor its vendor service, so until localmic opens them nothing runs
+// there: one line, then the loop waits like a source that is off.
 func (ms *micSource) run(ctx context.Context) {
 	switch ms.d.board {
 	case board.Donut, board.Biscuit:
 		dotMics(ms, ctx) // the Dots' one source (below); no vendor service there
+	case board.Iris:
+		ms.d.notYet("microphones")
+		<-ctx.Done()
 	default:
 		clockMics(ms, ctx)
 	}

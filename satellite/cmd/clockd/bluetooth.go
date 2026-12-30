@@ -108,21 +108,38 @@ func newBluetooth(d *daemon) *bluetoothCtl {
 	return b
 }
 
+// btUnsupported says why the proxy is not run on a board ("" = it runs
+// there). The session brings up the Essential's radio: its rfkill switch, its
+// UART and its firmware. Nothing of that is known on the Echo Dot 3; and on
+// the Smart Clock with Alexa the stock's Bluetooth (brcm_patchram_plus, the
+// hci_uart line discipline) holds that UART, so clockd leaves the radio to it
+// and, when the setting is switched on, says so once in the log.
+func btUnsupported(k board.Kind) string {
+	switch k {
+	case board.Donut:
+		return "the Bluetooth proxy is not yet on the Echo Dot 3"
+	case board.Iris:
+		return "the stock's Bluetooth holds the radio's UART on the Smart Clock with Alexa"
+	}
+	return ""
+}
+
 // setConfig starts or stops the session to match the setting (no-op when it
-// already matches: every settings save runs ApplyConfig in full). Not on the
-// Echo Dot 3: the setting only shows as refused there.
+// already matches: every settings save runs ApplyConfig in full). Not on a
+// board btUnsupported names: the setting only shows as refused there.
 func (b *bluetoothCtl) setConfig(on bool) {
-	if b.d.board == board.Donut {
-		// The session brings up the clock's radio: its rfkill switch, its
-		// UART and its firmware. Nothing of that is known on the Echo Dot
-		// 3, so it is not touched there; the setting says why while it is on.
+	if why := btUnsupported(b.d.board); why != "" {
 		b.mu.Lock()
 		b.want = on
+		first := on && b.state != "failed"
 		b.state, b.err = "off", ""
 		if on {
-			b.state, b.err = "failed", "the Bluetooth proxy is not yet on the Echo Dot 3"
+			b.state, b.err = "failed", why
 		}
 		b.mu.Unlock()
+		if first && b.d.board == board.Iris { // once per switch-on, not per settings save
+			b.d.log.Warn("bluetooth: " + why + "; the proxy stays off")
+		}
 		return
 	}
 	b.mu.Lock()

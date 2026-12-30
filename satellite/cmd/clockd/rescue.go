@@ -13,13 +13,18 @@ import (
 	"lenovo-satellite/internal/hw"
 )
 
-// Rescue mode (clockd -rescue): start.sh runs it instead of clockd when clockd
-// keeps exiting within a minute of starting. The buttons are clockd's (the
-// vendor services are stopped), so without it a crash-looping clockd would also
-// take away the back-to-stock hold, the only way out on a locked clock without
-// ssh. It does as little as possible: no settings, network, audio or Home
-// Assistant, only the face ("Err"), the status LEDs and the keypad. Holding the
-// alarm button and volume down for 12 s hands the clock back to the stock
+// rescue(stateDir) is the Essential's rescue mode (clockd -rescue; main.go
+// sends the other boards down the daemon's rescue mode instead): everything
+// it drives is the Essential's own, the TM1652 face on its UARTs, the SN3112
+// LEDs and its gpio_keypad at /dev/input/event0, and on another board that
+// device is something else (the Smart Clock with Alexa's accelerometer).
+// start.sh runs it instead of clockd when clockd keeps exiting within a
+// minute of starting. The buttons are clockd's (the vendor services are
+// stopped), so without it a crash-looping clockd would also take away the
+// back-to-stock hold, the only way out on a locked clock without ssh. It
+// does as little as possible: no settings, network, audio or Home Assistant,
+// only the face ("Err"), the status LEDs and the keypad. Holding the alarm
+// button and volume down for 12 s hands the clock back to the stock
 // software, as in clockd; a power cycle tries clockd again.
 
 // rescueHold follows the alarm + volume down hold.
@@ -79,9 +84,10 @@ func rescue(stateDir string) int {
 
 	var disp *display.Display
 	switch {
-	case board.Current().Headless():
-		// no display on the Echo Dot 2: don't look for one on its UARTs
-		log.Warn("rescue: no clock face on this device")
+	case board.Current() != board.Luna:
+		// not the Essential (main.go keeps the Dots and the Smart Clock with
+		// Alexa off this path): don't look for its display on its UARTs
+		log.Warn("rescue: no clock face driven on this device")
 	default:
 		var err error
 		if disp, err = display.Open(); err != nil {

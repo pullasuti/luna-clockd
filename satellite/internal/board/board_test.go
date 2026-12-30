@@ -43,7 +43,7 @@ func TestDetect(t *testing.T) {
 		{"release file alone", signs{release: "techo5-dot 2026-12-03 01:02\n"}, Biscuit},
 		{"a release file that only mentions it", signs{release: "Debian GNU/Linux 12 (techo5-dot)\n"}, Luna},
 
-		{"the Dot 3: every sign", signs{donutModel, donutCompatible, donutType, donutCmdline, donutRelease}, Donut},
+		{"the Dot 3: every sign", signs{donutModel, donutCompatible, donutType, donutCmdline, donutRelease, ""}, Donut},
 		{"the Dot 3: compatible alone", signs{compatible: donutCompatible}, Donut},
 		{"the Dot 3: compatible, the board revision only", signs{compatible: "amzn,donut-pvt\x00"}, Donut},
 		{"the Dot 3: compatible, uppercase", signs{compatible: "AMZN,DONUT\x00"}, Donut},

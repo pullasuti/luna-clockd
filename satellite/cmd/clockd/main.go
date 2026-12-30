@@ -184,6 +184,7 @@ type daemon struct {
 	muted                bool
 	face                 *face
 	board                board.Kind   // the device: the Lenovo clock (also when not recognised, and in the tests) or the Echo Dot 2 (headless: no display; its ring is the lights)
+	undriven             sync.Map     // the parts said not supported on this model yet, once each: a set of part names (notYet, parts.go)
 	ledRing              *ringDisplay // the Echo Dot 2's LED ring (nil on the clock and in the tests until a test builds one)
 	setup                *setupMode
 	micMu                sync.Mutex  // serializes onMic
@@ -266,7 +267,7 @@ func main() {
 		install   = flag.String("install", "", "install a signed release package (.tar.gz) and exit; restart.sh switches to it")
 		downgrade = flag.Bool("allow-downgrade", false, "with -install: accept an older version")
 		baseCheck = flag.String("check-base", "", "check a halo base update (halo-base-<ver>-update.tar) as System > Update would, print what it holds and exit; nothing is written to the slots")
-		rescueRun = flag.Bool("rescue", false, "rescue mode (the supervisor, after a crash loop): the clock's face and back-to-stock hold; the Echo Dot 2's web UI, SSH and ring")
+		rescueRun = flag.Bool("rescue", false, "rescue mode (the supervisor, after a crash loop): the clock's face and back-to-stock hold; the Echo Dot 2's web UI, SSH and ring; the Smart Clock with Alexa's web UI and SSH")
 	)
 	flag.Parse()
 	*stateDir = defaultStateDir(*stateDir, flagSet("state"), board.Current())
@@ -277,12 +278,13 @@ func main() {
 	if board.Current() == board.Unsupported {
 		// an Echo board clockd has no support for (the Echo Input, another
 		// MT8167 box): nothing here may guess at its hardware (board.go)
-		fmt.Fprintln(os.Stderr, "clockd: this Echo device is not supported (clockd runs on the Lenovo Smart Clock Essential and the Echo Dot 2 and 3)")
+		fmt.Fprintln(os.Stderr, "clockd: this Echo device is not supported (clockd runs on the Lenovo Smart Clock Essential, the Lenovo Smart Clock with Alexa and the Echo Dot 2 and 3)")
 		os.Exit(1)
 	}
-	if *rescueRun && !board.Current().Headless() {
-		// the clock's rescue mode (rescue.go); the Dot's is run() with
-		// d.rescue, below: the web UI is what it keeps
+	if *rescueRun && board.Current() == board.Luna {
+		// the Essential's rescue mode (rescue.go: its face, its LEDs, its
+		// keypad, which only it has); the Dots' and the Smart Clock with
+		// Alexa's is run() with d.rescue, below: the web UI is what they keep
 		os.Exit(rescue(*stateDir))
 	}
 	if *baseCheck != "" {
@@ -385,7 +387,11 @@ func main() {
 	d.music.apply = func(g float32) { d.out.SetGroupGain("media", g) }
 	d.haq = newHAQueue(log)
 	d.board = board.Detect() // before anything that asks what this device has (the face, the lights)
-	d.rescue = *rescueRun && d.board.Headless()
+	// rescue mode as the daemon (rescue.go's is the Essential's own, above):
+	// the web UI and what the board has besides audio and Home Assistant,
+	// the Dots' ring; the Smart Clock with Alexa, whose face, LEDs and buttons
+	// are not driven yet, keeps the web UI and SSH
+	d.rescue = *rescueRun && (d.board.Headless() || d.board == board.Iris)
 	d.cfg = cfg
 	if d.board.Headless() {
 		d.ledRing = newRingDisplay(d) // the ring is the Dot's lights (ring.go); blank until the loop runs
@@ -836,7 +842,11 @@ func main() {
 	if d.rescue {
 		// no update trial is confirmed from rescue mode (watchUpdate is the
 		// running daemon's say-so); the boot is marked good as "rescue"
-		log.Warn("rescue mode: clockd kept exiting; the web UI, SSH and the ring only; hold action + volume down for 10 s to reset the settings, or fix it from the web UI")
+		what := "the web UI, SSH and the ring only; hold action + volume down for 10 s to reset the settings, or fix it from the web UI"
+		if !d.board.Headless() { // the Smart Clock with Alexa: no ring, and its buttons are not read yet
+			what = "the web UI and SSH only; fix it from the web UI"
+		}
+		log.Warn("rescue mode: clockd kept exiting; " + what)
 		go d.bootGood(ctx, bootRescueMark, func() error { return d.rescueHealthy(*webAddr) })
 	} else {
 		go watchUpdate(ctx, log, *stateDir, func() error { return d.healthy(*webAddr) })

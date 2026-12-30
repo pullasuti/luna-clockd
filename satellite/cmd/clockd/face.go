@@ -27,7 +27,8 @@ type face struct {
 	amb *ambient
 	nt  *nightCtl
 	// kind is the device: on a headless one (the Echo Dot 2) run returns at
-	// once and never opens the display
+	// once and never opens the display; the same on the Smart Clock with Alexa
+	// until its display is driven (run)
 	kind board.Kind
 	// mood reports what the assistant is doing (moodNone, moodListening, ...).
 	mood func() int
@@ -264,10 +265,18 @@ func (f *face) state() string {
 // run is the face loop, until ctx ends. On a headless device (the Echo Dots)
 // it returns at once: there is no display, and whatever sits on the UARTs the
 // clock's TM1652 chips use must not get their frames. The log line names the
-// product (board.Kind.Product): "the Echo Dot 3 has no display" there.
+// product (board.Kind.Product): "the Echo Dot 3 has no display" there. The
+// Smart Clock with Alexa has a face, but not on those UARTs (an IS31FL3279
+// behind the LED class, driving the status LEDs too), so until its display
+// is driven the loop returns at once as well and says so once: nothing is
+// opened, the setters below stay harmless and the page shows the face as off.
 func (f *face) run(ctx context.Context) {
-	if f.kind.Headless() {
+	switch {
+	case f.kind.Headless():
 		f.log.Info("clock face: none on this device (the "+f.kind.Product()+" has no display)", "board", f.kind)
+		return
+	case f.kind == board.Iris:
+		f.log.Info("clock face: not supported on this model yet", "board", f.kind)
 		return
 	}
 	if !f.cfg.Get().Display.Enabled {

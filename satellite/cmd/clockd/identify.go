@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"math"
 	"time"
-
-	"lenovo-satellite/internal/hw"
 )
 
 // identify shows which device on the network is this one, for the clock
@@ -95,13 +93,13 @@ func (d *daemon) identifyNightLight(gen uint64, dur time.Duration) {
 const identifyBlink = 500 * time.Millisecond
 
 // identifyLight writes the night light's hardware level for the blink:
-// d.identifyHW when a test set one (it records the writes), else the sysfs
-// file.
+// d.identifyHW when a test set one (it records the writes), else this
+// device's write (writeNightLight: the sysfs file on the Essential).
 func (d *daemon) identifyLight(level int) error {
 	if d.identifyHW != nil {
 		return d.identifyHW(level)
 	}
-	return hw.SetNightLight(level)
+	return d.writeNightLight(level)
 }
 
 // identifyBlinkLevel is the night light's level in one half of the blink:

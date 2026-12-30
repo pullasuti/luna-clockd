@@ -10,11 +10,12 @@ import (
 
 // Device names. Two devices must not share a name (Home Assistant and mDNS
 // tell them apart by it), so a new install takes the end of its MAC address:
-// the Lenovo clock becomes "lenovo-clock-1a2b" / "Lenovo Smart Clock 1A2B",
-// either Echo Dot "halo-1a2b" / "Echo Dot 1A2B". A clock that was set up
-// before names were unique keeps "lenovo-clock", so Home Assistant doesn't lose
-// it. The choice is stored in state.json and never changes by itself, on
-// either device; -name and -friendly on the command line still win.
+// the Lenovo clock becomes "lenovo-clock-1a2b" / "Lenovo Smart Clock 1A2B"
+// (the Smart Clock with Alexa too), either Echo Dot "halo-1a2b" / "Echo Dot
+// 1A2B". A clock that was set up before names were unique keeps
+// "lenovo-clock", so Home Assistant doesn't lose it. The choice is stored in
+// state.json and never changes by itself, on either device; -name and
+// -friendly on the command line still win.
 
 const (
 	legacyName     = "lenovo-clock"
@@ -71,14 +72,17 @@ func hotspotName(mac string, kind board.Kind) string {
 
 // deviceMaker is what the ESPHome API reports as the device's maker and model:
 // a Dot is an Amazon Echo Dot (the 2 or the 3), whatever name the user gave
-// it. (Home Assistant's device page shows the project name's two halves
-// instead, see deviceProduct.project.)
+// it, and the Smart Clock with Alexa is Lenovo's by its model number (the
+// Essential is "Smart Clock (clockd)" there). (Home Assistant's device page
+// shows the project name's two halves instead, see deviceProduct.project.)
 func deviceMaker(kind board.Kind) (manufacturer, model string) {
 	switch kind {
 	case board.Biscuit:
 		return "Amazon", "Echo Dot 2 (clockd)"
 	case board.Donut:
 		return "Amazon", "Echo Dot 3 (clockd)"
+	case board.Iris:
+		return "Lenovo", "CD-4N342Y"
 	}
 	return "Lenovo", "Smart Clock (clockd)"
 }
@@ -105,6 +109,11 @@ type deviceProduct struct {
 // Dot" to their users; only the model, and the project with it, names which.
 var dotProduct = deviceProduct{product: dotFriendly, hotspot: "EchoDot", vendor: "Amazon", noun: "speaker", speaker: "Speaker"}
 
+// irisProduct is the Smart Clock with Alexa's: a clock to its user, as the
+// Essential is, under its own name; its cloud is Amazon's.
+var irisProduct = deviceProduct{product: legacyFriendly, hotspot: "LenovoClock", model: "Lenovo Smart Clock (Alexa)",
+	project: "lenovo.smart_clock_alexa", vendor: "Lenovo or Amazon", noun: "clock", speaker: "Clock speaker"}
+
 // productOf is the deviceProduct of a device; anything not recognised is the
 // clock.
 func productOf(kind board.Kind) deviceProduct {
@@ -117,6 +126,8 @@ func productOf(kind board.Kind) deviceProduct {
 		dot := dotProduct
 		dot.model, dot.project = "Echo Dot 3", "amazon.echo_dot_3"
 		return dot
+	case board.Iris:
+		return irisProduct
 	}
 	return deviceProduct{product: legacyFriendly, hotspot: "LenovoClock", model: "Lenovo Smart Clock Essential",
 		project: "lenovo.smart_clock", vendor: "Lenovo or Google", noun: "clock", speaker: "Clock speaker"}

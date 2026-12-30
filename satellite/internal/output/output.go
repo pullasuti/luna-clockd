@@ -192,13 +192,15 @@ var luna = profile{
 func (p profile) latency() time.Duration { return p.devFormat().latency() }
 
 // profileFor is the playback hardware of a board: the Dot 2's, the Dot 3's,
-// else the clock's.
+// the Smart Clock with Alexa's (none driven yet: iris.go), else the clock's.
 func profileFor(k board.Kind) profile {
 	switch k {
 	case board.Biscuit:
 		return biscuit
 	case board.Donut:
 		return donut
+	case board.Iris:
+		return iris
 	}
 	return luna
 }

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/haapi"
 	"lenovo-satellite/internal/release"
@@ -48,6 +49,10 @@ type onlineCheck struct {
 	client *http.Client
 	api    string // releases/latest URL (tests point it elsewhere)
 	arch   string // the package architecture this device takes (release.Arch: arm64, armv7)
+	// packages: the releases have a package for this device. The Smart Clock
+	// with Alexa has none yet (packageRefused, update.go): the check reports
+	// the latest release there and offers nothing to download.
+	packages bool
 
 	mu       sync.Mutex
 	checked  time.Time
@@ -78,8 +83,9 @@ func newOnlineCheck(log *slog.Logger, cfg *config.Store) *onlineCheck {
 	// (Mozilla's plus the firmware's: the firmware's alone is from 2021)
 	tr := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: haapi.Roots()}}
 	return &onlineCheck{log: log, cfg: cfg, client: &http.Client{Transport: tr},
-		api:  "https://api.github.com/repos/" + strings.TrimPrefix(projectURL, "https://github.com/") + "/releases/latest",
-		arch: release.Arch()}
+		api:      "https://api.github.com/repos/" + strings.TrimPrefix(projectURL, "https://github.com/") + "/releases/latest",
+		arch:     release.Arch(),
+		packages: packageRefused(board.Current()) == nil}
 }
 
 func (o *onlineCheck) enabled() bool { return o.cfg.Get().UpdateCheck }
@@ -179,8 +185,10 @@ func (o *onlineCheck) fetch(ctx context.Context) (latestRelease, error) {
 	if strings.HasPrefix(rel.URL, projectURL+"/") {
 		r.url = rel.URL
 	}
-	if a, ok := packageAsset(rel.Assets, v, o.arch); ok {
-		r.asset, r.size = a.URL, a.Size
+	if o.packages {
+		if a, ok := packageAsset(rel.Assets, v, o.arch); ok {
+			r.asset, r.size = a.URL, a.Size
+		}
 	}
 	return r, nil
 }
@@ -252,6 +260,9 @@ func (o *onlineCheck) download(ctx context.Context) (body io.ReadCloser, size in
 	o.mu.Unlock()
 	if !o.enabled() {
 		return nil, 0, "", errors.New("checking online is off")
+	}
+	if !o.packages {
+		return nil, 0, "", errNoPackage
 	}
 	if asset == "" {
 		return nil, 0, "", errors.New("no package to download: check first")

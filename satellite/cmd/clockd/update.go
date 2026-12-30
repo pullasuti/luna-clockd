@@ -28,9 +28,27 @@ const (
 	trialGiveUp = 4 * time.Minute
 )
 
+// errNoPackage is what the update paths answer on a board no release package
+// exists for yet: a package carries the Essential's start scripts and helper
+// programs along with clockd (release.Model), and the Smart Clock with
+// Alexa's system is not the Essential's. Nothing is installed there, by the
+// web UI, by Home Assistant or by clockd -install, until its package exists.
+var errNoPackage = errors.New("no release package for this model yet: updates are not installed on the Smart Clock with Alexa")
+
+// packageRefused is errNoPackage on a board without a release package, else nil.
+func packageRefused(k board.Kind) error {
+	if k == board.Iris {
+		return errNoPackage
+	}
+	return nil
+}
+
 // installCLI is "clockd -install FILE": check a signed release package and
 // install it into dir. It doesn't restart anything; restart.sh does.
 func installCLI(file, dir string, allowDowngrade bool) error {
+	if err := packageRefused(board.Current()); err != nil {
+		return err
+	}
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -213,6 +231,9 @@ type savedNotes struct {
 func (b *webBackend) UpdateUpload(r io.Reader, size int64) (map[string]any, error) {
 	b.updMu.Lock()
 	defer b.updMu.Unlock()
+	if err := packageRefused(b.d.board); err != nil {
+		return nil, err // nothing is stored, and what waited stays as it was
+	}
 	b.upd, b.base = nil, nil
 	os.Remove(baseTarPath(b.dir))
 	f, room, err := createUpload(b.dir, size)
@@ -256,6 +277,9 @@ func (b *webBackend) UpdateUpload(r io.Reader, size int64) (map[string]any, erro
 func (b *webBackend) UpdateInstall(allowDowngrade bool) (map[string]any, error) {
 	b.updMu.Lock()
 	defer b.updMu.Unlock()
+	if err := packageRefused(b.d.board); err != nil {
+		return nil, err
+	}
 	if b.base != nil {
 		return b.baseInstall(allowDowngrade)
 	}
@@ -313,6 +337,9 @@ func (b *webBackend) UpdateDismiss() error { return release.Dismiss(b.dir) }
 func (b *webBackend) UpdateRevert() (map[string]any, error) {
 	b.updMu.Lock()
 	defer b.updMu.Unlock()
+	if err := packageRefused(b.d.board); err != nil {
+		return nil, err
+	}
 	to, err := release.Revert(b.dir, version, runVersion)
 	if err != nil {
 		b.d.log.Warn("going back failed", "err", err)

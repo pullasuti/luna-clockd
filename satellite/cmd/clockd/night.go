@@ -11,6 +11,7 @@ import (
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/config"
 	"lenovo-satellite/internal/hw"
 )
@@ -312,6 +313,25 @@ func (n *nightCtl) cancelFade() {
 
 // ---- night light (shared by HA, web UI and the schedule) ----
 
+// nightLightHW is the night light's hardware write: the sysfs LED on the
+// Essential. A variable for the tests, which record the writes; the Smart
+// Clock with Alexa's light is not driven yet (writeNightLight).
+var nightLightHW = hw.SetNightLight
+
+// writeNightLight sets the night light's hardware to level (0-255) for this
+// device. On the Smart Clock with Alexa nothing is written yet: which of its
+// LEDs is the night light is not known (the stock's one LED class device may
+// be it: unverified), so until it is driven the light keeps its state only
+// (the setting, the schedule, Home Assistant's entity), as on a device
+// without it, and the first write says so once.
+func (d *daemon) writeNightLight(level int) error {
+	if d.board == board.Iris {
+		d.notYet("night light")
+		return nil
+	}
+	return nightLightHW(level)
+}
+
 func (d *daemon) nightLevel() int {
 	if l := d.hw.nightLight; l != nil {
 		if s := l.Get(); s.On {
@@ -325,7 +345,7 @@ func (d *daemon) setNightLight(level int) {
 	level = max(0, min(level, 255))
 	// a device without the light (the Dot) only keeps the state: no sysfs file to write
 	if d.hasNightLight() {
-		if err := hw.SetNightLight(level); err != nil {
+		if err := d.writeNightLight(level); err != nil {
 			d.log.Warn("night light", "err", err)
 		}
 	}
