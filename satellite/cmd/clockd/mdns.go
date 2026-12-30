@@ -17,6 +17,10 @@ import (
 // setupIface is the setup hotspot's interface (setup-ap.sh).
 const setupIface = "uap0"
 
+// usbIface is a network over the USB cable to one computer (the Smart Clock
+// with Alexa's stock software has it).
+const usbIface = "usb0"
+
 // lanIPs returns the addresses worth advertising: IPv4 first, then routable
 // IPv6; no loopback or link-local.
 func lanIPs() []net.IP {
@@ -37,8 +41,9 @@ func lanIPs() []net.IP {
 }
 
 // advertisedIPs picks the addresses to advertise from each interface's. The
-// setup hotspot's address only while it is the only IPv4 address: next to the
-// home network's it would send Home Assistant to an address it can't reach
+// setup hotspot's and the USB cable's addresses only while there is no other
+// IPv4 address: next to the home network's they would send Home Assistant to
+// an address it can't reach
 // (HA takes the host from the last discovery when a device is set up or
 // reconfigured, e.g. after the setup ends and the key is entered).
 func advertisedIPs(byIface map[string][]net.IP) []net.IP {
@@ -49,7 +54,7 @@ func advertisedIPs(byIface map[string][]net.IP) []net.IP {
 				continue
 			}
 			switch ip4 := ip.To4(); {
-			case name == setupIface:
+			case name == setupIface || name == usbIface:
 				if ip4 != nil {
 					setup = append(setup, ip4)
 				}
