@@ -15,6 +15,7 @@ R=${CLOCKD_TMP:-/tmp}
 LOG=$R/clockd.log
 PID=$R/clockd.launcher
 CPID=$R/clockd.pid
+NET=${CLOCKD_NET:-/sys/class/net}
 LOG_MAX=${CLOCKD_LOG_MAX:-2000000}
 TICK=${CLOCKD_TICK:-1} # seconds per second (tests: 0)
 
@@ -56,6 +57,17 @@ say "supervisor started"
 quiet
 # the boot is still going on: again until it has settled
 ( for i in 1 2 3 4 5 6 7 8 9 10 11 12; do nap 5; quiet; address; nap 5; done ) &
+
+# clockd takes its identity (the MAC address Home Assistant knows the clock by)
+# from wlan0 as it starts, and at boot the Wi-Fi driver is a few seconds behind:
+# wait until the stock has brought it up. Not for ever: with a dead Wi-Fi chip
+# the clock still shows the time.
+i=0
+while ! { [ -e "$NET/wlan0" ] && pidof wpa_supplicant >/dev/null; }; do
+	i=$((i + 1))
+	[ $i -gt 30 ] && say "no Wi-Fi after 30 s: starting without it" && break
+	nap 1
+done
 
 n=0
 short=0

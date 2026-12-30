@@ -13,10 +13,11 @@ setup() {
 	chmod 755 "$T/f/noop.sh"
 	for s in S42wifi S47kvs S48avs S80dnsmasq; do echo stock > "$T/init/$s"; done
 	for c in mount killall setsid; do printf '#!/bin/sh\necho "%s $*" >> %s/calls\n' $c "$T" > "$T/path/$c"; done
-	printf '#!/bin/sh\nexit 1\n' > "$T/path/pidof"
+	printf '#!/bin/sh\n[ -e %s/wpa ]\n' "$T" > "$T/path/pidof"
+	mkdir -p "$T/net/wlan0"; : > "$T/wpa"
 	chmod 755 "$T"/path/*
 	: > "$T/calls"
-	export CLOCKD_DIR=$T/f CLOCKD_TMP=$T/tmp CLOCKD_INITD=$T/init CLOCKD_TICK=0
+	export CLOCKD_DIR=$T/f CLOCKD_TMP=$T/tmp CLOCKD_INITD=$T/init CLOCKD_NET=$T/net CLOCKD_TICK=0
 	OLDPATH=$PATH PATH=$T/path:$PATH
 }
 teardown() { $SH "$T/f/run.sh" stop; PATH=$OLDPATH; rm -rf "$T"; }
@@ -59,6 +60,20 @@ teardown
 setup; clockd '[ "$1" = -rescue ] && exec sleep 30; exit 3'
 $SH "$T/f/run.sh" & sleep 1.5
 ok "rescue after five crashes" '[ $(grep -c "^run $" "$T/runs") = 5 ] && [ "$(tail -n 1 "$T/runs")" = "run -rescue" ]'
+teardown
+
+# clockd waits for the Wi-Fi interface and wpa_supplicant, but not for ever
+setup; clockd 'exec sleep 30'; rmdir "$T/net/wlan0"; rm "$T/wpa"
+CLOCKD_TICK=1 $SH "$T/f/run.sh" & sleep 1.5
+ok "waits without Wi-Fi" '[ ! -e "$T/runs" ]'
+mkdir "$T/net/wlan0"; sleep 1.2
+ok "waits for wpa_supplicant" '[ ! -e "$T/runs" ]'
+: > "$T/wpa"; sleep 1.5
+ok "starts once Wi-Fi is up" '[ -e "$T/runs" ]'
+teardown
+setup; clockd 'exec sleep 30'; rm "$T/wpa"
+$SH "$T/f/run.sh" & sleep 0.7
+ok "starts without Wi-Fi in the end" '[ -e "$T/runs" ] && grep -q "no Wi-Fi after 30 s" "$T/tmp/clockd.log"'
 teardown
 
 # the log is moved aside once it is big (the clock has no stat program)
