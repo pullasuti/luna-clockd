@@ -11,6 +11,8 @@
 #    build/release-<version>/:
 #	clockd-<version>-arm64.tar.gz                the signed package (release.sh); its helper
 #	                                             programs are the ones tools/helpers.lock lists
+#	clockd-<version>-cd4n342y.tar.gz             the Smart Clock with Alexa's package (release.sh
+#	                                             alexa: the arm64 build with its own scripts)
 #	clockd-<version>-licenses.txt                every license text, as `clockd -licenses`
 #	                                             prints them
 #	clockd-<version>-third-party-sources.tar.gz  the source of the helper programs
@@ -46,9 +48,11 @@ esac
 [ ! -f "$CONF/publish.conf" ] || . "$CONF/publish.conf"
 V=$(sed -n 's/^const version = "\(.*\)"$/\1/p' "$S/cmd/clockd/main.go")
 PKG=clockd-$V-arm64.tar.gz
+PKG_ALEXA=clockd-$V-cd4n342y.tar.gz # the Smart Clock with Alexa's: the arm64 build with its own scripts
 SRC=clockd-$V-third-party-sources.tar.gz
 NOTICES=clockd-$V-licenses.txt
 OUT=$S/build/release-$V
+FILES="$PKG $PKG_ALEXA $SRC $NOTICES SHA256SUMS" # what a release consists of
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/clockd-publish.XXXXXX") # nobody else can read it
 HALF='' # a release on the server that isn't finished
 finish() {
@@ -108,9 +112,20 @@ for f in $HELPERS; do # release.sh compares them with the list
 done
 (cd "$W" && sh release.sh --no-check) >"$TMP/pack.log" 2>&1 || { cat "$TMP/pack.log" >&2; die "making $PKG failed"; }
 cp "$W/build/$PKG" "$TMP/out/"
+(cd "$W" && sh release.sh --no-check alexa) >"$TMP/pack-alexa.log" 2>&1 || { cat "$TMP/pack-alexa.log" >&2; die "making $PKG_ALEXA failed"; }
+cp "$W/build/$PKG_ALEXA" "$TMP/out/"
 tar -tzf "$TMP/out/$PKG" >"$TMP/files"
 for f in clockd $(printf '%s\n' "$HELPERS" | sed 's|^build/||') $(git ls-tree --name-only "$H" satellite/models/ | sed 's|^satellite/||'); do
 	grep -qxF "files/$f" "$TMP/files" || die "$PKG lacks $f"
+done
+# the Smart Clock with Alexa's package: the same helpers and models, its own scripts, and never
+# the installer's files nor the Essential's scripts (release.sh checks the first two too)
+tar -tzf "$TMP/out/$PKG_ALEXA" >"$TMP/files-alexa"
+for f in clockd run.sh udhcpc.sh noop.sh restart.sh $(printf '%s\n' "$HELPERS" | sed 's|^build/||') $(git ls-tree --name-only "$H" satellite/models/ | sed 's|^satellite/||'); do
+	grep -qxF "files/$f" "$TMP/files-alexa" || die "$PKG_ALEXA lacks $f"
+done
+for f in S46clockd install.sh uninstall.sh start.sh; do
+	! grep -qxF "files/$f" "$TMP/files-alexa" || die "$PKG_ALEXA carries $f: it must not"
 done
 # the license texts are inside clockd (notices.go): clocks refuse a package with files they don't know
 tar -xzOf "$TMP/out/$PKG" files/clockd | grep -q "GNU GENERAL PUBLIC LICENSE" || die "$PKG: clockd has no license texts in it"
@@ -118,7 +133,7 @@ tar -xzOf "$TMP/out/$PKG" files/clockd | grep -q "GNU GENERAL PUBLIC LICENSE" ||
 grep -q "Mozilla Public License" "$TMP/out/$NOTICES" && grep -q "github.com/ygelfand/go-esphome-device" "$TMP/out/$NOTICES" ||
 	die "$NOTICES is incomplete"
 sh "$W/tools/release/third-party-sources.sh" "$V" "$TMP/out" >/dev/null || die "making $SRC failed"
-(cd "$TMP/out" && sha256sum "$PKG" "$SRC" "$NOTICES" >SHA256SUMS)
+(cd "$TMP/out" && sha256sum $FILES) >"$TMP/out/SHA256SUMS"
 if [ -n "$TAGGED" ] && [ -f "$OUT/SHA256SUMS" ]; then
 	cmp -s "$TMP/out/SHA256SUMS" "$OUT/SHA256SUMS" || die "v$V gave other files before: compare $OUT/SHA256SUMS"
 	echo "the same files as before"
@@ -139,7 +154,7 @@ echo "== the release"
 {
 	git show "v$V:CHANGELOG.md" | awk -v h="## $V " 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on'
 	# clockd shows the notes up to the line
-	printf '\n---\nInstall: the clock'"'"'s web UI, System > Update (choose %s), or `satellite/install-clock.sh -s <clock> --release %s`. The package is signed and checked before it installs.\n' "$PKG" "$PKG"
+	printf '\n---\nInstall: the clock'"'"'s web UI, System > Update, or from a PC over adb: `satellite/install-clock.sh -s <clock> --release %s` (the Smart Clock Essential), `satellite/install-clock-alexa.sh -s <clock> --release %s` (the Smart Clock with Alexa). The package is signed and checked before it installs.\n' "$PKG" "$PKG_ALEXA"
 	printf '\nMade from commit %s. DETAILS.md, "Checking a release package", says how to compare the two.\n' "$H"
 } >"$TMP/body"
 jq -n --arg tag "v$V" --arg name "clockd $V" --rawfile body "$TMP/body" --argjson draft "$DRAFT" \
@@ -148,7 +163,7 @@ api POST /releases -H 'Content-Type: application/json' --data-binary @"$TMP/req"
 ID=$(jq -r .id "$TMP/rel")
 [ "$ID" != null ] || die "no release id: $(cat "$TMP/rel")"
 HALF=$(jq -r .html_url "$TMP/rel")
-for n in "$PKG" "$SRC" "$NOTICES" SHA256SUMS; do
+for n in $FILES; do
 	if [ -n "$GITHUB" ]; then
 		curl -sS -f -X POST -H @"$TMP/hdr" -H 'Content-Type: application/octet-stream' --data-binary @"$OUT/$n" \
 			"https://uploads.github.com/repos/$REPO/releases/$ID/assets?name=$n" >/dev/null
@@ -160,7 +175,7 @@ done
 echo "== check the published files"
 api GET "/releases/$ID" >"$TMP/rel"
 mkdir "$TMP/dl"
-for n in "$PKG" "$SRC" "$NOTICES" SHA256SUMS; do
+for n in $FILES; do
 	# GitHub: the asset's API address works for drafts and private repositories too
 	[ -n "$GITHUB" ] && k=url a='Accept: application/octet-stream' || k=browser_download_url a='Accept: */*'
 	u=$(jq -r --arg n "$n" --arg k "$k" '.assets[] | select(.name == $n) | .[$k]' "$TMP/rel")
@@ -169,5 +184,6 @@ for n in "$PKG" "$SRC" "$NOTICES" SHA256SUMS; do
 	cmp -s "$TMP/dl/$n" "$OUT/$n" || die "$n came back different"
 done
 (cd "$S" && go run ./tools/release verify "$TMP/dl/$PKG" >/dev/null) || die "the downloaded package has a bad signature"
+(cd "$S" && go run ./tools/release verify "$TMP/dl/$PKG_ALEXA" >/dev/null) || die "the downloaded Smart Clock with Alexa package has a bad signature"
 HALF=''
 echo "published: $(jq -r .html_url "$TMP/rel")$([ "$DRAFT" = false ] || echo ' (draft)')"
