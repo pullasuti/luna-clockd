@@ -42,6 +42,8 @@ type weatherView struct {
 	Valid     bool
 	Temp      int
 	Unit      string // "C" or "F"
+	HasHumid  bool   // only on a clock with digits for it (weather.humidity)
+	Humid     int    // percent
 	Icons     []string
 	Condition string
 	Updated   time.Time
@@ -54,6 +56,8 @@ type weather struct {
 	log *slog.Logger
 	cfg *config.Store
 
+	humidity bool // the face has digits for it (the Smart Clock with Alexa): asked for only then
+
 	sel *esphome.Select // "Weather entity" dropdown on the Home Assistant device page
 	ha  *haapi.Manager  // lists the weather entities for its options
 
@@ -64,6 +68,8 @@ type weather struct {
 	temp       float64
 	hasTemp    bool
 	unit       string
+	humid      float64
+	hasHumid   bool
 	updated    time.Time
 }
 
@@ -155,15 +161,19 @@ func (w *weather) subscribe() {
 	c := w.conn
 	if c == nil || ent == "" || ent == w.subscribed {
 		if ent == "" {
-			w.condition, w.hasTemp = "", false
+			w.condition, w.hasTemp, w.hasHumid = "", false, false
 		}
 		w.mu.Unlock()
 		return
 	}
 	w.subscribed = ent
-	w.condition, w.hasTemp, w.unit = "", false, ""
+	w.condition, w.hasTemp, w.hasHumid, w.unit = "", false, false, ""
 	w.mu.Unlock()
-	for _, attr := range []string{"", "temperature", "temperature_unit"} {
+	attrs := []string{"", "temperature", "temperature_unit"}
+	if w.humidity {
+		attrs = append(attrs, "humidity")
+	}
+	for _, attr := range attrs {
 		if err := c.Send(&api.SubscribeHomeAssistantStateResponse{EntityId: ent, Attribute: attr}); err != nil {
 			w.log.Warn("weather subscribe", "err", err)
 			return
@@ -190,6 +200,9 @@ func (w *weather) onState(entity, attr, value string) {
 		w.temp, w.hasTemp = v, err == nil
 	case "temperature_unit":
 		w.unit = value
+	case "humidity": // an entity without it answers with nothing: the digits stay dark
+		v, err := strconv.ParseFloat(value, 64)
+		w.humid, w.hasHumid = v, err == nil && v >= 0 && v <= 100
 	}
 	w.updated = time.Now()
 }
@@ -206,6 +219,9 @@ func (w *weather) view() weatherView {
 		if strings.Contains(strings.ToUpper(w.unit), "F") {
 			v.Unit = "F"
 		}
+	}
+	if w.humidity && w.hasHumid && time.Since(w.updated) < 6*time.Hour {
+		v.HasHumid, v.Humid = true, int(math.Round(w.humid))
 	}
 	return v
 }

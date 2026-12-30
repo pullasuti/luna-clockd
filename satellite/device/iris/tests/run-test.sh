@@ -17,9 +17,12 @@ setup() {
 	for c in mount killall setsid; do printf '#!/bin/sh\necho "%s $*" >> %s/calls\n' $c "$T" > "$T/path/$c"; done
 	printf '#!/bin/sh\n[ -e %s/wpa ]\n' "$T" > "$T/path/pidof"
 	mkdir -p "$T/net/wlan0"; : > "$T/wpa"
+	for r in bt-dev:0 phy0:1 wifi:2; do
+		mkdir -p "$T/rfkill/rfkill${r#*:}"; echo "${r%:*}" > "$T/rfkill/rfkill${r#*:}/name"; echo 1 > "$T/rfkill/rfkill${r#*:}/state"
+	done
 	chmod 755 "$T"/path/*
 	: > "$T/calls"
-	export CLOCKD_DIR=$T/f CLOCKD_TMP=$T/tmp CLOCKD_INITD=$T/init CLOCKD_NET=$T/net CLOCKD_TICK=0
+	export CLOCKD_RFKILL=$T/rfkill CLOCKD_DIR=$T/f CLOCKD_TMP=$T/tmp CLOCKD_INITD=$T/init CLOCKD_NET=$T/net CLOCKD_TICK=0
 	OLDPATH=$PATH PATH=$T/path:$PATH
 }
 teardown() { $SH "$T/f/run.sh" stop; PATH=$OLDPATH; rm -rf "$T"; }
@@ -42,6 +45,18 @@ for how in 'touch $T/f/use-stock' 'rm $T/f/clockd' 'rm $T/f/run.sh' 'rm $T/f/noo
 	ok "hands off after: $how" '[ $rc = 0 ] && [ ! -s "$T/calls" ]'
 	PATH=$OLDPATH; rm -rf "$T"
 done
+
+# Bluetooth stops and only its radio goes off; the USB port's program and adb stay
+setup; clockd 'exec sleep 30'
+$SH "$T/f/run.sh" & sleep 0.5
+ok "bluetooth stopped" 'grep -qx "killall bluetoothd" "$T/calls" && grep -qx "killall dbus-daemon" "$T/calls"'
+ok "bluetooth radio off, Wi-Fi on" '[ "$(cat "$T"/rfkill/rfkill*/state | tr -d "\n")" = 011 ]'
+ok "adb and its USB port left alone" '! grep -qE "adbd|usb_monitor|wpa_supplicant" "$T/calls"'
+teardown
+setup; clockd 'exec sleep 30'; : > "$T/f/use-bluetooth"
+$SH "$T/f/run.sh" & sleep 0.5
+ok "use-bluetooth keeps it" '! grep -qE "bluetoothd|patchram|dbus" "$T/calls" && [ "$(cat "$T/rfkill/rfkill0/state")" = 1 ] && grep -qx "killall tonly_ota" "$T/calls"'
+teardown
 
 # the updater is the first program stopped; one supervisor only; stop ends both
 setup; clockd 'exec sleep 30'

@@ -92,7 +92,7 @@ func (f Frame) grid(i int) byte {
 
 // testPattern reports whether every segment of the frame is on: what the
 // face loop sends for its test pattern (cmd/clockd's face.go). The matrix
-// lights every register of the chip for it, the three no Frame bit drives
+// lights every register of the chip for it, the two no Frame bit drives
 // yet included, so one photograph shows the whole map.
 func (f Frame) testPattern() bool {
 	for i := 0; i < 12; i++ {
@@ -145,9 +145,9 @@ func (r FaceReg) Top() byte {
 }
 
 // digitCols are the Frame's digit grids on the chip's columns, left to
-// right: the four big digits, the second small pair (lit by nothing but the
-// test pattern for now: the face shows nothing there yet) and the
-// temperature pair (Frame.B[0], Frame.B[1]). A digit's segments are its
+// right: the four big digits, the second small pair (the humidity,
+// Frame.Humidity) and the temperature pair (Frame.B[0], Frame.B[1]). A
+// digit's segments are its
 // column's rows: a (bit 0) is row 6 ... g (bit 6) is row 0.
 var digitCols = []struct {
 	name string
@@ -180,7 +180,7 @@ var iconRegs = []FaceReg{
 	{0x2b, "snow", 10, 1 << 3, false}, {0x1b, "wind", 10, 1 << 2, false},
 	{0x0b, "warning", 9, 1 << 6, false},
 	// column c: the temperature row
-	{0x6c, "%", -1, 0, false}, {0x5c, "minus", 9, 1 << 0, true},
+	{0x6c, "percent", 8, 1 << 6, false}, {0x5c, "minus", 9, 1 << 0, true},
 	{0x4c, "hundred", 9, 1 << 2, true}, {0x3c, "hundred", 9, 1 << 1, true},
 	{0x2c, "fahrenheit", 9, 1 << 3, false}, {0x1c, "celsius", 9, 1 << 4, false},
 	{0x0c, "dB", -1, 0, false},

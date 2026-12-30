@@ -40,6 +40,8 @@ var Icons = map[string]Icon{
 	"colon": {2, 0x0c},   // L3+L4, needs both bits (each alone lights the dots unevenly)
 	"am":    {2, 1 << 4}, // L5
 	"pm":    {2, 1 << 5}, // L6
+	// the Smart Clock with Alexa's "%"; the Essential has no LED on this bit
+	"percent": {2, 1 << 6},
 	// grid 3: temperature row
 	"minus":      {3, 1 << 0}, // N1
 	"hundred":    {3, 0x06},   // N2+N3, the "1" of 1xx
@@ -146,6 +148,24 @@ func (f *Frame) Temperature(t int) {
 	} else {
 		f.Small(fmt.Sprintf("%2d", t))
 	}
+}
+
+// Humidity shows 0..99 % on the Smart Clock with Alexa's second small pair
+// (A[4], A[5]) with its "%". The pair has no "1" of its own: 100 shows as 99.
+func (f *Frame) Humidity(percent int) {
+	percent = max(0, min(percent, 99))
+	f.A[4] = 0
+	if percent >= 10 {
+		f.A[4] = Glyph(rune('0' + percent/10))
+	}
+	f.A[5] = Glyph(rune('0' + percent%10))
+	f.Set("percent", true)
+}
+
+// NoHumidity clears what Humidity lights.
+func (f *Frame) NoHumidity() {
+	f.A[4], f.A[5] = 0, 0
+	f.Set("percent", false)
 }
 
 // Weekday lights W1 (Sunday) .. W7 (Saturday).

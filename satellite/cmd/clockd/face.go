@@ -531,6 +531,9 @@ func (f *face) run(ctx context.Context) {
 				fr.Set("celsius", wv.Unit == "C")
 				fr.Set("fahrenheit", wv.Unit == "F")
 			}
+			if wv.HasHumid {
+				fr.Humidity(wv.Humid)
+			}
 			for _, ic := range wv.Icons {
 				fr.Set(ic, true)
 			}
@@ -547,6 +550,7 @@ func (f *face) run(ctx context.Context) {
 				fr.Set("celsius", false)
 				fr.Set("fahrenheit", false)
 				fr.Small("--")
+				fr.NoHumidity()
 			case "message":
 				if time.Since(f.lastLostMsg) > time.Minute {
 					f.lastLostMsg = time.Now()

@@ -34,6 +34,7 @@ LOG=$R/clockd.log
 PID=$R/clockd.launcher
 CPID=$R/clockd.pid
 NET=${CLOCKD_NET:-/sys/class/net}
+RFKILL=${CLOCKD_RFKILL:-/sys/class/rfkill}
 LOG_MAX=${CLOCKD_LOG_MAX:-2000000}
 TICK=${CLOCKD_TICK:-1} # seconds per second (tests: 0)
 U=$F/update
@@ -60,13 +61,27 @@ echo $$ > "$PID"
 # The stock programs: the updater first, then the loops that start others again,
 # then the rest. At boot S46clockd has kept most of them from starting. wifisvc,
 # dhcpcd and dnsmasq: clockd does the Wi-Fi, and a DHCP server has no business
-# on a home network. inetd: its config offers telnetd as root. Kept: adbd,
-# wpa_supplicant, dbus, bluetoothd, syslogd. adb itself is never touched
-# (/data/disable_adb, adbd): it is the way in when nothing else runs.
+# on a home network. inetd: its config offers telnetd as root. input_eventd
+# reads the stock's keys and tee-supplicant serves Alexa's secure storage:
+# clockd uses neither. Kept: adbd, usb_monitor (it sets up the USB port adb
+# runs over), wpa_supplicant, mdev, syslogd, klogd. adb itself is never
+# touched (/data/disable_adb, adbd): it is the way in when nothing else runs.
 STOCK="tonly_ota avs_moniter.sh ffsd-check.sh SampleApp ffsd_test ledscreen ledmngr tonly_button tonly_base
  StateMach tonly_program lpsensor gsensor MRMApp tl_miniplayer intercom ace_eventmgr ffs_test_server
- wifisvc dhcpcd dnsmasq inetd"
-quiet() { for p in $STOCK; do killall "$p" 2>/dev/null; done; }
+ wifisvc dhcpcd dnsmasq inetd input_eventd tee-supplicant"
+# Bluetooth: clockd doesn't use it on this clock, so its programs stop (dbus
+# runs only for them) and the radio goes off (bt-dev: the Wi-Fi half of the
+# chip has a switch of its own).  To keep it:  touch /data/local/clockd/use-bluetooth
+BLUETOOTH="bluetoothd brcm_patchram_plus dbus-daemon"
+quiet() {
+	for p in $STOCK; do killall "$p" 2>/dev/null; done
+	[ -e "$F/use-bluetooth" ] && return 0
+	for p in $BLUETOOTH; do killall "$p" 2>/dev/null; done
+	for r in "$RFKILL"/*; do
+		[ "$(cat "$r/name" 2>/dev/null)" = bt-dev ] && [ "$(cat "$r/state")" != 0 ] && echo 0 > "$r/state"
+	done
+	return 0
+}
 
 # The address: our udhcpc, once wpa_supplicant runs (the stock's S42wifi loads
 # the Wi-Fi driver in the background and starts it last). dhcp.sh does nothing

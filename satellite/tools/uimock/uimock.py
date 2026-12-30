@@ -407,7 +407,7 @@ class H(BaseHTTPRequestHandler):
             on = os.environ.get("UIMOCK_FACE") == "all"
             return self.send(200, {
                 "live": True, "moving": False, "brightness": 16, "ms": 0, "leds": [[0, 0, 0]] * 4, "night_light": 0,
-                "a": [0x7f] * 6 if on else [0x06, 0x6f, 0x5b, 0x4f, 0, 0], "b": [0x7f] * 6 if on else [0x5b, 0, 0x0c, 0x11, 0x02, 0x08],
+                "a": [0x7f] * 6 if on else [0x06, 0x6f, 0x5b, 0x4f, 0x6f, 0x3f], "b": [0x7f] * 6 if on else [0x5b, 0, 0x4c, 0x11, 0x02, 0x08],
                 "bar": [[255, 0, 0]] * 5 if on else [[0, 0, 0]] * 5, "mute_symbol": on})
         if p == "/api/face":
             if KIND == "clock":

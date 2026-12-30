@@ -8,6 +8,13 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.11 (2026-12-30)
+
+The Smart Clock with Alexa shows the humidity beside the temperature.
+
+- It comes from the weather entity you chose, on the second pair of small digits (100 % shows as 99).
+- Bluetooth and two more leftovers of the stock software are stopped there, as clockd doesn't use them.
+
 ## 1.9.10 (2026-12-30)
 
 The login and setup pages of the Smart Clock with Alexa show its action button with a circle, as on the clock.

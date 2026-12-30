@@ -92,7 +92,7 @@ var (
 	}
 	// teaserIris: the Smart Clock with Alexa's. The same Frame bits drive its
 	// LED chip (display.FaceRegs), with two differences: the second small
-	// pair is on Frame.A[4] and A[5] (the face shows nothing there yet, so
+	// pair is on Frame.A[4] and A[5] (the humidity; nothing without one, so
 	// only the teaser's noise and the test pattern light it), and there is
 	// no mute symbol on the chip (the red one is the mute light, not a
 	// segment), so the Frame's mute bit, B[2] bit 1, lights nothing and is

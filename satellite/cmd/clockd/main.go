@@ -54,7 +54,7 @@ import (
 	"lenovo-satellite/internal/wifi"
 )
 
-const version = "1.9.10"
+const version = "1.9.11"
 
 type state int
 
@@ -505,7 +505,7 @@ func main() {
 	ents := esphome.NewEntities()
 	haMgr := &haapi.Manager{Cfg: cfg, TokenPath: filepath.Join(*stateDir, "ha_token")}
 	mediaPin = func() string { return haapi.NormalizeFingerprint(cfg.Get().HA.TLSFingerprint) }
-	wx := &weather{log: log, cfg: cfg, ha: haMgr}
+	wx := &weather{log: log, cfg: cfg, ha: haMgr, humidity: board.Current() == board.Iris}
 	d.wx = wx
 	d.amb = &ambient{d: d}
 	d.night = newNightCtl(d)

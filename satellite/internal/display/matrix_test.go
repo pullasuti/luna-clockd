@@ -76,8 +76,8 @@ func TestFaceRegsTable(t *testing.T) {
 			t.Errorf("%#02x: mask %#02x", r.Addr, r.Mask)
 		}
 	}
-	if !slices.Equal(noBit, []byte{0x3b, 0x6c, 0x0c}) {
-		t.Errorf("registers without a Frame bit % x, want 3b 6c 0c (house, %%, dB)", noBit)
+	if !slices.Equal(noBit, []byte{0x3b, 0x0c}) {
+		t.Errorf("registers without a Frame bit % x, want 3b 0c (house, dB)", noBit)
 	}
 	// the dim registers: columns 5-8 and the minus and the "1"
 	var dim []byte
@@ -127,8 +127,8 @@ func TestFaceBitToRegister(t *testing.T) {
 	}
 	// the bits nothing lights: the mute (no such symbol on the chip), the status byte's and the weather byte's bit 6
 	// (grid 8 and 10); A[4] and A[5] (grid 4, 5) light the second small pair
-	if strings.Join(dark, ",") != "8-1,8-6,10-6" {
-		t.Errorf("bits without a register: %v, want grid 8 bits 1 (mute) and 6 and grid 10 bit 6", dark)
+	if strings.Join(dark, ",") != "8-1,10-6" {
+		t.Errorf("bits without a register: %v, want grid 8 bit 1 (mute) and grid 10 bit 6", dark)
 	}
 }
 
@@ -367,5 +367,28 @@ func TestOpenMatrix(t *testing.T) {
 			t.Fatal("testPattern")
 		}
 		m.Show(fr)
+	}
+}
+
+// The humidity lights the second small pair and its "%", and nothing of the
+// temperature's; NoHumidity takes all of it back.
+func TestHumidity(t *testing.T) {
+	for p, want := range map[int][2]byte{
+		-5: {0, Font['0']}, 0: {0, Font['0']}, 7: {0, Font['7']}, 45: {Font['4'], Font['5']},
+		99: {Font['9'], Font['9']}, 100: {Font['9'], Font['9']},
+	} {
+		var f Frame
+		f.Temperature(-12)
+		before := f
+		f.Humidity(p)
+		if f.A[4] != want[0] || f.A[5] != want[1] || f.B[2] != 1<<6 {
+			t.Errorf("%d %%: digits %02x %02x, B[2] %02x; want %02x and 40", p, f.A[4], f.A[5], f.B[2], want)
+		}
+		if f.B[0] != before.B[0] || f.B[1] != before.B[1] || f.B[3] != before.B[3] {
+			t.Errorf("%d %%: the temperature changed", p)
+		}
+		if f.NoHumidity(); f != before {
+			t.Errorf("%d %%: NoHumidity left %v, want %v", p, f, before)
+		}
 	}
 }
