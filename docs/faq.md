@@ -9,8 +9,9 @@ Short answers; the details are in the [README](../README.md) and [DETAILS.md](..
   and a night light.
 - Not the Lenovo Smart Clock (1st gen, touchscreen), the Smart Clock 2 or the Smart
   Displays: different hardware, and they won't work.
-- The Essential with Alexa (CD-4N342Y) isn't supported either. It looks similar inside, and
-  [porting.md](porting.md) has what clockd would need there.
+- The Essential with Alexa (CD-4N342Y) is being worked on: the code here runs on it, but no
+  release has a package for it yet. It needs a clock you already have root on
+  ([porting.md](porting.md)).
 
 **Is it Android? Can I install APKs?**
 - No. The stock firmware is Google's Cast platform. It borrows Android's low-level parts

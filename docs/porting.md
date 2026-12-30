@@ -6,7 +6,10 @@ page lists the parts that do, for somebody who has root on a similar clock and w
 fits.
 
 Getting root is not part of this repository. For the Alexa model (CD-4N342Y) see
-[issue #4](https://github.com/pullasuti/luna-clockd/issues/4).
+[issue #4](https://github.com/pullasuti/luna-clockd/issues/4). That model is also the example of a
+finished port: `internal/board` calls it Iris, its hardware is in the `iris.go` files,
+`internal/is31` and `internal/display/matrix.go`, and its scripts are in `device/iris/`. No release
+has a package for it yet.
 
 ## Look first
 
