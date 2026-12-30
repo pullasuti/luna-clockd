@@ -10,18 +10,25 @@ import (
 	"sync"
 	"time"
 
+	"lenovo-satellite/internal/board"
 	"lenovo-satellite/internal/web"
 	"lenovo-satellite/internal/wifi"
 )
 
 // Setup mode: a hotspot ("LenovoClock-1A2B", on the Dot "EchoDot-1A2B") with a small setup page for
-// joining a Wi-Fi network (device/setup-ap.sh runs hostapd + dnsmasq on uap0,
+// joining a Wi-Fi network (setup-ap.sh runs hostapd + a DHCP server on uap0,
 // behind a firewall). The hotspot is open unless the installer left a key for
 // it (hotspot.key next to the script: WPA2, see install-clock.sh
 // --hotspot-password); either way the page works only after the action button
 // was held (confirm). It starts by itself when no network is saved, after
 // setupLostAfter without a connection, or by holding both volume buttons for
 // 5 s (which also stops it).
+//
+// The script is the Essential's (device/setup-ap.sh; the Dot's copy) or the
+// Smart Clock with Alexa's (device/iris/setup-ap.sh: that system makes no
+// uap0, so the script makes and deletes it itself); the name, addresses,
+// key file and firewall policy are the same (busybox() says which shell
+// runs the script).
 //
 // While wlan0 is lost the hotspot gives wpa_supplicant room to reconnect: it
 // goes away when nobody has used it for setupIdle, and comes back only after
@@ -79,10 +86,25 @@ func (s *setupMode) available() bool {
 	return err == nil
 }
 
+// busybox is the busybox the script runs with. The Essential's is
+// /sbin/busybox. The Smart Clock with Alexa has no /sbin/busybox: there it is
+// ours from the package (bin/busybox next to the script) when it is there,
+// else the stock's /bin/busybox.
+func (s *setupMode) busybox() string {
+	if s.d.board != board.Iris {
+		return "/sbin/busybox"
+	}
+	own := filepath.Join(filepath.Dir(s.script), "bin", "busybox")
+	if _, err := os.Stat(own); err == nil {
+		return own
+	}
+	return "/bin/busybox"
+}
+
 func (s *setupMode) sh(ctx context.Context, args ...string) (string, error) {
 	c, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(c, "/sbin/busybox", append([]string{"sh", s.script}, args...)...)
+	cmd := exec.CommandContext(c, s.busybox(), append([]string{"sh", s.script}, args...)...)
 	// a daemon the script starts may inherit the output pipe: don't wait for it
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.CombinedOutput()
@@ -105,6 +127,9 @@ func (s *setupMode) Start(reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
+		if out == "" {
+			out = err.Error() // e.g. no busybox to run the script with
+		}
 		s.lastErr = out
 		s.d.log.Warn("setup hotspot failed to start", "reason", reason, "out", out)
 		return errors.New("the hotspot did not start: " + out)

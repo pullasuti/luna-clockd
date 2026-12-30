@@ -14,7 +14,9 @@ import (
 // The setup hotspot's DNS: every name is the clock (a phone that joins then
 // opens the setup page by itself). It replaces the vendor dnsmasq 2.51 (old,
 // root-started) for DNS; DHCP is busybox udhcpd (setup-ap.sh). The old route
-// stays behind the flag file use-dnsmasq. Only reachable from uap0 (the
+// stays behind the flag file use-dnsmasq (the Essential only: the Smart Clock
+// with Alexa's stock dnsmasq is a DHCP server on wlan0, which run.sh stops,
+// and its setup-ap.sh knows no other route). Only reachable from uap0 (the
 // address is uap0's; setup-ap.sh's firewall lets DNS in there).
 //
 // A answers carry the clock's address; AAAA and other types get an empty
