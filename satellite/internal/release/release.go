@@ -92,7 +92,7 @@ type File struct {
 // what install.sh installs into the clockd directory (never settings, keys
 // or /system). The Essential's start.sh and the Smart Clock with Alexa's
 // run.sh, udhcpc.sh and noop.sh are allowed in their own model's package
-// only; a model clockd knows no package of allows nothing.
+// only; for a model clockd knows no package of, nothing is allowed.
 func Allowed(model, p string) bool {
 	if !KnownModel(model) || p == "" || path.Clean(p) != p || path.IsAbs(p) || strings.HasPrefix(p, "../") || strings.Contains(p, "/../") || p == ".." {
 		return false
