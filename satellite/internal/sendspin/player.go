@@ -55,6 +55,12 @@ type Player struct {
 	OnMetadata func(nowPlaying string)
 
 	metaPending, metaShown string // under mu
+	// StartVolume is the volume (0..100) the last run ended with; nil: 100. The
+	// player tells the server its volume, not the other way round, so without
+	// it every restart puts Music Assistant's slider back to 100.
+	StartVolume *int
+	// OnVolume gets each new volume the server sets, to be kept for StartVolume.
+	OnVolume func(volume int)
 	// OnState reports whether a stream is playing.
 	OnState func(playing bool)
 
@@ -76,9 +82,12 @@ func (p *Player) product() string {
 }
 
 func (p *Player) Run(ctx context.Context) error {
-	if p.volume == 0 {
-		p.volume = 100
+	p.mu.Lock()
+	p.volume = 100
+	if p.StartVolume != nil {
+		p.volume = max(0, min(*p.StartVolume, 100))
 	}
+	p.mu.Unlock()
 	// Music Assistant is not a browser and sends no Origin. A request that has
 	// one comes from a web page, which could be any page open on the LAN:
 	// there is no login here, so those are refused.
@@ -241,17 +250,7 @@ func (p *Player) serve(ctx context.Context, ws *websocket.Conn, peer string) {
 				}
 			}
 		case cmd := <-c.ControlMsgs:
-			p.mu.Lock()
-			switch cmd.Command {
-			case "volume":
-				p.volume = max(0, min(cmd.Volume, 100))
-			case "mute":
-				p.muted = cmd.Mute
-			}
-			if p.src != nil {
-				p.src.setGain(p.gain())
-			}
-			p.mu.Unlock()
+			p.command(cmd)
 			p.sendState(c)
 		case st := <-c.ServerState:
 			if st.Metadata != nil {
@@ -286,6 +285,26 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// command applies the server's volume or mute.
+func (p *Player) command(cmd protocol.PlayerCommand) {
+	p.mu.Lock()
+	was := p.volume
+	switch cmd.Command {
+	case "volume":
+		p.volume = max(0, min(cmd.Volume, 100))
+	case "mute":
+		p.muted = cmd.Mute
+	}
+	if p.src != nil {
+		p.src.setGain(p.gain())
+	}
+	now := p.volume
+	p.mu.Unlock()
+	if now != was && p.OnVolume != nil {
+		p.OnVolume(now)
+	}
 }
 
 func (p *Player) gain() float32 {

@@ -54,7 +54,7 @@ import (
 	"lenovo-satellite/internal/wifi"
 )
 
-const version = "1.9.14"
+const version = "1.9.15"
 
 type state int
 
@@ -748,6 +748,8 @@ func main() {
 			Addr: ":8928", Name: ssName, Product: productOf(d.board).model, Version: version, Out: d.out, Log: log,
 			ClientID:    "clockd-" + strings.ReplaceAll(strings.ToLower(mac), ":", ""),
 			StaticDelay: time.Duration(max(0, min(sc.DelayMs, 1000))) * time.Millisecond,
+			StartVolume: config.LoadState(d.statePath).MusicVolume,
+			OnVolume:    func(v int) { d.sw.musicVol.Set(v) },
 			OnMetadata: func(np string) {
 				d.mu.Lock()
 				d.ssNow = np

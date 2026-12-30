@@ -602,6 +602,8 @@ func (d *daemon) initSavers() {
 // held by it.
 type switchSavers struct {
 	mute, alarmsOff, wakeSound, noSpeechBeep, stopWord, roomLevel, soundEvents *saver[bool]
+
+	musicVol *saver[int] // Music Assistant's volume (the Sendspin player's), paced the same
 }
 
 func newSwitchSavers(d *daemon) switchSavers {
@@ -634,6 +636,9 @@ func newSwitchSavers(d *daemon) switchSavers {
 		stopWord:     newSaver(saveDebounce, saveInterval, saveCfg),
 		roomLevel:    newSaver(saveDebounce, saveInterval, saveCfg),
 		soundEvents:  newSaver(saveDebounce, saveInterval, saveCfg),
+		musicVol: newSaver(saveDebounce, saveInterval, func(v int) {
+			saveState(func(s *config.State) { s.MusicVolume = &v })
+		}),
 	}
 }
 
@@ -647,6 +652,7 @@ func (s switchSavers) flush() {
 	s.stopWord.Flush()
 	s.roomLevel.Flush()
 	s.soundEvents.Flush()
+	s.musicVol.Flush()
 }
 
 func (s switchSavers) drop() {
@@ -657,6 +663,7 @@ func (s switchSavers) drop() {
 	s.stopWord.Drop()
 	s.roomLevel.Drop()
 	s.soundEvents.Drop()
+	s.musicVol.Drop()
 }
 
 // flushSavers writes every setting still waiting (a change in its 2 s, or

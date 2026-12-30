@@ -1,6 +1,10 @@
 package sendspin
 
 import (
+	"context"
+	"io"
+	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -284,5 +288,36 @@ func TestNowPlayingCapped(t *testing.T) {
 	np := nowPlaying(&protocol.MetadataState{Title: &long})
 	if len([]rune(np)) != maxNowPlaying {
 		t.Fatalf("%d characters", len([]rune(np)))
+	}
+}
+
+// The volume the last run ended with is the one the player starts and tells
+// the server with (0 too), and each change is reported once.
+func TestVolumeKept(t *testing.T) {
+	start := func(v *int) *Player {
+		p := &Player{Addr: "127.0.0.1:0", StartVolume: v, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel() // Run sets up and leaves
+		p.Run(ctx)
+		return p
+	}
+	n := func(v int) *int { return &v }
+	for _, c := range []struct {
+		start *int
+		want  int
+	}{{nil, 100}, {n(78), 78}, {n(0), 0}, {n(300), 100}, {n(-1), 0}} {
+		if p := start(c.start); p.volume != c.want {
+			t.Errorf("start %v: volume %d, want %d", c.start, p.volume, c.want)
+		}
+	}
+	p := start(n(78))
+	var got []int
+	p.OnVolume = func(v int) { got = append(got, v) }
+	for _, v := range []int{78, 60, 60, 0} {
+		p.command(protocol.PlayerCommand{Command: "volume", Volume: v})
+	}
+	p.command(protocol.PlayerCommand{Command: "mute", Mute: true})
+	if !slices.Equal(got, []int{60, 0}) {
+		t.Errorf("reported %v, want [60 0]", got)
 	}
 }

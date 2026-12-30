@@ -26,21 +26,26 @@ type irisGPIORig struct {
 
 func (r *irisGPIORig) standIn(t *testing.T) {
 	t.Helper()
-	r.root = t.TempDir()
+	r.root = filepath.Join(t.TempDir(), "gpio") // made by export
 	oldRoot, oldPoll, oldRetry := irisGPIORoot, irisPollEvery, irisRetryEvery
 	irisGPIORoot, irisPollEvery, irisRetryEvery = r.root, 5*time.Millisecond, 20*time.Millisecond
 	t.Cleanup(func() { irisGPIORoot, irisPollEvery, irisRetryEvery = oldRoot, oldPoll, oldRetry })
 }
 
 // export makes the kernel's lines appear: every button up ("1"), the mute
-// switch at level with its direction file as given.
+// switch at level with its direction file as given. All at once, by a rename
+// into place: a reader trying in between would find some of them.
 func (r *irisGPIORig) export(t *testing.T, level, direction string) {
 	t.Helper()
+	n := irisGPIORig{root: filepath.Join(t.TempDir(), "gpio")}
 	for _, g := range []int{hw.IrisGPIOVolumeDown, hw.IrisGPIOVolumeUp, hw.IrisGPIOAction, hw.IrisGPIOAlarm} {
-		r.write(t, g, "value", "1\n")
+		n.write(t, g, "value", "1\n")
 	}
-	r.write(t, hw.IrisGPIOMute, "direction", direction+"\n")
-	r.write(t, hw.IrisGPIOMute, "value", level+"\n")
+	n.write(t, hw.IrisGPIOMute, "direction", direction+"\n")
+	n.write(t, hw.IrisGPIOMute, "value", level+"\n")
+	if err := os.Rename(n.root, r.root); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // set moves a line, in place: a reader must never catch the file empty.

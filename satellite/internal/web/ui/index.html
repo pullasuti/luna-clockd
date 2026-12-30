@@ -3444,7 +3444,9 @@ function autosave() {
   saving = saving.then(async () => {
     if (!dirty) return;
     dirty = false;
-    if (!await saveConfig(true, 'Saved')) await loadConfig(); // show what the clock really has
+    // Not saved: show what the clock really has. When it is away (a restart) that fails too; an
+    // error left here would end the chain, and no later change on this page would ever be sent.
+    if (!await saveConfig(true, 'Saved')) await loadConfig().catch(() => {});
   });
   return saving;
 }

@@ -1117,6 +1117,9 @@ type State struct {
 	AlarmsOff bool `json:"alarms_off,omitempty"`
 	// Volume is the speaker volume 0..1 (nil = never set: 0.5).
 	Volume *float32 `json:"volume,omitempty"`
+	// MusicVolume is Music Assistant's volume of this player, 0..100 (nil =
+	// never set: 100); it works on top of Volume.
+	MusicVolume *int `json:"music_volume,omitempty"`
 	// NightLight is the night light level 0..255 last set by hand or by the
 	// schedule (the target, not fade steps).
 	NightLight int `json:"night_light"`
