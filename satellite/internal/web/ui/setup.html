@@ -56,6 +56,7 @@ button.link { background:none; border:0; color:var(--acc); font:inherit; padding
 /* Texts that differ per device (the Echo Dot 2 has no display). html's data-board says which one this is,
    filled in when the page is served, like the page's placeholders. */
 html:not([data-board="halo"]) .only-halo, html[data-board="halo"] .only-luna { display:none; }
+html:not([data-board="iris"]) .sym-circle, html[data-board="iris"] .sym-play { display:none; } /* the action button's symbol */
 </style>
 </head>
 <body>
@@ -67,7 +68,7 @@ html:not([data-board="halo"]) .only-halo, html[data-board="halo"] .only-luna { d
 
   <div class="msg" id="confirm" hidden>
     <b>Confirm at the [[noun]]</b>
-    <span id="cf-text">Hold the action button<span class="only-luna"> (▶, on top of the [[noun]])</span><span class="only-halo"> on top of the [[noun]]</span> for a second.<span class="only-luna"> The [[noun]]'s face shows this code:</span><span class="only-halo"> The [[noun]] has no display, so nothing shows this code there:</span></span>
+    <span id="cf-text">Hold the action button<span class="only-luna"> (<span class="sym-play">▶</span><span class="sym-circle">○</span>, on top of the [[noun]])</span><span class="only-halo"> on top of the [[noun]]</span> for a second.<span class="only-luna"> The [[noun]]'s face shows this code:</span><span class="only-halo"> The [[noun]] has no display, so nothing shows this code there:</span></span>
     <div class="code" id="cf-code"></div>
     <small id="cf-left"></small>
     <button class="go" id="cf-again" hidden>Show a new code</button>

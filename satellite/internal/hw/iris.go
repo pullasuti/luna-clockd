@@ -32,7 +32,7 @@ const (
 	IrisGPIOVolumeDown = 417
 	IrisGPIOVolumeUp   = 418
 	IrisGPIOMute       = 500 // the microphone mute switch
-	IrisGPIOAction     = 504 // the play/pause (action) button
+	IrisGPIOAction     = 504 // the action button (a circle)
 )
 
 // IrisMutedLevel is what the mute switch's value file reads while the

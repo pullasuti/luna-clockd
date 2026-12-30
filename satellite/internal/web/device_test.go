@@ -80,6 +80,28 @@ func TestDevicePages(t *testing.T) {
 	}
 }
 
+// The action button of the Smart Clock with Alexa has a circle, the
+// Essential's a play triangle: each page names its own.
+func TestActionButtonSymbol(t *testing.T) {
+	for name, want := range map[string][2]string{
+		"index.html": {"hold the action button</b> (%s, on top) for a second", "the third one, with the %s."},
+		"setup.html": {"Hold the action button (%s, on top of the clock) for a second."},
+	} {
+		raw, err := fs.ReadFile(uiFiles, "ui/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for board, sym := range map[string][2]string{"luna": {"▶", "play triangle"}, "iris": {"○", "circle"}} {
+			page := shown(string(Device{Board: board}.page(raw)), board)
+			for i, w := range want {
+				if w = strings.Replace(w, "%s", sym[i], 1); !strings.Contains(page, w) {
+					t.Errorf("%s on %s lacks %q", name, board, w)
+				}
+			}
+		}
+	}
+}
+
 // A Device with gaps gets the clock's words for what it leaves open.
 func TestDeviceGapsAreTheClock(t *testing.T) {
 	const in = "[[noun]]|[[board]]|[[Noun]]|[[speaker]]|[[hotspot]]|[[vendor]]|[[model]]|[[product]]"
@@ -137,8 +159,15 @@ func TestServerPagesPerDevice(t *testing.T) {
 }
 
 // shown is the page as its text reads on board: the other device's variant
-// (the .only-* spans) is left out, the board's own unwrapped.
+// (the .only-* spans) is left out, the board's own unwrapped. The action
+// button's symbol first: it stands inside those spans.
 func shown(page, board string) string {
+	sym, otherSym := "sym-play", "sym-circle"
+	if board == "iris" {
+		sym, otherSym = otherSym, sym
+	}
+	page = regexp.MustCompile(`<span class="`+otherSym+`">[^<]*</span>`).ReplaceAllString(page, "")
+	page = regexp.MustCompile(`<span class="`+sym+`">([^<]*)</span>`).ReplaceAllString(page, "$1")
 	other := "only-halo"
 	if board == "halo" {
 		other = "only-luna"

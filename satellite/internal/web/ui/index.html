@@ -105,6 +105,7 @@ darkMQ.addEventListener('change', () => { if (themeName() === 'system') applyThe
 /* Texts that differ per device (the Echo Dot 2 has no display and no alarm button). html's data-board says
    which one this is, filled in when the page is served, like the page's placeholders. */
 html:not([data-board="halo"]) .only-halo, html[data-board="halo"] .only-luna { display:none; }
+html:not([data-board="iris"]) .sym-circle, html[data-board="iris"] .sym-play { display:none; } /* the action button's symbol */
   /* switching clocks: everything but the header fades out, the next clock fades in */
   html.xf :is(nav, #login, main, #mnsky, #ver) { transition:opacity var(--xf-t, .3s) ease-out; }
   html.xf-out :is(nav, #login, main, #mnsky, #ver) { opacity:0 !important; }
@@ -1007,14 +1008,14 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
       <p>This [[noun]] runs <b>clockd</b>: a local voice satellite for Home Assistant. No [[vendor]] cloud.</p>
       <ol class="wsteps">
         <li>Request a login code below.</li>
-        <li><span class="only-luna">The same code shows on the clock. </span><b>Hold the action button</b> on top for a second<span class="only-luna">: the third one, with the play triangle</span>.<span class="only-halo"> The [[noun]] has no display, so nothing shows the code.</span></li>
+        <li><span class="only-luna">The same code shows on the clock. </span><b>Hold the action button</b> on top for a second<span class="only-luna">: the third one, with the <span class="sym-play">play triangle</span><span class="sym-circle">circle</span></span>.<span class="only-halo"> The [[noun]] has no display, so nothing shows the code.</span></li>
         <li>That's it. The dashboard then shows what to set up next.</li>
       </ol>
-      <svg class="topbtns only-luna" viewBox="0 0 260 64" role="img" aria-label="The clock's top seen from the front: volume down, volume up, the action button with a play triangle (third from the left), alarm">
+      <svg class="topbtns only-luna" viewBox="0 0 260 64" role="img" aria-label="The clock's top seen from the front: volume down, volume up, the action button (third from the left), alarm">
       <rect x="4" y="14" width="252" height="36" rx="18" class="tb-body"/>
       <g class="tb-k"><circle cx="46" cy="32" r="12"/><path d="M40 32h12"/></g>
       <g class="tb-k"><circle cx="102" cy="32" r="12"/><path d="M96 32h12M102 26v12"/></g>
-      <g class="tb-k tb-on"><circle cx="158" cy="32" r="12"/><path d="M154 26.5v11l9-5.5z"/></g>
+      <g class="tb-k tb-on"><circle cx="158" cy="32" r="12"/><path class="sym-play" d="M154 26.5v11l9-5.5z"/><circle class="sym-circle" cx="158" cy="32" r="5"/></g>
       <g class="tb-k"><circle cx="214" cy="32" r="12"/><use href="#i-alarm-clock" x="206" y="24" width="16" height="16" transform="rotate(180 214 32)"/></g>
     </svg>
     </div>
@@ -1039,12 +1040,12 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
   </div>
   <div id="login-wait" hidden>
     <div class="code" id="login-code"></div>
-    <p>Approve it: <b>hold the action button</b> (<span class="only-luna">▶, </span>on top) for a second. Or approve it in a logged-in browser or in Home Assistant ("Approve web login").</p>
-    <svg class="topbtns only-luna" viewBox="0 0 260 64" role="img" aria-label="The clock's top seen from the front: volume down, volume up, the action button with a play triangle (third from the left), alarm">
+    <p>Approve it: <b>hold the action button</b> (<span class="only-luna"><span class="sym-play">▶</span><span class="sym-circle">○</span>, </span>on top) for a second. Or approve it in a logged-in browser or in Home Assistant ("Approve web login").</p>
+    <svg class="topbtns only-luna" viewBox="0 0 260 64" role="img" aria-label="The clock's top seen from the front: volume down, volume up, the action button (third from the left), alarm">
       <rect x="4" y="14" width="252" height="36" rx="18" class="tb-body"/>
       <g class="tb-k"><circle cx="46" cy="32" r="12"/><path d="M40 32h12"/></g>
       <g class="tb-k"><circle cx="102" cy="32" r="12"/><path d="M96 32h12M102 26v12"/></g>
-      <g class="tb-k tb-on"><circle cx="158" cy="32" r="12"/><path d="M154 26.5v11l9-5.5z"/></g>
+      <g class="tb-k tb-on"><circle cx="158" cy="32" r="12"/><path class="sym-play" d="M154 26.5v11l9-5.5z"/><circle class="sym-circle" cx="158" cy="32" r="5"/></g>
       <g class="tb-k"><circle cx="214" cy="32" r="12"/><use href="#i-alarm-clock" x="206" y="24" width="16" height="16" transform="rotate(180 214 32)"/></g>
     </svg>
     <p class="hint"><span class="only-luna">At the clock? Check that it shows the same code before you press.</span><span class="only-halo">The [[noun]] has no display, so it shows no code: hold its button only for a request this browser made.</span></p>

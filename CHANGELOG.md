@@ -8,13 +8,17 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.10 (2026-12-30)
+
+The login and setup pages of the Smart Clock with Alexa show its action button with a circle, as on the clock.
+
 ## 1.9.9 (2026-12-30)
 
 The Smart Clock with Alexa has its own startup animation, a setup hotspot, and its own packages and installer.
 
 - The glitch animation at the start spells "IrIS" there.
 - Its status LEDs are one bar, so the classic four-colour sets are gone on that clock: they become white.
-- Setup hotspot: hold both volume buttons for 5 seconds, as on the Essential. Not tried on the clock yet.
+- Setup hotspot: hold both volume buttons for 5 seconds, as on the Essential.
 - A clock takes only packages made for its own model (`clockd-<version>-cd4n342y.tar.gz` for this one), and
   goes back to the previous version when an update doesn't start.
 - `install-clock-alexa.sh` installs clockd over adb on a rooted clock, or removes its start at boot.
