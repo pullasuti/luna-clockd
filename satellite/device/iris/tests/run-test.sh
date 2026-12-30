@@ -5,6 +5,8 @@ SRC=$(cd "$(dirname "$0")/.." && pwd)
 SH=${1:-sh}
 fails=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1: $2"; fails=$((fails + 1)); fi; }
+# a run cut short (a timeout) must not leave a supervisor behind
+trap '[ -n "${T:-}" ] && [ -f "$T/tmp/clockd.launcher" ] && kill "$(cat "$T/tmp/clockd.launcher")" 2>/dev/null; [ -n "${T:-}" ] && [ -f "$T/tmp/clockd.pid" ] && kill "$(cat "$T/tmp/clockd.pid")" 2>/dev/null; :' EXIT
 
 setup() {
 	T=$(mktemp -d)
