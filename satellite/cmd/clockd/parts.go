@@ -56,16 +56,3 @@ func (d *daemon) has(part string) bool { return !slices.Contains(d.without(), pa
 // The Smart Clock with Alexa has one; whether clockd drives it is the write's
 // question (writeNightLight, night.go).
 func (d *daemon) hasNightLight() bool { return !d.board.Headless() }
-
-// notYet says, once per part, that clockd does not drive that part on this
-// model yet. The Smart Clock with Alexa has a clock's parts (the face, the
-// status LEDs, the night light, the buttons, the speaker, the microphones),
-// but each is behind other chips than the Essential's, and until a part is
-// driven its loop or write comes here and does nothing else: no retry, no
-// log spam, and the part's settings and Home Assistant entities keep their
-// state for when the hardware is.
-func (d *daemon) notYet(part string) {
-	if _, seen := d.undriven.LoadOrStore(part, true); !seen {
-		d.log.Info(part+": not supported on this model yet", "board", d.board)
-	}
-}

@@ -56,26 +56,6 @@ func splitLines(s string) []string {
 	return strings.Split(s, "\n")
 }
 
-// irisLines is what an Iris daemon logged, and proves it is exactly one
-// "not yet" line for part and nothing at warning level or above.
-func irisLines(t *testing.T, buf *syncBuf, part string) []string {
-	t.Helper()
-	all := splitLines(buf.String())
-	var got []string
-	for _, l := range all {
-		if strings.Contains(l, notYet) {
-			got = append(got, l)
-		}
-		if strings.Contains(l, "level=WARN") || strings.Contains(l, "level=ERROR") {
-			t.Errorf("the Smart Clock with Alexa logged a problem where nothing should run: %s", l)
-		}
-	}
-	if len(got) != 1 || !strings.Contains(got[0], `msg="`+part+`: `+notYet+`"`) || !strings.Contains(got[0], "board=iris") {
-		t.Errorf("logged %q, want one line: %q (%s)", all, part+": "+notYet, "board=iris")
-	}
-	return got
-}
-
 // The state directory and the parts: the Essential's directory, and of its
 // parts only the USB socket is missing (the port carries adb); the light
 // sensor, the proximity channel and the thermal zone are the Essential's.
@@ -445,12 +425,15 @@ func TestIrisLEDs(t *testing.T) {
 // 1 green, 2 blue.
 func ledReg(i, channel int) byte { return is31.Reg(4-i, 0xd+channel) }
 
-// The microphones: neither source runs (not the Essential's hw:0,3 nor its
-// vendor service, not the Dots' array), one line, and the loop waits for ctx
-// like a source that is off. The web UI's mic status shows nothing running.
+// The microphones: the Smart Clock with Alexa runs its own loop on its PDM
+// pair (the clock's webrtc chain without the vendor service: runPDM), not
+// the Essential's sources nor the Dots' array; nothing says "not yet", and
+// the vendor service is neither asked for nor started (the stubs fail the
+// test). The loop's own behaviour is in micsource_test.go.
 func TestIrisMics(t *testing.T) {
 	var r pathRig
 	r.standIn(t)
+	noVendor(t)
 	var buf syncBuf
 	d := statusDaemon(t, board.Iris)
 	d.log = quietLog(&buf)
@@ -459,7 +442,7 @@ func TestIrisMics(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	go func() { ms.run(ctx); close(done) }()
-	time.Sleep(100 * time.Millisecond)
+	got := r.untilPaths(t, 1)
 	select {
 	case <-done:
 		t.Fatal("run returned while the daemon runs")
@@ -467,16 +450,34 @@ func TestIrisMics(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if got := r.paths(); len(got) != 0 {
-		t.Errorf("ran %q", got)
+	if len(got) != 1 || got[0] != "PDM pair" {
+		t.Fatalf("ran %q, want the PDM pair's loop", got)
 	}
-	irisLines(t, &buf, "microphones")
+	if strings.Contains(buf.String(), notYet) {
+		t.Errorf("logged %q, want nothing about microphones that are not clockd's", strings.TrimSpace(buf.String()))
+	}
 	if ms.vendorOn {
 		t.Error("the Smart Clock with Alexa believes it started iot_audio_capture")
 	}
 	if act, err, filt, _, _ := ms.status(); act != "" || err != "" || filt {
 		t.Errorf("a source shows as running: %q %q %v", act, err, filt)
 	}
+}
+
+// noVendor stands in for the vendor service's two calls for a board that
+// must never make them: one fails the test.
+func noVendor(t *testing.T) {
+	t.Helper()
+	oi, ov := initService, vendorRunning
+	initService = func(string) error {
+		t.Error("the vendor service was started or stopped")
+		return errors.New("no vendor service")
+	}
+	vendorRunning = func() bool {
+		t.Error("asked whether the vendor service runs")
+		return false
+	}
+	t.Cleanup(func() { initService, vendorRunning = oi, ov })
 }
 
 // The Bluetooth proxy stays off: the stock's Bluetooth holds the UART, so the

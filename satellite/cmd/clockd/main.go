@@ -186,7 +186,6 @@ type daemon struct {
 	muted                bool
 	face                 *face
 	board                board.Kind   // the device: the Lenovo clock (also when not recognised, and in the tests) or the Echo Dot 2 (headless: no display; its ring is the lights)
-	undriven             sync.Map     // the parts said not supported on this model yet, once each: a set of part names (notYet, parts.go)
 	ledRing              *ringDisplay // the Echo Dot 2's LED ring (nil on the clock and in the tests until a test builds one)
 	ledChip              *is31.Chip   // the Smart Clock with Alexa's LED chip: its face and its five status LEDs, one writer for both (nil elsewhere, and when it did not open)
 	setup                *setupMode
