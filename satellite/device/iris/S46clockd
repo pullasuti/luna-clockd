@@ -1,0 +1,32 @@
+#!/bin/sh
+# S46clockd - starts clockd at boot on the Smart Clock with Alexa (CD-4N342Y),
+# from /etc/init.d of its stock Buildroot system (rcS runs S?? in order).
+#
+# None of the stock's files is changed. The boot scripts named below sort after
+# this one, so rcS has not run them yet: each is covered for this boot by a
+# bind mount of a script that does nothing. S48avs starts Alexa and everything
+# around it, the vendor's updater included, so none of that ever runs.
+#
+# Back to the stock software:  touch /data/local/clockd/use-stock  and restart.
+F=${CLOCKD_DIR:-/data/local/clockd}
+INITD=${CLOCKD_INITD:-/etc/init.d}
+
+# btmanagerd, ace_eventmgr, Amazon's setup test server, Alexa's database, Alexa
+# itself, the vendor's time sync, a DHCP server on wlan0, Spotify
+STOCK="S47btmanagerd S47eventmgr S47ffstestserver S47kvs S48avs S49ntp S80dnsmasq S81spotify"
+
+case "$1" in
+start)
+	[ -e "$F/use-stock" ] && exit 0
+	[ -x "$F/clockd" ] && [ -f "$F/run.sh" ] && [ -x "$F/noop.sh" ] || exit 0
+	for s in $STOCK; do
+		[ -f "$INITD/$s" ] && mount -o bind "$F/noop.sh" "$INITD/$s"
+	done
+	# never hold up the boot: adb and the network come from the scripts around us
+	setsid sh "$F/run.sh" </dev/null >/dev/null 2>&1 &
+	;;
+stop)
+	[ -f "$F/run.sh" ] && sh "$F/run.sh" stop
+	;;
+esac
+exit 0

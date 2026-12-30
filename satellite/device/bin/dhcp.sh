@@ -37,7 +37,7 @@ start)
 		# udhcpc runs "deconfig" when it starts: keep the address through that one
 		[ -n "$CUR" ] && : > /tmp/dhcp-keep
 		# -b: go to the background when there is no lease yet (no Wi-Fi at boot / setup mode)
-		$BB udhcpc -i $IF -b -p $PID -s $F/bin/dhcp.sh -x hostname:"$N" -F "$N" \
+		$BB udhcpc -i $IF -b -p $PID -s "${DHCP_SELF:-$F/bin/dhcp.sh}" -x hostname:"$N" -F "$N" \
 			-t 4 -T 3 -A 5 ${CUR:+-r $CUR} -O dns -O router -O subnet
 	fi
 	;;
