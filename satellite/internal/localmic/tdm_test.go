@@ -350,7 +350,7 @@ func TestTDMHasNoNullNorReference(t *testing.T) {
 	m.mu.Lock()
 	m.ref = []int16{7, 7, 7}
 	m.mu.Unlock()
-	if err := m.runBlock(c, blk, func(out []int16) {
+	if err := m.runBlock(c, blk, 0, func(out []int16) {
 		if !slices.Equal(out, voice) {
 			t.Error("the output is not the block")
 		}

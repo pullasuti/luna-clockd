@@ -1025,6 +1025,28 @@ microphone was heard about as often in every case (at the music's level 11 of 48
 12 dB less; "stop" 24 and 23). So this model's canceller now gets up to 12 dB less, as far as the automatic headroom has lowered the
 microphone gain already; in a quiet room nothing changes.
 
-Still open: the reference's delay is not steady there. In those ten minutes it went 26, 17, 77, 67, 56, 47 ms, in
-steps of about 10 ms down and one of 60 up. Bursts follow some of the steps, also with the lower level. The Essential
-wasn't measured for either.
+## The speaker reference slipped against the microphones (2026-12-31, clockd 1.9.21)
+
+In the same ten minutes the echo's delay against the reference went 26, 17, 77, 67, 56, 47 ms. Captures of the
+Essential from November jump the same way; the code is shared. Two rules of the reference queue did it:
+
+- More than 100 ms queued was cut to 20 ms at once. But the queue also grows when the canceller stands still for some
+  40 ms, and then the microphone blocks of that time are waiting too: they need what was thrown away. At 145 s of the capture
+  1440 samples went and 480 of silence came in, together the 60 ms.
+- 20 ms is less than the 32 ms the microphones arrive in, so the queue ran dry soon after, and each time put in just the
+  silence that was missing: 10 ms a step, until it had enough to spare.
+
+Now the queue is cut only when no block waits, it gets 20 ms to spare at once when it runs dry, and a microphone
+block that is thrown away takes its reference with it. The log says when the reference moves.
+
+What it cost, replayed with 12 dB less into the canceller as in 1.9.19, from eight starting points, the
+capture against the same one with the steps taken out (words heard of 48, a voice mixed into the microphone):
+
+| | as captured | steady |
+|---|---|---|
+| "okay nabu", at the music's level | 9.4 | 14.0 |
+| "okay nabu", 3 dB lower | 4.4 | 7.0 |
+| "stop", at the music's level | 25.1 | 28.5 |
+| "stop", 3 dB lower | 15.6 | 17.4 |
+
+The bursts of the section above are not from this: 10 to 18 per run as captured, 10 to 15 with the steps taken out.

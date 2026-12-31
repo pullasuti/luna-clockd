@@ -35,9 +35,15 @@ const (
 	readChunk = 512 // frames per capture read (32 ms)
 	bufFrames = 4096
 
-	refTarget = 320  // keep ~20 ms of reference queued (it leads its echo by the speaker buffer)
-	refMax    = 1600 // more than 100 ms queued: drop the excess (clock drift, stalls)
-	activeDB  = -75.0
+	// The reference queue. Its length sets where the canceller finds the echo,
+	// so it must stay in step with the microphones: every change makes the
+	// canceller learn the delay again. The reference leads its echo by the
+	// speaker's ring (80 ms), the microphones come 32 ms at a time.
+	refSpare = 320      // ran dry: this much silence goes in, so that the next late period doesn't do it again (20 ms)
+	refMax   = 1280     // more than this with no block waiting: microphone samples were lost, or the clocks drift (80 ms)
+	refKeep  = 640      // what is left of it then
+	refCap   = 2 * Rate // nobody takes any: the queue's limit
+	activeDB = -75.0
 	// nullLearnDB: the reference level from which the null learns (music at a
 	// normal volume is ~-35 dBFS here)
 	nullLearnDB = -55.0
@@ -89,6 +95,8 @@ type Mic struct {
 
 	mu     sync.Mutex
 	ref    []int16
+	refFed bool   // reference came since the queue last ran dry
+	steps  uint64 // how often the reference moved against the microphones
 	dec    decimator
 	filter bool // the canceller ran on the last block (for status)
 	blocks struct{ filtered, passed uint64 }
@@ -208,19 +216,51 @@ func (m *Mic) onMix(mix []float32) {
 	for _, v := range mono {
 		m.ref = append(m.ref, int16(math.Round(float64(max(-1, min(1, v)))*32767)))
 	}
-	if len(m.ref) > refMax {
-		m.ref = append(m.ref[:0], m.ref[len(m.ref)-refTarget:]...)
+	if len(m.ref) > refCap {
+		m.ref = append(m.ref[:0], m.ref[len(m.ref)-refKeep:]...)
 	}
+	m.refFed = true
 	m.mu.Unlock()
 }
 
 // takeRef returns the next hop of reference (zeros when the queue runs dry).
-func (m *Mic) takeRef(dst []int16) {
+// waiting is how many blocks of microphone wait behind this one: a long queue
+// is theirs when the canceller was slow for a moment, and throwing it away
+// then put the reference up to 60 ms off. moved says that the reference is
+// no longer where it was against the microphones.
+func (m *Mic) takeRef(dst []int16, waiting int) (moved bool) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	n := copy(dst, m.ref)
 	m.ref = append(m.ref[:0], m.ref[n:]...)
-	m.mu.Unlock()
 	clear(dst[n:])
+	switch {
+	case n < len(dst) && m.refFed: // once per dry spell, not while nothing plays into it
+		m.ref = append(m.ref, make([]int16, refSpare)...)
+		m.refFed = false
+		moved = true
+	case waiting == 0 && len(m.ref) > refMax:
+		m.ref = append(m.ref[:0], m.ref[len(m.ref)-refKeep:]...)
+		moved = true
+	}
+	if moved {
+		m.steps++
+	}
+	return moved
+}
+
+// dropRef takes the reference of a microphone block that is thrown away.
+func (m *Mic) dropRef(n int) {
+	m.mu.Lock()
+	m.ref = append(m.ref[:0], m.ref[min(n, len(m.ref)):]...)
+	m.mu.Unlock()
+}
+
+// RefSteps is how often the speaker reference moved against the microphones.
+func (m *Mic) RefSteps() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.steps
 }
 
 // helperError marks a failure of the helper process (start, write, read),
@@ -507,9 +547,15 @@ func (m *Mic) Run(ctx context.Context, fn func([]int16)) error {
 	c := m.newChain(h, log)
 	m.nullP.Store(c.null)
 	defer c.close()
+	var said time.Time
 	for b := range blocks {
-		if err := m.runBlock(c, b, fn); err != nil {
+		steps := m.RefSteps()
+		if err := m.runBlock(c, b, len(blocks), fn); err != nil {
 			return err
+		}
+		if n := m.RefSteps(); n != steps && time.Since(said) > time.Minute {
+			said = time.Now()
+			log.Info("speaker reference moved against the microphones", "times", n)
 		}
 	}
 	if err := <-capErr; err != nil && ctx.Err() == nil {
@@ -521,11 +567,11 @@ func (m *Mic) Run(ctx context.Context, fn func([]int16)) error {
 // runBlock is one turn of Run's loop: the block through the chain (c.ref
 // filled from the array's loopback or the speaker mix), then on to the
 // tap, Level and fn, in that order.
-func (m *Mic) runBlock(c *chain, b block, fn func([]int16)) error {
+func (m *Mic) runBlock(c *chain, b block, waiting int, fn func([]int16)) error {
 	if b.ref != nil { // the array: the loopback of these very frames
 		copy(c.ref, b.ref)
 	} else {
-		m.takeRef(c.ref)
+		m.takeRef(c.ref, waiting)
 	}
 	filtering, err := c.step(b)
 	if err != nil {
@@ -703,6 +749,7 @@ func (m *Mic) capture(ctx context.Context, dev *alsa.Device, blocks chan<- block
 			select {
 			case blocks <- blk:
 			default:
+				m.dropRef(m.hop)
 				log.Warn("local mic: canceller behind, dropping a block")
 			}
 		}

@@ -52,7 +52,7 @@ func TestLevel(t *testing.T) {
 		if i >= blocks/2 {
 			blk.ref = blk.mono
 		}
-		if err := m.runBlock(c, blk, fn); err != nil {
+		if err := m.runBlock(c, blk, 0, fn); err != nil {
 			t.Fatal(err)
 		}
 	}

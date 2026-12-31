@@ -8,6 +8,10 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.21 (2026-12-31)
+
+The clock hears you better over its own music: the echo canceller's timing no longer slips.
+
 ## 1.9.20 (2026-12-31)
 
 The installer for the Smart Clock with Alexa can enlarge a /data volume that a rooting tool made too small.
