@@ -1050,3 +1050,11 @@ capture against the same one with the steps taken out (words heard of 48, a voic
 | "stop", 3 dB lower | 15.6 | 17.4 |
 
 The bursts of the section above are not from this: 10 to 18 per run as captured, 10 to 15 with the steps taken out.
+
+## The light sensor sees infrared (2026-12-31)
+
+On the Smart Clock with Alexa the ambient light went to 100 % when an IP camera next to the clock switched to
+night mode, which lights the room with infrared. The room is dark to the eye, but not to the clock: with "Follow the
+light sensor" on, the face goes to its full brightness, and whatever waits for a dark room doesn't happen. Point the
+camera's lamps away from the clock, or set the brightness by hand. The camera also sees the display's elements through
+the front, which looks transparent to infrared. The Essential has the same sensor chip behind another front; not tried there.
