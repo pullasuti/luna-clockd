@@ -33,6 +33,13 @@
 #	--yes         don't ask before installing, nor before restarting
 #	--no-start    don't restart anything at the end (a first install: clockd
 #	              starts at the next boot by itself)
+#	--recreate-data
+#	              make /data as large as the clock's flash allows, then install.
+#	              ERASES everything on /data (settings, clockd, the Alexa app's
+#	              data); a copy goes to build/ here first. For a clock whose
+#	              rooting tool made the volume too small; without the option
+#	              the script offers it when there is no room. USB cable only.
+#	              With --yes it doesn't ask
 #	--uninstall   remove the start at boot: the stock software comes back at
 #	              the next restart. Nothing else is touched: clockd's files,
 #	              settings, keys and wake word models stay in /data/local/clockd
@@ -52,7 +59,7 @@
 set -e
 S=$(cd "$(dirname "$0")" && pwd -P) # the real folder, as in release.sh
 SERIAL=${ADB_SERIAL:-}
-BUILD=1 START=1 YES= RELEASE= CHECK= UNINST= UNCHANGED=
+BUILD=1 START=1 YES= RELEASE= CHECK= UNINST= UNCHANGED= RECREATE=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-s) SERIAL=$2; shift 2 ;;
@@ -62,13 +69,15 @@ while [ $# -gt 0 ]; do
 	--no-start) START=; shift ;;
 	--yes) YES=1; shift ;;
 	--check) CHECK=1; shift ;;
+	--recreate-data) RECREATE=1; shift ;;
 	--uninstall) UNINST=1; shift ;;
 	-h|--help) sed -n "2,$(($(grep -n "^set -e" "$0" | cut -d: -f1) - 1))p" "$0"; exit 0 ;;
 	*) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
 	esac
 done
 [ -z "$CHECK" ] || BUILD= RELEASE=
-[ -z "$UNINST" ] || BUILD= RELEASE= START=
+[ -z "$UNINST" ] || BUILD= RELEASE= START= RECREATE=
+NOBUILD=; [ -n "$BUILD$RELEASE" ] || NOBUILD=1 # for the second run after /data was made again
 [ -z "$RELEASE" ] || [ -z "$BUILD" ] || { echo "--release and --build: one of them (a package is installed as it is)" >&2; exit 2; }
 
 if [ -n "$RELEASE" ]; then
@@ -254,6 +263,113 @@ if [ -n "$UNINST" ]; then
 	exit 0
 fi
 
+# ---- a /data volume that is too small ----
+# /data is a UBI volume ("data" on ubi1). The stock makes it as large as its
+# partition, about 190 MB; a rooting tool may have made it again with 16 MB,
+# and nothing can enlarge it: the running system's root lies on it, and UBI
+# resizes only a volume nobody uses. But the stock's own boot script
+# (/etc/datamount) formats the partition and makes a full-size volume when it
+# finds none named "data", before anything uses it. So the volume gets another
+# name (the kernel allows that while it is mounted) and the clock restarts.
+# A script of ours in /etc/init.d couldn't do it: that folder is on the volume.
+VOLS=$(on_clock 'cd /sys/class/ubi/ && echo "$(cat ubi1/total_eraseblocks) $(cat ubi1/eraseblock_size)" && for v in ubi1_*; do echo "$(cat $v/name) $(cat $v/reserved_ebs)"; done')
+VOL_MB= PART_MB= OTHERS=
+eval "$(printf '%s\n' "$VOLS" | awk '
+	NR == 1 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { total = $1; leb = $2; next }
+	leb && $1 == "data" && $2 ~ /^[0-9]+$/ { size = $2; next }
+	leb && $1 ~ /^[A-Za-z0-9_.-]+$/ { others = others " " $1 }
+	END { if (size) printf "VOL_MB=%d PART_MB=%d OTHERS=\"%s\"\n", size * leb / 1048576, total * leb / 1048576, others }')"
+# small: under half the partition
+small_volume() { [ -n "$VOL_MB" ] && [ $((VOL_MB * 2)) -lt "$PART_MB" ]; }
+
+boot_id() { on_clock "cat /proc/sys/kernel/random/boot_id" | tr -d '\n'; }
+# recreate_data: the copy, the new name, the restart, and the wait for the new
+# volume. Everything that can be checked is checked before the name changes.
+recreate_data() {
+	case "$(adb get-serialno 2>/dev/null)" in
+	*:*|*._adb*) echo "This needs the USB cable: the Wi-Fi settings are on /data too, so the clock would not come back over Wi-Fi. Nothing was changed."; exit 1 ;;
+	esac
+	if ! says_yes "grep -q 'ubimkvol /dev/ubi1 -m -N data' /rom/etc/datamount && grep -q datamount /rom/etc/init.d/S02overlayfs" || ! says_yes "command -v ubirename >/dev/null"; then
+		echo "This clock's own boot script is not the one this relies on: it might not make /data again. Nothing was changed."
+		exit 1
+	fi
+	step "Copying /data to this PC"
+	mkdir -p "$S/build"
+	COPY=$S/build/clock-data-$(date +%Y%m%d-%H%M%S).tar
+	on_clock "umask 077; cd /data/ && tar -cf /tmp/clockd-data.tar ." >/dev/null || true
+	(umask 077; : >"$COPY") # the settings and keys in it are private
+	SUM=$(on_clock "md5sum /tmp/clockd-data.tar" | cut -d' ' -f1)
+	adb pull /tmp/clockd-data.tar "$COPY" >/dev/null 2>&1 || true
+	adb shell "rm -f /tmp/clockd-data.tar" >/dev/null 2>&1 || true
+	if [ -z "$SUM" ] || [ "$(md5 "$COPY")" != "$SUM" ] || ! tar -tf "$COPY" >/dev/null 2>&1; then
+		rm -f "$COPY"
+		echo "The copy did not arrive whole. Nothing was changed on the clock; check the cable and try again."
+		exit 1
+	fi
+	chmod 600 "$COPY"
+	echo "  $COPY"
+
+	step "Making /data again"
+	OLDBOOT=$(boot_id)
+	[ -n "$OLDBOOT" ] || { echo "The clock doesn't answer. Nothing was changed."; exit 1; }
+	on_clock "sync; ubirename /dev/ubi1 data data-small; sync" >/dev/null || true
+	case "$(on_clock 'cat /sys/class/ubi/ubi1_*/name' | tr '\n' ' ')" in
+	*data-small*) ;;
+	*) echo "The volume could not be renamed. Nothing was changed on the clock; its /data is as it was."; exit 1 ;;
+	esac
+	echo "  The clock restarts and formats the partition. Leave it plugged in; this takes a minute or two."
+	adb shell "reboot" >/dev/null 2>&1 || adb reboot >/dev/null 2>&1 || true
+	i=0
+	while :; do
+		i=$((i + 1))
+		if [ $i -gt "${CLOCKD_REBOOT_TRIES:-100}" ]; then
+			echo "The clock did not come back over adb. Unplug its power, plug it in again and wait two minutes; /data is made"
+			echo "again at the next start if it wasn't yet. When 'adb devices' lists it, run this script again. If it stays away,"
+			echo "run the tool you rooted it with again. The copy of the old /data: $COPY"
+			exit 1
+		fi
+		sleep 3
+		NOW=$(boot_id) || NOW=
+		[ -n "$NOW" ] && [ "$NOW" != "$OLDBOOT" ] && says_yes "[ -d /data/local ] || [ -d /data/overlay ]" && break
+	done
+	NEW_KB=$(on_clock "df -k /data 2>/dev/null" | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4 }')
+	if [ -z "$NEW_KB" ] || [ "$NEW_KB" -lt "$NEED_KB" ]; then
+		echo "The clock is back, but /data has only $((${NEW_KB:-0} / 1024)) MB free. Nothing was installed."
+		echo "The copy of the old /data: $COPY"
+		exit 1
+	fi
+	echo "  /data has $((NEW_KB / 1024)) MB free now."
+	# from the start again: what was found above is no longer true
+	rm -rf "$PKGDIR"
+	set --
+	[ -z "$SERIAL" ] || set -- "$@" -s "$SERIAL"
+	[ -z "$RELEASE" ] || set -- "$@" --release "$RELEASE"
+	[ -z "$NOBUILD" ] || set -- "$@" --no-build
+	[ -n "$START" ] || set -- "$@" --no-start
+	[ -z "$YES" ] || set -- "$@" --yes
+	exec sh "$S/install-clock-alexa.sh" "$@"
+}
+# offer_recreate says what it does and what it costs, and asks
+offer_recreate() {
+	echo "The volume behind /data has $VOL_MB MB of the $PART_MB MB its partition has. A clock from the shop uses all of it;"
+	echo "some rooting tools make it smaller. The clock's own start-up can make it again at full size."
+	echo "That ERASES everything on /data: ${INSTALLED:+clockd with its settings, }the Wi-Fi settings and the Alexa app's data."
+	[ -z "$OTHERS" ] || echo "It also erases the other volumes in that partition:$OTHERS"
+	if [ -n "$CHECK" ]; then
+		echo "To do that, run this without --check${RECREATE:+ (with --recreate-data)}. Checked only (--check); nothing was changed on the clock."
+		exit 0
+	fi
+	if [ -z "$YES" ]; then
+		printf 'A copy goes to this PC first. Erase /data and make it larger? Type erase and press Enter: '
+		read -r ok || ok=
+		[ "$ok" = erase ] || { echo "Stopped. Nothing was changed on the clock."; exit 1; }
+	elif [ -z "$RECREATE" ]; then
+		echo "--yes alone does not erase anything: add --recreate-data for it. Nothing was installed."
+		exit 1
+	fi
+	recreate_data
+}
+
 # what an install needs on /data: the files once (the staging folder is in the
 # clock's RAM), a package's install its package beside what it changes
 NEED_KB=32768 # a build with every helper and model is about 25 MB
@@ -261,8 +377,14 @@ NEED_KB=32768 # a build with every helper and model is about 25 MB
 if [ -n "$FREE_KB" ] && [ "$FREE_KB" -lt "$NEED_KB" ]; then
 	echo
 	echo "Not enough room on /data: $((FREE_KB / 1024)) MB free, $((NEED_KB / 1024)) MB needed."
+	! small_volume || offer_recreate
 	echo "Remove wake word models you don't use (the clock's web page) or sound files, and run this again. Nothing was installed."
 	exit 1
+fi
+if [ -n "$RECREATE" ]; then
+	echo
+	if small_volume; then offer_recreate; fi
+	echo "--recreate-data is not needed: ${VOL_MB:+the volume behind /data has $VOL_MB of $PART_MB MB, and }there is room for the install."
 fi
 # an update through the installed clockd: it is installed, runs, and starts at
 # boot; anything else puts the files in place (install.sh)

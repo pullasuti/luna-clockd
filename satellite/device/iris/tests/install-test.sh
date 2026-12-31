@@ -46,7 +46,7 @@ sh)
 	if [ "$1" = -c ]; then
 		# /tmp first: the fake clock's own path may lie under /tmp (mktemp), and a
 		# later expression would map the already mapped text again
-		script=$(printf '%s' "$2" | sed -e "s|/tmp/|$R/tmp/|g" -e "s|/data/|$R/data/|g" -e "s|/etc/|$R/etc/|g" -e "s|/proc/|$R/proc/|g" -e "s|/sys/|$R/sys/|g")
+		script=$(printf '%s' "$2" | sed -e "s|/tmp/|$R/tmp/|g" -e "s|/data/|$R/data/|g" -e "s|/etc/|$R/etc/|g" -e "s|/proc/|$R/proc/|g" -e "s|/sys/|$R/sys/|g" -e "s|/proc$R/sys/|/proc/sys/|g" -e "s|/rom$R/|$R/rom/|g")
 		shift 2
 		exec /bin/sh -c "$script" "$@"
 	fi ;; # a script file: its path is mapped below, like any argument
@@ -68,14 +68,15 @@ id) exec cat "$R/../id.out" ;;
 df) exec cat "$R/../df.out" ;;
 ifconfig) exec cat "$R/../ifconfig.out" ;;
 sync) exit 0 ;;
-reboot) echo reboot >> "$R/../calls"; exit 0 ;;
+reboot) echo reboot >> "$R/../calls"; eval "${FAKE_REBOOT_HOOK:-true}"; exit 0 ;;
+ubirename) echo "ubirename $*" >> "$R/../calls"; [ -z "${FAKE_RENAME_FAILS:-}" ] && echo "$3" > "$R/sys/class/ubi/ubi1_0/name"; exit 0 ;;
 sleep) exec "$(real sleep)" 0.2 ;;
-md5sum|cat|wc|touch|rm|mv|cp|mkdir|chmod|ls|grep) exec "$(real "$n")" "$@" ;;
+md5sum|cat|wc|touch|rm|mv|cp|mkdir|chmod|ls|grep|tar) exec "$(real "$n")" "$@" ;;
 *) echo "fake: no $n" >&2; exit 127 ;;
 esac
 EOF
 chmod 755 "$T/bin/fake"
-for c in sh id df ifconfig sync reboot sleep md5sum cat wc touch rm mv cp mkdir chmod ls grep; do ln -s fake "$T/bin/$c"; done
+for c in sh id df ifconfig sync reboot sleep md5sum cat wc touch rm mv cp mkdir chmod ls grep tar ubirename; do ln -s fake "$T/bin/$c"; done
 
 # the fake adb: push copies into the fake clock (FAKE_PUSH_HOOK runs after a
 # push, for a file cut short), shell runs there
@@ -95,6 +96,8 @@ push)
 	mkdir -p "$R/$(dirname "$3")" && cp -r "$2" "$R/$3" || exit 1
 	eval "${FAKE_PUSH_HOOK:-true}"
 	;;
+pull) echo "pull $2" >> "$R/../calls"; cat "$R/$2" > "$3" && eval "${FAKE_PULL_HOOK:-true}" ;;
+get-serialno) echo "${SERIAL:-fakeclock}" ;;
 reboot) echo reboot >> "$R/../calls" ;;
 shell) shift; echo "shell $*" >> "$R/../calls"; exec env FAKE_ROOT="$R" PATH="$R/../bin:$PATH" CLOCKD_DIR="$R/data/local/clockd" CLOCKD_INITD="$R/etc/init.d" CLOCKD_TMP="$R/tmp" CLOCKD_FAKE=1 sh -c "$*" ;;
 *) echo "fake adb: $*" >&2; exit 2 ;;
@@ -178,6 +181,66 @@ setup; run --release "$T/clockd-1.10.0-none-cd4n342y.tar.gz" --yes
 ok "no such package" 'has "$T/out.log" "no such package" && unchanged'
 setup; rm "$T/device"; run --check
 ok "no clock over adb" 'has "$T/out.log" "No clock found over adb" && unchanged'
+
+# ---- a /data volume that is too small: made again by the stock's boot script ----
+
+# a 16 MB volume in a 196 MB partition, as a rooting tool makes it. $BK is
+# where the installer puts the copy of /data (the real build folder: cleaned).
+# The restart does what /etc/datamount does without a volume named data.
+BK=$SRC/build
+ls "$BK"/clock-data-*.tar > "$T/bk.before" 2>/dev/null
+copies() { ls "$BK"/clock-data-*.tar 2>/dev/null | grep -vxFf "$T/bk.before"; }
+setup_small() {
+	copies | while read -r f; do rm "$f"; done
+	setup
+	U=$FAKE/sys/class/ubi
+	mkdir -p "$U/ubi1" "$U/ubi1_0" "$FAKE/proc/sys/kernel/random" "$FAKE/rom/etc/init.d" "$FAKE/data/overlay"
+	echo 812 > "$U/ubi1/total_eraseblocks"; echo 253952 > "$U/ubi1/eraseblock_size"
+	echo data > "$U/ubi1_0/name"; echo 67 > "$U/ubi1_0/reserved_ebs"
+	echo boot-1 > "$FAKE/proc/sys/kernel/random/boot_id"
+	echo '  ubimkvol /dev/ubi1 -m -N data' > "$FAKE/rom/etc/datamount"
+	echo '  . /etc/datamount' > "$FAKE/rom/etc/init.d/S02overlayfs"
+	echo old > "$FAKE/data/old-setting"
+	printf 'Filesystem           1K-blocks      Used Available Use%% Mounted on\n/dev/ubi1_0              11878       200     11264   2%% /data\n' > "$T/df.out"
+}
+FAKE_REBOOT_HOOK='if [ "$(cat "$R/sys/class/ubi/ubi1_0/name")" != data ]; then
+	echo boot-2 > "$R/proc/sys/kernel/random/boot_id"; echo data > "$R/sys/class/ubi/ubi1_0/name"; echo 768 > "$R/sys/class/ubi/ubi1_0/reserved_ebs"
+	rm "$R/data/old-setting"
+	printf "Filesystem 1K-blocks Used Available Use%% Mounted on\n/dev/ubi1_0 180000 200 174080 1%% /data\n" > "$R/../df.out"
+fi'
+export FAKE_REBOOT_HOOK
+PK=$T/clockd-1.10.0-cd4n342y.tar.gz
+same() { unchanged && ! has "$T/calls" "^ubirename" && [ "$(cat "$U/ubi1_0/name")" = data ] && [ -f "$FAKE/data/old-setting" ] && [ -z "$(copies)" ]; }
+setup_small; run --release "$PK" --yes
+ok "small /data, --yes alone: explained, nothing erased" 'has "$T/out.log" "has 16 MB of the 196 MB" && has "$T/out.log" "add --recreate-data" && same'
+setup_small; run --release "$PK"
+ok "small /data, no answer: nothing erased" 'has "$T/out.log" "Type erase" && has "$T/out.log" "Stopped. Nothing was changed" && same'
+setup_small; ( cd "$T" && echo y | PATH="$T/bin:$PATH" sh "$SCRIPT" --release "$PK" ) > "$T/out.log" 2>&1
+ok "small /data, a y is not enough" 'has "$T/out.log" "Stopped. Nothing was changed" && same'
+setup_small; run --check --recreate-data
+ok "small /data, --check only looks" 'has "$T/out.log" "nothing was changed on the clock" && same'
+setup_small; SERIAL=192.0.2.10:5555 run --release "$PK" --yes --recreate-data
+ok "small /data over Wi-Fi: refused" 'has "$T/out.log" "needs the USB cable" && same'
+setup_small; echo other > "$FAKE/rom/etc/datamount"; run --release "$PK" --yes --recreate-data
+ok "another boot script: refused" 'has "$T/out.log" "not the one this relies on" && same'
+setup_small; FAKE_PULL_HOOK='echo cut > "$3"' run --release "$PK" --yes --recreate-data
+ok "a copy that arrives damaged: nothing erased" 'has "$T/out.log" "did not arrive whole" && same'
+setup_small; FAKE_RENAME_FAILS=1 run --release "$PK" --yes --recreate-data
+ok "the rename fails: said, no restart" 'has "$T/out.log" "could not be renamed" && ! has "$T/calls" "^reboot" && [ -f "$FAKE/data/old-setting" ]'
+setup_small; FAKE_REBOOT_HOOK=true CLOCKD_REBOOT_TRIES=1 run --release "$PK" --yes --recreate-data
+ok "the clock stays away: said, with where the copy is" 'has "$T/out.log" "did not come back" && has "$T/out.log" "clock-data-" && [ -n "$(copies)" ] && [ ! -e "$FAKE/data/local/clockd/clockd" ]'
+setup_small; mkdir "$U/ubi1_1"; echo spare > "$U/ubi1_1/name"; echo 9 > "$U/ubi1_1/reserved_ebs"
+run --release "$PK" --yes --recreate-data --no-start
+ok "small /data made again, then installed" 'has "$T/calls" "^ubirename .*/dev/ubi1 data data-small" && has "$T/out.log" "170 MB free now" && [ ! -e "$FAKE/data/old-setting" ] && [ -x "$FAKE/etc/init.d/S46clockd" ] && [ "$(cat "$FAKE/data/local/clockd/clockd")" = "new clockd 1.10.0" ]'
+ok "one restart, for the volume; --no-start is kept" '[ "$(grep -c "^reboot" "$T/calls")" = 1 ] && has "$T/out.log" "not started (--no-start)"'
+ok "the other volumes are named" 'has "$T/out.log" "other volumes in that partition: spare"'
+ok "the copy has the old files and is private" 'tar -xOf "$(copies)" ./old-setting | grep -qx old && [ -n "$(find "$(copies)" -perm 600)" ]'
+setup_small; ( cd "$T" && printf 'erase\ny\nn\n' | PATH="$T/bin:$PATH" sh "$SCRIPT" --release "$PK" ) > "$T/out.log" 2>&1
+ok "small /data, asked: erase, then the install's own question" 'has "$T/calls" "^ubirename" && has "$T/out.log" "Install on this clock?" && [ -x "$FAKE/etc/init.d/S46clockd" ]'
+setup_small; echo 740 > "$U/ubi1_0/reserved_ebs"; run --release "$PK" --yes --recreate-data
+ok "a full volume of normal size: not offered" 'has "$T/out.log" "Not enough room" && has "$T/out.log" "Remove wake word models" && same'
+setup_small; copies | while read -r f; do rm "$f"; done
+unset FAKE_REBOOT_HOOK
 
 # ---- --check: looks, changes nothing ----
 
