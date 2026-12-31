@@ -1053,8 +1053,9 @@ The bursts of the section above are not from this: 10 to 18 per run as captured,
 
 ## The light sensor sees infrared (2026-12-31)
 
-On the Smart Clock with Alexa the ambient light went to 100 % when an IP camera next to the clock switched to
-night mode, which lights the room with infrared. The room is dark to the eye, but not to the clock: with "Follow the
+On both models, the Essential and the one with Alexa, the ambient light went to 100 % when an IP camera in night
+mode, which lights the room with infrared, was next to the clock or pointed at it. The room is dark to the eye, but not to the clock: with "Follow the
 light sensor" on, the face goes to its full brightness, and whatever waits for a dark room doesn't happen. Point the
-camera's lamps away from the clock, or set the brightness by hand. The camera also sees the display's elements through
-the front, which looks transparent to infrared. The Essential has the same sensor chip behind another front; not tried there.
+camera's lamps away from the clock, or set the brightness by hand. On the Essential the sensor's count was
+about 310 then; all room lights on give about 270. The camera also sees the display's elements through the front of
+the model with Alexa, which looks transparent to infrared.
