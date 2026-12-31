@@ -1003,3 +1003,28 @@ The result doesn't depend on the folder or on the versions of the other tools (t
 can't use zig here. It asks the compiler for its settings with `-cpp`, which clang doesn't have, and then without
 naming the language; zig hands that call to clang with its own name for the CPU (`cortex_a53`), and clang
 refuses it.
+
+## False stop words: an echo near full scale (2026-12-31, clockd 1.9.19)
+
+The Smart Clock with Alexa stopped its own music now and then, as if someone had said "stop". The clips of
+those moments all look alike: what the echo canceller (WebRTC's AEC3) lets through is quiet, about -45 dB or
+less, then 0.2 to 0.3 s of music comes out at -8 to -18 dB, then it is quiet again. The stop word model takes such a
+burst for its word. The song doesn't have to say anything of the kind.
+
+Ten minutes of rock at 78 % volume, recorded with `GET /api/capture` (microphones, reference, output) and run
+through apmd on a PC, each setting from six starting points:
+
+| Into the canceller | Bursts per run | Stop words at 0.5, per run |
+|---|---|---|
+| as captured (-14 dBFS mean) | 27-36 | 1-4 |
+| 12 dB lower | 10-12 | 0 (none at 0.3 either) |
+| 20 dB lower | 4-8 | 0 |
+
+A louder reference instead, by the same 12 dB, didn't help, and neither did a longer filter. A recorded voice mixed into the
+microphone was heard about as often in every case (at the music's level 11 of 48 "okay nabu" as captured and 11 with
+12 dB less; "stop" 24 and 23). So this model's canceller now gets up to 12 dB less, as far as the automatic headroom has lowered the
+microphone gain already; in a quiet room nothing changes.
+
+Still open: the reference's delay is not steady there. In those ten minutes it went 26, 17, 77, 67, 56, 47 ms, in
+steps of about 10 ms down and one of 60 up. Bursts follow some of the steps, also with the lower level. The Essential
+wasn't measured for either.

@@ -35,17 +35,21 @@ func effectiveZone(cfgTZ, stateTZ string) string {
 }
 
 // initZone sets time.Local from the saved settings. Call first thing in main.
-func initZone(stateDir string) {
+func initZone(stateDir string) { time.Local, startZone = savedZone(stateDir) }
+
+// savedZone is the saved settings' zone and its name (UTC, "" with none).
+func savedZone(stateDir string) (*time.Location, string) {
 	cfgTZ := ""
 	if c, err := config.Load(filepath.Join(stateDir, "config.json")); err == nil {
 		cfgTZ = c.Get().Timezone
 	}
 	name := effectiveZone(cfgTZ, config.LoadState(filepath.Join(stateDir, "state.json")).Timezone)
-	time.Local = time.UTC
 	if name == "" {
-		return
+		return time.UTC, ""
 	}
-	if loc, err := timesync.LoadZone(name); err == nil {
-		time.Local, startZone = loc, name
+	loc, err := timesync.LoadZone(name)
+	if err != nil {
+		return time.UTC, ""
 	}
+	return loc, name
 }

@@ -70,6 +70,12 @@ type Mic struct {
 	// array's capture has its fixed pre-gain (arrayPreGainDB), so the level
 	// apmd gets is set here; what the null and the tap see stays as captured.
 	HelperGainDB float64
+	// LoudCutDB is how much less the helper gets while the speaker is loud
+	// at the microphones: as far as the automatic headroom has lowered the
+	// pre-gain, up to this many dB (0 = never). An echo near full scale made
+	// AEC3 let 0.2-0.3 s of it through now and then, which sounded like the
+	// stop word. In a quiet room the headroom is 0 and so is the cut.
+	LoudCutDB float64
 
 	// Level, when set, gets every block of Run before fn: the mono signal
 	// as the canceller gets it (after PreGainDB, and the two-mic null when
@@ -383,10 +389,14 @@ func (c *chain) step(b block) (filtering bool, err error) {
 		filtering = c.null.Stats().Active
 	}
 	if filtering && c.h != nil {
+		hin := c.hin
+		if cut := min(m.LoudCutDB, -m.HeadroomDB()); cut > 0 {
+			hin *= math.Pow(10, -cut/20)
+		}
 		for i := 0; i < hop; i++ {
 			v := blk[i]
-			if c.hin != 1 {
-				v = clip16(float64(v) * c.hin)
+			if hin != 1 {
+				v = clip16(float64(v) * hin)
 			}
 			binary.LittleEndian.PutUint16(c.io16[2*i:], uint16(v))
 			binary.LittleEndian.PutUint16(c.io16[2*(hop+i):], uint16(c.ref[i]))

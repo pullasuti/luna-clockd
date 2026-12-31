@@ -3,6 +3,7 @@ package localmic
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,6 +26,29 @@ func TestMicHelperGain(t *testing.T) {
 		want := clip16(2 * float64(l[i]))
 		if in[i] != l[i] || out[i] != want {
 			t.Fatalf("sample %d: in %d out %d, want %d %d", i, in[i], out[i], l[i], want)
+		}
+	}
+}
+
+// LoudCutDB follows the automatic headroom up to its limit, on the helper's
+// input only: the tap and the level see the microphone as captured.
+func TestMicLoudCut(t *testing.T) {
+	t.Setenv("LOCALMIC_FAKE_HELPER", "1")
+	l := make([]int16, 4*160)
+	for i := range l {
+		l[i] = int16(100 * (i%200 - 100))
+	}
+	for _, c := range []struct{ limit, headroom, cut float64 }{
+		{12, 0, 0}, {12, -5, 5}, {12, -20, 12}, {0, -20, 0},
+	} {
+		m := &Mic{Helper: os.Args[0], Always: true, LoudCutDB: c.limit}
+		m.setGain(math.Pow(10, c.headroom/20), 1)
+		in, _, out := replayOnce(t, m, l, l, make([]int16, len(l)))
+		for i := range out {
+			want := float64(l[i]) * math.Pow(10, -c.cut/20)
+			if in[i] != l[i] || math.Abs(float64(out[i])-want) > 1 {
+				t.Fatalf("limit %v, headroom %v, sample %d: in %d out %d, want %d %.0f", c.limit, c.headroom, i, in[i], out[i], l[i], want)
+			}
 		}
 	}
 }

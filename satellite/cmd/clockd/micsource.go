@@ -424,6 +424,11 @@ func (ms *micSource) localMic(src string) *localmic.Mic {
 			// same SoC and PDM block: not verified on this board; the
 			// open's error says what was asked and what it offered.
 			l.Device, l.HelperOptional = 1, true
+			// Its speaker is louder at the microphones than the Essential's.
+			// Ten minutes of recorded rock through apmd: 1 to 4 false stop
+			// words per run as captured, none 12 dB lower, and a voice over
+			// the music was heard as often (docs/notes.md, 2026-12-31).
+			l.LoudCutDB = 12
 			ms.pdmHelper(l)
 		}
 		// developer hook: extra apmd options (e.g. "--no-aec") from

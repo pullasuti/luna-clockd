@@ -181,6 +181,15 @@ func (r *setupRig) wpa() func(args ...string) (string, error) {
 	}
 }
 
+// settle gives the daemon's side time to follow: the script writes its line
+// before it is done, and on a slow machine a check right after waitHas was
+// too early. The caller checks the result itself.
+func (r *setupRig) settle(ok func() bool) {
+	for end := time.Now().Add(10 * time.Second); !ok() && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // The whole setup flow on the Smart Clock with Alexa, with the fake script
 // and the fake wpa_supplicant: with no network saved the hotspot opens by
 // itself (run through our busybox); the two volume buttons (Toggle) stop it
@@ -204,6 +213,7 @@ func TestIrisSetupFlow(t *testing.T) {
 	defer cancel()
 	go d.setup.run(ctx)
 	r.waitHas(t, "start LenovoClock-EEFF") // nothing saved: as soon as wpa_supplicant answers
+	r.settle(func() bool { return d.setup.Active() && r.up() })
 	if !d.setup.Active() || !r.up() {
 		t.Fatalf("the hotspot is not up: active %v, script says %q", d.setup.Active(), r.read(r.state))
 	}
@@ -217,11 +227,13 @@ func TestIrisSetupFlow(t *testing.T) {
 	// both volume buttons for 5 s: off; again: on
 	d.setup.Toggle()
 	r.waitHas(t, "stop")
+	r.settle(func() bool { return !d.setup.Active() && !r.up() })
 	if d.setup.Active() || r.up() {
 		t.Fatal("the hotspot is still up after the buttons")
 	}
 	d.setup.Toggle()
 	r.waitHas(t, "start LenovoClock-EEFF")
+	r.settle(func() bool { return d.setup.Active() && d.setup.Info()["reason"] == "button" })
 	if !d.setup.Active() || d.setup.Info()["reason"] != "button" {
 		t.Fatalf("the hotspot did not come back: %v", d.setup.Info())
 	}

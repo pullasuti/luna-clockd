@@ -187,15 +187,16 @@ func TestPDMSourceWithoutAPMD(t *testing.T) {
 	// the clock's device, no plain fallback
 	ms.d.board = board.Luna
 	l := ms.localMic("webrtc")
-	if l.Device != 0 || l.HelperOptional || l.Helper != filepath.Join(ms.aecDir, "apmd") || !l.Always || l.PreGainDB != 40 || l.PostGainDB != 0 {
+	if l.Device != 0 || l.HelperOptional || l.LoudCutDB != 0 || l.Helper != filepath.Join(ms.aecDir, "apmd") || !l.Always || l.PreGainDB != 40 || l.PostGainDB != 0 {
 		t.Errorf("the clock's webrtc source: device %d optional %v helper %q always %v pre %v post %v",
 			l.Device, l.HelperOptional, l.Helper, l.Always, l.PreGainDB, l.PostGainDB)
 	}
 }
 
 // With apmd in the aec directory the Smart Clock with Alexa runs the
-// Essential's webrtc source exactly (apmd on every block with its echo
-// canceller, +40 dB into it, no gain of ours), on its own pair. apmd that
+// Essential's webrtc source (apmd on every block with its echo canceller,
+// +40 dB into it, no gain of ours but the cut while the speaker is loud), on
+// its own pair. apmd that
 // does not start switches the pair to the plain capture for good, once, and
 // the apmd.args hook applies as on the clock.
 func TestPDMSourceAPMD(t *testing.T) {
@@ -206,7 +207,7 @@ func TestPDMSourceAPMD(t *testing.T) {
 	}
 	l := ms.localMic("webrtc")
 	if l.Helper != p || !l.Always || l.Args != nil || l.HelperGainDB != 0 || l.PostGainDB != 0 || l.AGCMaxDB != 0 ||
-		l.Model != "" || l.ErrLog == nil || l.Device != 1 || !l.HelperOptional || l.PreGainDB != 40 {
+		l.Model != "" || l.ErrLog == nil || l.Device != 1 || !l.HelperOptional || l.PreGainDB != 40 || l.LoudCutDB != 12 {
 		t.Fatalf("with apmd: %+v", l)
 	}
 	if strings.Contains(buf.String(), "without apmd") {
