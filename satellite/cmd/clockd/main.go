@@ -54,7 +54,7 @@ import (
 	"lenovo-satellite/internal/wifi"
 )
 
-const version = "1.9.17"
+const version = "1.9.18"
 
 type state int
 

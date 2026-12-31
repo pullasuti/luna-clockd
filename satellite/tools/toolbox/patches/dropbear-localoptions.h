@@ -1,9 +1,13 @@
 /* localoptions.h for the Lenovo clock build of dropbear (copied into the source
  * tree by tools/toolbox/build.sh). Key-only root logins, our paths, no extras. */
 
-/* No /etc/passwd on the clock: every getpwnam/getpwuid in dropbear goes through
- * these wrappers, which give root a built-in entry (home = our ssh dir, shell
- * /bin/sh). Root is the only account; logins are key-only. */
+/* Every getpwnam/getpwuid in dropbear goes through these wrappers, which give
+ * root a built-in entry (home = our ssh dir, shell /bin/sh). Root is the only
+ * account; logins are key-only. The Essential has no /etc/passwd. The Smart
+ * Clock with Alexa has one, and it must not be used: dropbear checks the
+ * directories from authorized_keys up to root's home, and with its /root that
+ * is all of them up to /, where the stock's /data and / are group writable
+ * and every key was refused. */
 #define CLOCK_BUILTIN_ROOT "/data/local/clockd/ssh"
 #include <pwd.h>
 #include <string.h>
@@ -20,12 +24,10 @@ static inline struct passwd *clock_root_pw(void) {
 	return &r;
 }
 static inline struct passwd *clock_getpwnam(const char *n) {
-	struct passwd *p = getpwnam(n);
-	return p ? p : (n && strcmp(n, "root") == 0 ? clock_root_pw() : NULL);
+	return n && strcmp(n, "root") == 0 ? clock_root_pw() : getpwnam(n);
 }
 static inline struct passwd *clock_getpwuid(uid_t u) {
-	struct passwd *p = getpwuid(u);
-	return p ? p : (u == 0 ? clock_root_pw() : NULL);
+	return u == 0 ? clock_root_pw() : getpwuid(u);
 }
 #define getpwnam clock_getpwnam
 #define getpwuid clock_getpwuid
