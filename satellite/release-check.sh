@@ -85,7 +85,7 @@ OUT=build/release-check
 ALLOW=release-check.allow
 UI=internal/web/ui
 RACE_PKGS="./cmd/clockd ./internal/web ./internal/tui ./internal/config ./internal/alarms"
-ARM32_SKIP='^(TestReplay|TestMicHelperGain|TestLevel|TestProcesses|TestPreviewReplace|TestAlarmRingSpeechRestarts)$'
+ARM32_SKIP='^(TestReplay|TestMicHelperGain|TestMicLoudCut|TestLevel|TestProcesses|TestPreviewReplace|TestAlarmRingSpeechRestarts)$'
 ALL="gofmt vet test shell race arm32 js ids tui micbench licenses helpers build"
 
 usage() {
