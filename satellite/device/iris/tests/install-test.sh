@@ -239,6 +239,9 @@ case "\$1" in -install) echo "installed clockd 1.9.6 -> 1.10.0 (clockd, run.sh);
 EOF
 	chmod 755 "$FAKE/data/local/clockd/clockd"
 }
+# clockd's folder is closed to the clock's other programs after a first install
+setup; run --release "$T/clockd-1.10.0-cd4n342y.tar.gz" --yes
+ok "clockd's folder is root's alone" '[ -x "$FAKE/data/local/clockd/clockd" ] && [ -n "$(find "$FAKE/data/local/clockd" -maxdepth 0 -perm 700)" ]'
 # a build on a running clock: put in place, then clockd restarted; no package is involved
 if [ -f "$SRC/build/clockd-arm64" ] && [ -f "$SRC/build/bin/busybox" ] && [ -f "$SRC/build/aec/apmd" ]; then
 	setup_installed; run --no-build --yes

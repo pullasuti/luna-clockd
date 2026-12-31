@@ -8,6 +8,10 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.17 (2026-12-31)
+
+The installer for the Smart Clock with Alexa keeps clockd's folder closed to the clock's other programs.
+
 ## 1.9.16 (2026-12-31)
 
 Web page: stepping a number with its arrows saves once at the end, not at every step.

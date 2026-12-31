@@ -12,6 +12,7 @@
 # Every file is written beside its place and renamed over it: a running
 # program keeps its old copy whole (run.sh reads itself whole before it runs).
 set -e
+umask 022 # adb shell's is 0: every program could write what is made here
 D=$(cd "$(dirname "$0")" && pwd)
 F=${CLOCKD_DIR:-/data/local/clockd}
 INITD=${CLOCKD_INITD:-/etc/init.d}
@@ -23,7 +24,10 @@ if [ "$ID" != axg_s420_v03 ]; then
 	echo "not a Lenovo Smart Clock with Alexa (board id: ${ID:-none read}): not installing"
 	exit 1
 fi
-mkdir -p "$F" "$INITD"
+mkdir -p "$F/bin" "$F/models" "$INITD"
+# root only, as on the Essential; also a folder made before with open rights
+chmod 700 "$F"
+chmod go-w "$F/bin" "$F/models"
 # a running clockd is replaced by restart.sh; a first install just puts it in place
 running=
 if [ -f "$F/clockd" ] && [ -f "$R/clockd.launcher" ] && kill -0 "$(cat "$R/clockd.launcher")" 2>/dev/null; then
