@@ -8,6 +8,10 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.16 (2026-12-31)
+
+Web page: stepping a number with its arrows saves once at the end, not at every step.
+
 ## 1.9.15 (2026-12-30)
 
 Music Assistant's volume stays as you set it when clockd or the clock restarts; it used to jump to 100 %.

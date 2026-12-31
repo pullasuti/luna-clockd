@@ -4165,7 +4165,7 @@ async function loadModels() {
 function wtRender() {
   const on = $('[name="voice.wake_custom"]').checked, saved = (cfg && cfg.voice.wake_thresholds) || {};
   setHidden($('#wt-list'), !on);
-  if (!on || (numTimer && $('#wt-list').contains(document.activeElement))) return; // (being stepped: see saveSoon)
+  if (!on || numTimer) return; // (being stepped: see saveSoon)
   // a word without its own value shows the default and is saved as none, so
   // a sensitivity change still moves it; Reset goes back to that
   put($('#wt-list'), wmodels.map(m => {
@@ -4438,7 +4438,8 @@ document.addEventListener('change', e => {
   if (t.name && t.name.startsWith('ha_api.')) { haForm(); return; }
   if (t.name === 'voice.wake_custom') wtRender();
   if (t.name || t.classList.contains('ww') || t.classList.contains('wt') || t.dataset.led || t.dataset.ledc) {
-    if (t.type === 'number' && t === document.activeElement) saveSoon(); else setDirty(true);
+    // (a number always: its arrows don't focus the field in every browser. On leaving it, focusout saves at once)
+    if (t.type === 'number') saveSoon(); else setDirty(true);
   }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.name && e.target.tagName === 'INPUT') e.target.blur(); });
