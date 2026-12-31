@@ -133,7 +133,8 @@ tar -xzOf "$TMP/out/$PKG" files/clockd | grep -q "GNU GENERAL PUBLIC LICENSE" ||
 grep -q "Mozilla Public License" "$TMP/out/$NOTICES" && grep -q "github.com/ygelfand/go-esphome-device" "$TMP/out/$NOTICES" ||
 	die "$NOTICES is incomplete"
 sh "$W/tools/release/third-party-sources.sh" "$V" "$TMP/out" >/dev/null || die "making $SRC failed"
-(cd "$TMP/out" && sha256sum $FILES) >"$TMP/out/SHA256SUMS"
+(cd "$TMP/out" && sha256sum "$PKG" "$PKG_ALEXA" "$SRC" "$NOTICES") >"$TMP/out/SHA256SUMS" # not itself
+(cd "$TMP/out" && sha256sum -c --quiet SHA256SUMS) || die "SHA256SUMS does not check out"
 if [ -n "$TAGGED" ] && [ -f "$OUT/SHA256SUMS" ]; then
 	cmp -s "$TMP/out/SHA256SUMS" "$OUT/SHA256SUMS" || die "v$V gave other files before: compare $OUT/SHA256SUMS"
 	echo "the same files as before"
