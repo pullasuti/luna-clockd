@@ -61,6 +61,16 @@ $SH "$T/f/run.sh" & sleep 0.5
 ok "use-bluetooth keeps it" '! grep -qE "bluetoothd|patchram|dbus" "$T/calls" && [ "$(cat "$T/rfkill/rfkill0/state")" = 1 ] && grep -qx "killall tonly_ota" "$T/calls"'
 teardown
 
+# the address: ours with our busybox, else the stock's dhcpcd goes on
+setup; clockd 'exec sleep 30'
+$SH "$T/f/run.sh" & sleep 0.5
+ok "no busybox of ours: dhcpcd stays" '! grep -q dhcpcd "$T/calls" && grep -qx "killall wifisvc" "$T/calls" && grep -qx "killall dnsmasq" "$T/calls"'
+teardown
+setup; clockd 'exec sleep 30'; printf '#!/bin/sh\n' > "$T/f/bin/busybox"; chmod 755 "$T/f/bin/busybox"
+$SH "$T/f/run.sh" & sleep 0.5
+ok "with it: dhcpcd stops" 'grep -qx "killall dhcpcd" "$T/calls"'
+teardown
+
 # the updater is the first program stopped; one supervisor only; stop ends both
 setup; clockd 'exec sleep 30'
 $SH "$T/f/run.sh" & sleep 0.5

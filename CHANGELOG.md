@@ -8,6 +8,16 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.22 (2026-12-31)
+
+Smart Clock with Alexa: a clock installed from source without the helper programs gets on Wi-Fi.
+
+- The installer says what such an install lacks (setup hotspot, SSH, echo canceller) and how to get it.
+- A weather entity set on the web page shows up in Home Assistant's dropdown at once, on every model. The dropdown
+  lists all weather entities only when the Home Assistant API is set up on the web page.
+
+Reported by a user.
+
 ## 1.9.21 (2026-12-31)
 
 The clock hears you better over its own music: the echo canceller's timing no longer slips.

@@ -285,6 +285,15 @@ else
 	echo "skip from source: no build/clockd-arm64 with the helpers on this PC"
 fi
 
+# the same without the helper programs: said before the question, and no hotspot promised at the end
+NH=$T/nohelpers; mkdir -p "$NH/build"
+for f in install-clock-alexa.sh device models licenses THIRD_PARTY_LICENSES tools cmd go.mod; do ln -s "$SRC/$f" "$NH/$f"; done
+ln -s "$SRC/../LICENSE" "$T/LICENSE"; echo built > "$NH/build/clockd-arm64"
+setup; : > "$T/ifconfig.out"
+( cd "$T" && PATH="$T/bin:$PATH" sh "$NH/install-clock-alexa.sh" --no-build --yes --no-start </dev/null ) > "$T/out.log" 2>&1
+ok "no helpers: says what is missing" 'has "$T/out.log" "helper programs are not built" && has "$T/out.log" "no setup hotspot" && [ -x "$FAKE/data/local/clockd/clockd" ]'
+ok "no helpers: the hotspot is not offered" 'has "$T/out.log" "over the USB cable" && ! has "$T/out.log" "join its setup Wi-Fi"'
+
 # ---- an update through the installed clockd ----
 
 # installed, running (a live process as the supervisor) and started at boot

@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -52,5 +53,32 @@ func TestWeatherHumidity(t *testing.T) {
 	w.onState("weather.home", "humidity", "50")
 	if v := w.view(); v.HasHumid {
 		t.Error("the Essential's face got a humidity")
+	}
+}
+
+// An entity set on the web page is among the Home Assistant dropdown's
+// options, or Home Assistant shows "unknown"; it reads them on a reconnect.
+func TestWeatherSavedOnThePage(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg, err := config.Load(filepath.Join(t.TempDir(), "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &weather{log: log, cfg: cfg}
+	w.entitySelect()
+	if !slices.Equal(w.opts, []string{noneOption}) {
+		t.Fatalf("nothing set: options %q", w.opts)
+	}
+	set := func(id string) bool {
+		if err := cfg.Update(func(c *config.Config) { c.WeatherEntity = id }); err != nil {
+			t.Fatal(err)
+		}
+		return w.saved()
+	}
+	if !set("weather.home") || !slices.Equal(w.opts, []string{noneOption, "weather.home"}) {
+		t.Fatalf("a new entity: options %q", w.opts)
+	}
+	if set("weather.home") || set("") {
+		t.Fatal("nothing new: no reconnect")
 	}
 }

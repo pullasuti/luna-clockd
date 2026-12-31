@@ -74,8 +74,13 @@ STOCK="tonly_ota avs_moniter.sh ffsd-check.sh SampleApp ffsd_test ledscreen ledm
 # background and would start them later. dbus runs only for them.  To keep the
 # stock's instead:  touch /data/local/clockd/use-bluetooth
 BLUETOOTH="S44bluetooth bluetoothd brcm_patchram_plus dbus-daemon"
+# Without our busybox (a build from source without the helper programs) there is
+# no udhcpc of ours: the stock's dhcpcd stays, or the clock would get no address.
 quiet() {
-	for p in $STOCK; do killall "$p" 2>/dev/null; done
+	for p in $STOCK; do
+		[ "$p" = dhcpcd ] && [ ! -x "$F/bin/busybox" ] && continue
+		killall "$p" 2>/dev/null
+	done
 	[ -e "$F/use-bluetooth" ] && return 0
 	for p in $BLUETOOTH; do killall "$p" 2>/dev/null; done
 }

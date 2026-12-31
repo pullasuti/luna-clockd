@@ -1055,11 +1055,19 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 	if !c.Voice.ShowExchange {
 		b.d.forgetExchange() // off: clockd keeps no texts at all (hero.go)
 	}
-	b.d.setLineOutChannels(c.LineOut.Channels == config.LineOutMono)  // the Dot's line out, live
-	b.d.applyBluetooth(c)                                             // starts/stops the BLE proxy; no-op when unchanged
-	b.d.dlna.apply(c.DLNA)                                            // DLNA server/renderer on or off
-	b.tk.checkZone()                                                  // a changed zone setting restarts clockd
-	b.d.wx.sel.Set(b.d.wx.option(strings.TrimSpace(c.WeatherEntity))) // the HA dropdown
+	b.d.setLineOutChannels(c.LineOut.Channels == config.LineOutMono) // the Dot's line out, live
+	b.d.applyBluetooth(c)                                            // starts/stops the BLE proxy; no-op when unchanged
+	b.d.dlna.apply(c.DLNA)                                           // DLNA server/renderer on or off
+	b.tk.checkZone()                                                 // a changed zone setting restarts clockd
+	if b.d.wx.saved() {                                              // the HA dropdown
+		b.d.mu.Lock()
+		idle := b.d.st == stIdle
+		b.d.mu.Unlock()
+		if idle && b.d.esp != nil {
+			b.d.log.Info("weather entity: not in the list yet, Home Assistant reconnects to read it")
+			b.d.esp.Reconnect()
+		}
+	}
 	b.d.syncSettings()
 	b.d.alarmProfilesChanged() // the "Alarm profile" dropdown and the music copies follow the saved profiles
 	b.d.updateLEDs()

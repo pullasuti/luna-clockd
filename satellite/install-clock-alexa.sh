@@ -403,6 +403,12 @@ if [ -n "$CHECK" ]; then
 	fi
 	exit 0
 fi
+if [ -z "$RELEASE" ] && { [ ! -x "$S/build/bin/busybox" ] || [ ! -x "$S/build/bin/iptables" ] || [ ! -x "$S/build/bin/dropbearmulti" ] || [ ! -x "$S/build/aec/apmd" ]; }; then
+	echo
+	echo "NOTE: the helper programs are not built on this PC (satellite/build/bin and build/aec), so this install"
+	echo "has no setup hotspot, no SSH and no echo canceller: the clock hears much worse while it plays."
+	echo "To get them, run satellite/tools/build-helpers.sh first (it needs zig 0.16.0; its --help says the rest)."
+fi
 echo
 if [ -z "$INSTALLED" ]; then
 	echo "This is a FIRST INSTALL: clockd replaces Alexa at boot, and the clock restarts at the end."
@@ -538,7 +544,7 @@ if [ -n "$IP" ]; then
 else
 	echo "$n. Put the clock on your Wi-Fi from its web page over the USB cable:"
 	echo "     adb${SERIAL:+ -s $SERIAL} forward tcp:8080 tcp:80   then   http://127.0.0.1:8080/"
-	if [ -f "$S/device/iris/setup-ap.sh" ]; then
+	if says_yes "[ -x /data/local/clockd/bin/busybox ]"; then # its DHCP server
 		echo "   or join its setup Wi-Fi \"$HOT\" from a phone once the clock is up, and open http://192.168.255.249/"
 	fi
 	echo "   After that the page is at $WEB"

@@ -62,6 +62,7 @@ type weather struct {
 	ha  *haapi.Manager  // lists the weather entities for its options
 
 	mu         sync.Mutex
+	opts       []string // the dropdown's options
 	conn       *esphome.Conn
 	subscribed string // entity the current connection is subscribed to
 	condition  string
@@ -80,9 +81,13 @@ const noneOption = "(none)"
 // entitySelect builds the config select, so the weather entity can be picked
 // from a dropdown in Home Assistant as well as in the web UI.
 func (w *weather) entitySelect() *esphome.Select {
+	w.opts = []string{noneOption}
+	if cur := w.option(w.entity()); cur != noneOption {
+		w.opts = append(w.opts, cur)
+	}
 	w.sel = &esphome.Select{
 		Base:    esphome.Base{ObjectID: "weather_entity", Name: "Weather entity", Category: esphome.CategoryConfig, Icon: "mdi:weather-partly-rainy"},
-		Options: []string{noneOption, w.entity()},
+		Options: slices.Clone(w.opts),
 		OnCommand: func(v string) {
 			if v == noneOption {
 				v = ""
@@ -122,11 +127,35 @@ func (w *weather) refreshOptions() {
 	for _, e := range list {
 		opts = append(opts, e.ID)
 	}
-	w.sel.SetOptions(opts)
-	if cur := w.option(w.entity()); cur != noneOption && !slices.Contains(opts, cur) {
+	if cur := w.option(w.entity()); !slices.Contains(opts, cur) {
 		opts = append(opts, cur) // a typed-in entity that HA doesn't list stays choosable
+	}
+	w.mu.Lock()
+	w.opts = opts
+	w.mu.Unlock()
+	w.sel.SetOptions(opts)
+}
+
+// saved: the entity was set on the web page. The dropdown shows it; true when
+// it was not among the options, and Home Assistant has to reconnect to read
+// them again (until then it shows "unknown"). Without the Home Assistant API
+// set up on the web page the options are only "(none)" and the entity set.
+func (w *weather) saved() (newOptions bool) {
+	if w.sel == nil {
+		return false
+	}
+	cur := w.option(w.entity())
+	w.mu.Lock()
+	if newOptions = !slices.Contains(w.opts, cur); newOptions {
+		w.opts = append(slices.Clone(w.opts), cur)
+	}
+	opts := w.opts
+	w.mu.Unlock()
+	if newOptions {
 		w.sel.SetOptions(opts)
 	}
+	w.sel.Set(cur)
+	return newOptions
 }
 
 func (w *weather) entity() string { return strings.TrimSpace(w.cfg.Get().WeatherEntity) }
