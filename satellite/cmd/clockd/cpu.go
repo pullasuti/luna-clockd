@@ -88,11 +88,12 @@ func parseStatLine(f []string) (total, idle uint64, ok bool) {
 }
 
 // cpuMeter is the CPU's busy share, measured between two readings of
-// /proc/stat (all cores together): 1 - idle jiffies / all jiffies. The Echo
-// Dot 2 reports it (cpu_busy in the status) because its load average counts
-// the audio and Wi-Fi drivers' uninterruptible kernel threads (6.9 on Dot #1
-// with the cores idle), which made the page's gauge read 345 %; the clock's
-// gauge stays the load average over its cores, as before.
+// /proc/stat (all cores together): 1 - idle jiffies / all jiffies. It is the
+// status's cpu_busy and the page's CPU gauge. The load average is no measure
+// of it: it counts kernel threads that wait uninterruptibly too, and each
+// device's drivers have their own (the Smart Clock with Alexa's vmap_thread
+// adds 1 all the time, so it showed twice the Essential's load at the same CPU
+// use; the Echo Dot 2's audio and Wi-Fi threads made it 6.9 with idle cores).
 type cpuMeter struct {
 	mu    sync.Mutex
 	total uint64 // the last reading
@@ -137,13 +138,8 @@ func (c *cpuMeter) use() float64 {
 	return float64(int(c.busy*10+0.5)) / 10
 }
 
-// startCPUMeter starts the CPU use meter where the status needs it: the Echo
-// Dot 2, whose load average is not CPU time (cpuMeter). Nil on the clock,
-// whose status has no cpu_busy and whose gauge stays the load average.
+// startCPUMeter starts the CPU use meter for the status (cpuMeter).
 func (d *daemon) startCPUMeter(ctx context.Context) *cpuMeter {
-	if !d.board.Headless() {
-		return nil
-	}
 	c := &cpuMeter{}
 	go c.run(ctx)
 	return c

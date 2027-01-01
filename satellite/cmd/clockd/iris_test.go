@@ -110,7 +110,7 @@ func TestIrisStatusAndEntities(t *testing.T) {
 	if w, ok := s["without"].([]string); !ok || !slices.Equal(w, []string{"usb", "nightlight"}) {
 		t.Errorf("without %v (%T)", s["without"], s["without"])
 	}
-	for _, k := range []string{"usb_title", "usb_drive", "radio_stick", "out_xruns", "audio_output", "cpu_busy", "night_light"} {
+	for _, k := range []string{"usb_title", "usb_drive", "radio_stick", "out_xruns", "audio_output", "night_light"} {
 		if _, has := s[k]; has {
 			t.Errorf("%s in the status", k)
 		}

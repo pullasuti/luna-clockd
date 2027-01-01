@@ -104,21 +104,15 @@ func TestCPUMeter(t *testing.T) {
 	}
 }
 
-// The meter exists for the Echo Dot 2 only: the clock's status has no
-// cpu_busy and its gauge stays the load average; the zero daemon is the
-// clock's.
+// Every device measures its CPU use: the load average counts other drivers'
+// waiting threads on each.
 func TestCPUMeterPerDevice(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if d := statusDaemon(t, board.Luna); d.startCPUMeter(ctx) != nil {
-		t.Error("the clock got a CPU meter")
-	}
-	if (&daemon{}).startCPUMeter(ctx) != nil {
-		t.Error("the zero daemon got a CPU meter")
-	}
-	d := statusDaemon(t, board.Biscuit)
-	if d.startCPUMeter(ctx) == nil {
-		t.Error("the Dot got no CPU meter")
+	for _, k := range []board.Kind{board.Luna, board.Iris, board.Biscuit} {
+		if statusDaemon(t, k).startCPUMeter(ctx) == nil {
+			t.Errorf("%v got no CPU meter", k)
+		}
 	}
 }
 

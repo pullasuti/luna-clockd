@@ -272,7 +272,7 @@ def status():
         # paused states of the hero, and action_button's start of it
         "now_playing": STATE["playing"] or ({"source": "url", "title": "Test answer", "detail": "", "paused": False, "on_clock": True} if os.environ.get("UIMOCK_NP") else {}),
         # the readings of 2026-12-05 (Dot #1, serial console): /proc/net/wireless 207 = -49 dBm, load 6.90
-        # with the cores idle (cpu_busy, only the Dot's status has it: cmd/clockd cpu.go), ch0 185 (a lit room)
+        # with the cores idle (cpu_busy is the measured use: cmd/clockd cpu.go), ch0 185 (a lit room)
         "cpu_cores": 2 if before else 4, "load": "6.90 6.94 6.94" if dot else "0.52 0.48 0.45",
         "wifi_dbm": (207 if before else -49) if dot else -55,
         "uptime": 86400.0, "mem_total_mb": 480, "mem_available_mb": 210, "clockd_rss_mb": 46,
@@ -312,8 +312,10 @@ def status():
         s.update({
             "soc_temp": 48.5, "night_light": 0, "usb_title": "", "usb_name": "", "usb_paused": False, "usb_track": 0,
             "usb_total": 0, "usb_elapsed": 0.0, "usb_duration": 0.0, "usb_shuffle": False, "usb_repeat": "off", "usb_drive": "",
-            "radio_stick": False,
+            "radio_stick": False, "cpu_busy": 12.3,
         })
+        if ALEXA:
+            s["load"] = "2.37 2.38 2.46"
     return s
 
 

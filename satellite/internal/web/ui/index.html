@@ -3256,9 +3256,9 @@ function renderDash(s) {
   ];
   put($('#d-services'), services.map(tile).join(''));
 
-  // device gauges + room. The clock's gauge is the load average over the cores, as before; a device
-  // whose load average is not CPU time (the Echo Dot 2's counts its audio and Wi-Fi drivers' kernel
-  // threads) reports cpu_busy, the measured use of all cores, and the load stays as the sub-text
+  // device gauges + room. CPU is cpu_busy, the measured use of all cores; the load average is only the
+  // sub-text: it counts drivers' waiting threads too, a different number of them on each device. An
+  // older clockd reports no cpu_busy: the load average over the cores then
   const load1 = parseFloat((s.load || '0').split(' ')[0]), cores = s.cpu_cores || 4;
   const busy = typeof s.cpu_busy === 'number';
   const cpu = busy ? s.cpu_busy : load1 / cores * 100;
@@ -3266,7 +3266,7 @@ function renderDash(s) {
   const temp = s.soc_temp || 0;
   const gauges = [
     ...(hasPart('soc_temp') ? [{name: 'Temperature', value: temp ? temp.toFixed(0) + ' °C' : '?', pct: (temp - 30) / 60 * 100, st: temp < 65 ? 'ok' : temp < 80 ? 'warn' : 'bad', sub: 'processor'}] : []),
-    {name: busy ? 'CPU' : 'Load', value: Math.round(cpu) + '%', pct: cpu, st: cpu < 70 ? 'ok' : cpu < 100 ? 'warn' : 'bad', sub: esc(s.load || '') },
+    {name: busy ? 'CPU' : 'Load', value: Math.round(cpu) + '%', pct: cpu, st: cpu < 70 ? 'ok' : cpu < 100 ? 'warn' : 'bad', sub: esc((busy && s.load ? 'load ' : '') + (s.load || '')) },
     {name: 'Memory', value: Math.round(memUsed) + '%', pct: memUsed, st: memUsed < 80 ? 'ok' : memUsed < 92 ? 'warn' : 'bad',
      sub: s.mem_available_mb + ' MB free · clockd ' + s.clockd_rss_mb + ' MB'},
     {name: 'Wi-Fi signal', value: sig ? sig + ' dBm' : '?', pct: sig ? (sig + 90) / 60 * 100 : 0, st: !sig ? 'bad' : sig >= -67 ? 'ok' : 'warn',

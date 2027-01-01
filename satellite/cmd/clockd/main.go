@@ -54,7 +54,7 @@ import (
 	"lenovo-satellite/internal/wifi"
 )
 
-const version = "1.9.38"
+const version = "1.9.39"
 
 type state int
 
@@ -151,7 +151,7 @@ type daemon struct {
 	bt                   *bluetoothCtl
 	micGain              micGain
 	amb                  *ambient
-	cpu                  *cpuMeter // the CPU use for the status (the Echo Dot 2; nil on the clock, cpu.go)
+	cpu                  *cpuMeter // the CPU use for the status (cpu.go)
 	night                *nightCtl
 	dnd                  *dndCtl
 	fw                   *firmware       // the Firmware update entity in Home Assistant
@@ -772,7 +772,7 @@ func main() {
 			TXT: func() []string { return []string{"path=" + sendspin.Path, "name=" + ssName} }})
 	}
 	d.freqs = newFreqStats()
-	d.cpu = d.startCPUMeter(ctx) // the Echo Dot 2: its load average is not CPU time (cpu.go)
+	d.cpu = d.startCPUMeter(ctx)
 	nw := newNetWatch(d)
 	go nw.run(ctx.Done())
 	d.peers = newPeers(*name)

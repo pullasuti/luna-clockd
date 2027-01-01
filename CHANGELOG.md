@@ -8,6 +8,12 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.39 (2027-01-01)
+
+The Status page's gauge shows the real CPU use on every model; the load it showed was twice as high on some clocks.
+
+- The load average counts waiting drivers as if they were work. It is still there, as the small text.
+
 ## 1.9.38 (2027-01-01)
 
 SSH accepts RSA keys: the web page took them, but every login with one was refused.

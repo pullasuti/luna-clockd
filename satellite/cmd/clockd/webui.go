@@ -578,9 +578,7 @@ func (b *webBackend) Status() map[string]any {
 		"cpu_cores":        cpuCount(),
 		"weather_age":      -1.0,
 	}
-	// the measured CPU use where the load average is not CPU time (the Echo
-	// Dot 2; cpu.go): the page's gauge shows it. The clock's status has no
-	// such key and its gauge stays the load average over the cores.
+	// the measured CPU use, for the page's gauge (cpu.go)
 	if d.cpu != nil {
 		s["cpu_busy"] = d.cpu.use()
 	}

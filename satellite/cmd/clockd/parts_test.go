@@ -109,14 +109,14 @@ func TestStatusParts(t *testing.T) {
 	}{{board.Luna, true}, {board.Biscuit, false}, {board.Donut, false}} {
 		whichUSB(t, c.socket, func() {
 			d := statusDaemon(t, c.kind)
-			ctx, cancel := context.WithCancel(context.Background()) // the Dot's CPU meter (cpu.go) runs until then
+			ctx, cancel := context.WithCancel(context.Background()) // the CPU meter (cpu.go) runs until then
 			defer cancel()
 			d.cpu = d.startCPUMeter(ctx)
 			d.buildPeripherals() // as main.go: the SoC temperature entity exists where there is a zone to read
 			b := &webBackend{d: d, tk: d.tk, usb: newUSBSock(t.TempDir(), d.log, nil)}
 			s := b.Status()
-			if _, has := s["cpu_busy"]; has != !c.socket {
-				t.Errorf("%v: cpu_busy in the status %v (the measured use: the Dot's, whose load average is not CPU time)", c.kind, has)
+			if _, has := s["cpu_busy"]; !has {
+				t.Errorf("%v: no cpu_busy in the status", c.kind)
 			}
 			if cores, _ := s["cpu_cores"].(int); cores < 1 {
 				t.Errorf("%v: cpu_cores %v", c.kind, s["cpu_cores"])
