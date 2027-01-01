@@ -25,7 +25,8 @@ for t in cc ar ranlib; do
 	chmod +x z$t
 done
 cd iptables-$V
-CC=$W/zcc AR=$W/zar RANLIB=$W/zranlib ./configure --host=aarch64-linux-musl \
+# no pkg-config: it finds this PC's libnfnetlink, and then a tool we don't need is built with it
+PKG_CONFIG=false CC=$W/zcc AR=$W/zar RANLIB=$W/zranlib ./configure --host=aarch64-linux-musl \
 	--disable-nftables --enable-static --disable-shared --disable-ipv6 --without-kernel \
 	--disable-libipq --disable-bpf-compiler --disable-nfsynproxy --disable-connlabel LDFLAGS="-static -s" >/dev/null
 make -j"$(nproc)" >/dev/null

@@ -117,7 +117,10 @@ bad=0
 for h in $HELPERS; do
 	f=$(file "$h"); t=$(date +%s)
 	if ! build "$h" >"$W/$h.log" 2>&1; then
-		echo "$h: FAILED, see $W/$h.log:"; tail -n 15 "$W/$h.log" | cut -c1-200; bad=1; continue
+		echo "$h: FAILED, see $W/$h.log:"
+		# the errors first: with parallel jobs the end of the log can be another file's warnings
+		grep -E -A 3 '(^|[^[:alnum:]_])(error|Error|ERROR|FAILED):|CMake Error|Killed' "$W/$h.log" | head -n 20 | cut -c1-300
+		echo "the end of the log:"; tail -n 15 "$W/$h.log" | cut -c1-200; bad=1; continue
 	fi
 	new=$(sha256sum "$f" | cut -c1-64)
 	if [ "$new" = "$(locked "$h" 2)" ]; then r=identical
