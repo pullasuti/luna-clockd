@@ -73,6 +73,8 @@ set(CMAKE_RANLIB $W/zbin/ranlib)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 # musl hides POSIX calls (clock_gettime) under -std=c99 unless asked
 set(CMAKE_C_FLAGS_INIT "-D_GNU_SOURCE")
+# on a PC with lld, cmake 3.31 and newer would link with --dependency-file: zig 0.16.0 crashes on it
+set(CMAKE_LINK_DEPENDS_USE_LINKER OFF)
 EOF
 # configured every time (2 s): an old workdir gets the options above
 cmake -S "$HERE" -B barm $COMMON -DCMAKE_TOOLCHAIN_FILE="$W/zig-aarch64.cmake" \
