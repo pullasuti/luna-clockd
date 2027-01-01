@@ -79,6 +79,15 @@ type Status struct {
 	SocTemp           float64     `json:"soc_temp"`
 	WifiDbm           *int        `json:"wifi_dbm"`
 	CpuCores          int         `json:"cpu_cores"`
+	Health            *Health     `json:"health"` // nil: an older clockd, or not checked yet
+}
+
+// Health is the device's own check: flash memory, storage, Wi-Fi chip.
+type Health struct {
+	State string `json:"state"` // ok, warn, bad
+	Items []struct {
+		Text string `json:"text"`
+	} `json:"items"`
 }
 
 // LastWake is the newest wake word detection or near miss.

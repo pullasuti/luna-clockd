@@ -265,6 +265,8 @@ Short answers; the details are in the [README](../README.md) and [DETAILS.md](..
 - Such a clock often also fails to boot now and then. The stock software may keep
   running for a while, but clockd can't be installed on it.
 - `install-clock.sh --check` runs only this check, before you decide to install.
+- From 1.10 clockd keeps checking: System › Device in the web UI shows the clock's health, and
+  Home Assistant has a "Problem" sensor for it.
 
 **The installer says the Wi-Fi isn't working.**
 - The clock's Wi-Fi chip didn't start, so the clock has no Wi-Fi interface. That is a

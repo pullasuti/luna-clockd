@@ -54,7 +54,7 @@ import (
 	"lenovo-satellite/internal/wifi"
 )
 
-const version = "1.9.29"
+const version = "1.9.30"
 
 type state int
 
@@ -216,6 +216,7 @@ type daemon struct {
 	// rescue: the Dot's rescue mode (clockd -rescue): web UI, SSH and the
 	// ring only, no audio, no API, no Home Assistant (rescue.go)
 	rescue   bool
+	health   *healthWatch // flash memory, storage, Wi-Fi chip (health.go)
 	stateDir string
 	name     string // device name ("lenovo-clock-1a2b")
 	friendly string
@@ -647,6 +648,8 @@ func main() {
 	// and the mDNS advertiser. Back to the vendor wpa_cli:
 	// touch /data/local/clockd/use-wpa_cli
 	go watchWifiChip(ctx, log)
+	d.health = newHealthWatch(d)
+	go d.health.run(ctx)
 	wm := wifi.New()
 	wm.Log = log
 	if _, err := os.Stat(filepath.Join(*stateDir, "use-wpa_cli")); err == nil {

@@ -8,6 +8,14 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.30 (2027-01-01)
+
+System > Device shows the clock's health: its flash memory, free storage and Wi-Fi chip, and an update that was undone.
+
+- Until now only the installer checked the flash memory, before an install.
+- When something is wrong, the Status page shows it too, and the terminal UI.
+- Home Assistant gets a "Problem" sensor for it, so an automation can send you a message.
+
 ## 1.9.29 (2027-01-01)
 
 The installer for the Smart Clock with Alexa can save your Wi-Fi and download the latest release, as the other one can.

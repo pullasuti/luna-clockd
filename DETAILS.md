@@ -178,6 +178,9 @@ over mDNS like any ESPHome device.
 - HA entities: mute, night light, LEDs, wake sound, no-speech beep, room sound level and
   sound events (both below), Restart / Restart clockd buttons, a firmware entity showing the
   version.
+- Health (from 1.10): System › Device shows the state of the flash memory, the free storage and
+  the Wi-Fi chip, and an update that was undone. The Status page shows it when something is wrong,
+  and Home Assistant has a "Problem" sensor for an automation of yours.
 
 **Sound events** (off by default): the clock recognises household sounds and tells Home
 Assistant, for automations. Switch it on under Audio › Microphone, or with the Sound events

@@ -724,6 +724,9 @@ func (b *webBackend) Status() map[string]any {
 		s["wifi_dbm"] = dbm
 	}
 	s["wifi_chip"] = wifiChipPresent()
+	if h := d.health.status(); h != nil {
+		s["health"] = h
+	}
 	// CPU governor and speed (start.sh sets "interactive"; stock is "performance")
 	cf := func(f string) string {
 		b, _ := os.ReadFile("/sys/devices/system/cpu/cpu0/cpufreq/" + f)

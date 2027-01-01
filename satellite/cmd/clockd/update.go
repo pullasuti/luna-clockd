@@ -328,7 +328,11 @@ func (b *webBackend) UpdateCancel() {
 	os.Remove(baseTarPath(b.dir))
 }
 
-func (b *webBackend) UpdateDismiss() error { return release.Dismiss(b.dir) }
+func (b *webBackend) UpdateDismiss() error {
+	err := release.Dismiss(b.dir)
+	b.d.health.check() // the undone update is no longer a problem
+	return err
+}
 
 func (b *webBackend) UpdateRevert() (map[string]any, error) {
 	b.updMu.Lock()

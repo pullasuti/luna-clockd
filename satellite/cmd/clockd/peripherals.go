@@ -39,6 +39,7 @@ type peripherals struct {
 	loginReq     *esphome.TextSensor // the waiting web login, for approving from HA
 	nextAlarm    *esphome.TextSensor // the next clock alarm (timestamp, "" = none)
 	alarmRinging *esphome.BinarySensor
+	problem      *esphome.BinarySensor // the device's health (health.go)
 	alarmStop    *esphome.Button
 	alarmSnooze  *esphome.Button
 	alarmsOff    *esphome.Switch // all alarms off (vacation); the list stays as it is
@@ -227,6 +228,8 @@ func (d *daemon) buildPeripherals() []esphome.Entity {
 		soundEv, soundSwitch := d.buildSoundEvents()
 		ents = append(ents, soundEv, soundSwitch)
 	}
+	p.problem = &esphome.BinarySensor{Base: esphome.Base{ObjectID: "problem", Name: "Problem", Category: esphome.CategoryDiagnostic}, DeviceClass: "problem"}
+	ents = append(ents, p.problem)
 	if d.board.Headless() {
 		// The Echo Dot 2 has no night light, no proximity channel and no
 		// thermal zone we know (parts.go): no entities for them, and the

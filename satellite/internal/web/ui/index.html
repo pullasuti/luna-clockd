@@ -706,6 +706,9 @@ label.tgl:has(input:focus-visible) { outline:2px solid var(--acc); outline-offse
 /* status line at the top of a card (e.g. Home Assistant API: in use / connected) */
 .ha-state { display:flex; flex-direction:column; gap:3px; margin:2px 0 10px; padding:10px 12px; border-radius:8px;
   background:color-mix(in srgb, var(--line) 40%, transparent); }
+.pill.warn { background:color-mix(in srgb, var(--warn) 18%, var(--card)); color:var(--warn); }
+.health-i { display:flex; gap:8px; align-items:flex-start; font-size:14px; margin:8px 0; } .health-i.go { cursor:pointer; }
+.health-i .ic { width:16px; height:16px; margin-top:2px; color:var(--warn); } .health-i.bad .ic { color:var(--bad); }
 .ha-state .pill { align-self:flex-start; font-size:14px; padding:2px 10px; }
 .ha-state .hint { margin:0; overflow-wrap:anywhere; }
 body[data-style=luna] .ha-state { border-radius:10px; background:var(--well); }
@@ -847,6 +850,8 @@ body[data-style=luna] .pill::before { content:""; width:7px; height:7px; border-
 body[data-style=luna] .pill.ok, body[data-style=luna] .pill.bad { background:none; color:var(--dim); }
 body[data-style=luna] .pill.ok::before { background:var(--dot, var(--lit)); box-shadow:var(--glow-s); }
 body[data-style=luna] .pill.bad { color:var(--fg); }
+body[data-style=luna] .pill.warn { background:none; color:var(--fg); }
+body[data-style=luna] .pill.warn::before { background:var(--dot, var(--lit)); box-shadow:var(--glow-s); animation:luna-blink 1.6s ease-in-out infinite; }
 body[data-style=luna] .pill.bad::before { background:var(--bad); box-shadow:none; animation:luna-sos 1.2s linear infinite; }
 /* hero chips: the icon is the light */
 body[data-style=luna] .chip, body[data-style=luna] .chip[class*=st-] { background:color-mix(in srgb, var(--fg) 6%, var(--card)); color:var(--fg); border-radius:10px; }
@@ -1921,6 +1926,8 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
   <section id="tab-system" hidden>
     <div class="grid">
       <div class="card" data-group="Device" data-icon="cpu"><h2>Device</h2>
+        <div class="ha-state" id="health" hidden><span class="pill" id="health-pill"></span><span class="hint" id="health-sub"></span></div>
+        <div id="health-items"></div>
         <div class="kv" id="st-sys2"></div>
         <label>Name</label>
         <input name="label" maxlength="32" placeholder="e.g. Living room" autocomplete="off">
@@ -3255,7 +3262,10 @@ function renderDash(s) {
            s.sunset ? `sunset ${s.sunset}, sunrise ${s.sunrise}` : null].filter(Boolean).join(' · ')};
   const up = {name: 'Uptime', icon: 'activity', st: 'info', go: 'system/device',
     text: dur(s.uptime) + ' · clockd ' + dur(s.clockd_uptime)};
-  putEach($('#d-device'), [...gauges.map(gauge), tile(room), tile(up)]);
+  const ill = s.health && s.health.items[0]; // the health shows here only when something is wrong
+  const hl = ill && {name: 'Health', icon: 'triangle-alert', st: s.health.state, go: 'system/device',
+    text: esc(ill.text) + (s.health.items.length > 1 ? ' (+' + (s.health.items.length - 1) + ')' : '')};
+  putEach($('#d-device'), [...(hl ? [tile(hl)] : []), ...gauges.map(gauge), tile(room), tile(up)]);
 
   // next steps (until done or dismissed)
   const steps = [];
@@ -3341,6 +3351,7 @@ async function loadStatus() {
         + s.cpu_freqs.map((f, i, a) => `<i style="width:${f.pct}%;background:${['color-mix(in srgb, var(--acc) 18%, var(--card))','var(--acc)','var(--warn)'][Math.min(2, Math.floor(i / Math.ceil(a.length / 3)))]}"></i>`).join('') + '</div>' : '') : '?'],
   ];
   kv($('#st-sys'), sys);
+  healthUI(s);
   kv($('#st-sys2'), [['Version', 'clockd ' + esc(s.version)], ...sys]);
   setText($('#keyhost'), (s.ip || [])[0] ? s.ip[0] + ' or ' + s.esphome_name + '.local' : s.esphome_name + '.local');
   kv($('#st-esphome'), [
@@ -5139,6 +5150,17 @@ loadAlarms(); loadSounds(); setInterval(() => { if (tab === 'alarms' && !alEdit)
 // ---- Home Assistant API ----
 // the API card's status line: in use and reachable / in use but failing / not set up
 // the Time card's status line: set (and from where) / approximate / not set
+// System > Device: what clockd's own check found (flash memory, storage, Wi-Fi chip, an undone update)
+function healthUI(s) {
+  const h = s.health; setHidden($('#health'), !h);
+  const items = h ? h.items : [], f = h && h.flash;
+  put($('#health-items'), items.map(i => `<div class="health-i ${i.state}${i.page ? ' go' : ''}"${i.page ? ` data-go="${esc(i.page)}" tabindex="0" role="link"` : ''}>${icon('triangle-alert')}<span>${esc(i.text)}</span></div>`).join(''));
+  if (!h) return;
+  setAttr($('#health-pill'), 'class', 'pill ' + h.state);
+  setText($('#health-pill'), {ok: 'Health: good', warn: 'Health: needs a look'}[h.state] || 'Health: problem');
+  setText($('#health-sub'), [f ? `Flash memory: ${f.bad || 'no'} bad block${f.bad === 1 ? '' : 's'}, ${f.spare} spare, blocks erased up to ${f.wear} times.` : '',
+    h.free_mb >= 0 ? h.free_mb + ' MB storage free.' : ''].filter(Boolean).join(' '));
+}
 function timeUI(s) {
   const p = $('#time-pill'); if (!p || s.time_set === undefined) return;
   let st = 'ok', txt = 'Set', sub = s.last_sync ? 'From ' + s.last_sync_source + ', ' + dur(s.last_sync_age) + ' ago' : '';

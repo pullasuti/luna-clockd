@@ -231,6 +231,16 @@ def ring_frame(now):
 
 
 # ---- the status: webui.go's keys ----
+# UIMOCK_HEALTH=warn or bad: a clock whose own check (health.go) found something
+HEALTH = {"state": "ok", "items": [], "flash": {"bad": 0, "spare": 40, "wear": 234, "failed_reads": 0}, "free_mb": 135}
+if KIND == "dot":
+    del HEALTH["flash"]
+if os.environ.get("UIMOCK_HEALTH"):
+    HEALTH["state"], HEALTH["free_mb"] = os.environ["UIMOCK_HEALTH"], 9
+    HEALTH["items"] = [{"state": "warn", "text": "The storage is nearly full: 9 MB free. An update may not fit; remove sounds or wake words you don't use."},
+                       {"state": "warn", "text": "The last update failed and was undone.", "page": "system/update"}]
+    if HEALTH["state"] == "bad":
+        HEALTH["items"].insert(0, {"state": "bad", "text": "The flash memory (data) lost data: 2 failed reads."})
 def status():
     now = time.time()
     st, segs = ring_frame(now)
@@ -271,6 +281,7 @@ def status():
         "board": WORDS["board"], "night_active": False, "dnd": False,
         "setup": {"available": True, "active": True, "reason": "no saved network", "hotspot": WORDS["hotspot"] + "-5E6F", "secured": True} if page == "setup" else None,
         "mic_source": "webrtc", "mic_source_error": "", "aec_filtering": True,
+        "health": HEALTH,
     }
     if ALEXA:
         s["without"] = ["usb", "nightlight"]

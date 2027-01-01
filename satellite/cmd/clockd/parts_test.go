@@ -57,7 +57,7 @@ func TestEntitiesPerDevice(t *testing.T) {
 	clockOrder := []string{"next_alarm", "alarm_ringing", "alarm_stop", "alarm_snooze", "alarms_off", "mic_muted", "buttons",
 		"night_light", "status_leds", "mute", "wake_sound", "no_speech_beep", "stop_word", "led_brightness", "web_login_request",
 		"approve_web_login", "restart", "restart_clockd", "soc_temperature", "wifi_signal", "wifi_network", "proximity", "wake_word",
-		"room_sound_level", "room_level", "sound", "sound_events"}
+		"room_sound_level", "room_level", "sound", "sound_events", "problem"}
 	for _, c := range []struct {
 		kind board.Kind
 		dot  bool

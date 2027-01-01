@@ -828,7 +828,15 @@ func (m *Model) deviceLines() []string {
 		}
 		parts = append(parts, tz)
 	}
+	if st.Health != nil && st.Health.State == "ok" {
+		parts = append(parts, "health good")
+	}
 	out = append(out, strings.Join(parts, " · "))
+	if st.Health != nil {
+		for _, i := range st.Health.Items {
+			out = append(out, i.Text)
+		}
+	}
 	return append(out, m.alarmText())
 }
 
