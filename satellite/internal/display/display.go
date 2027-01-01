@@ -56,6 +56,8 @@ var Icons = map[string]Icon{
 	"snow":    {4, 1 << 3}, // K4
 	"rain":    {4, 1 << 4}, // K5
 	"thunder": {4, 1 << 5}, // K6
+	// the Smart Clock with Alexa's house: the small digits are indoors; the Essential has no LED on this bit
+	"house": {4, 1 << 6},
 	// grid 5: weekdays, W1 = Sunday ... W7 = Saturday
 	"W1": {5, 1 << 0}, "W2": {5, 1 << 1}, "W3": {5, 1 << 2}, "W4": {5, 1 << 3},
 	"W5": {5, 1 << 4}, "W6": {5, 1 << 5}, "W7": {5, 1 << 6},

@@ -22,7 +22,10 @@
     "ha_lost_hint": "icon",
     "timer_on_face": true,
     "timer_tick": "minus",
-    "cloth": "red"
+    "cloth": "red",
+    "indoor": "outdoors",
+    "indoor_temp": "",
+    "indoor_humidity": ""
   },
   "voice": {
     "wake_sound": true,

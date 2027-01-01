@@ -1194,6 +1194,20 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
         <input name="weather_entity" placeholder="e.g. weather.home (empty = off)" style="margin-top:6px">
         <div class="hint" id="wxhint"></div>
         <div class="hint">Temperature (small digits) and condition icons come from Home Assistant; the clock never fetches weather itself.</div>
+        <div data-needs="iris">
+          <label for="wx-indoor">Small digits</label>
+          <select name="display.indoor" id="wx-indoor" data-seg><option value="outdoors">Outdoors</option><option value="alternate">Alternate</option><option value="indoors">Indoors</option></select>
+          <div class="hint" id="wx-indoor-hint"></div>
+          <div id="wx-indoor-rows">
+            <label>Indoor temperature sensor</label>
+            <select id="intempsel" hidden></select>
+            <input name="display.indoor_temp" placeholder="e.g. sensor.living_room_temperature (empty = none)" style="margin-top:6px">
+            <label>Indoor humidity sensor</label>
+            <select id="inhumsel" hidden></select>
+            <input name="display.indoor_humidity" placeholder="e.g. sensor.living_room_humidity (empty = none)" style="margin-top:6px">
+            <div class="hint" id="wx-indoor-now"></div>
+          </div>
+        </div>
       </div>
       <div class="card" data-group="Clock face" data-icon="message-square-text" data-needs="face"><h2>Text messages</h2>
         <label>Scroll speed (ms per step)</label>
@@ -2948,7 +2962,7 @@ const FACE_IRIS = (() => {
   lit(4, 0x08, line(cloud(257.2, 480.5) + flake(266, 504) + flake(283.8, 504), ' thin')); // snow
   lit(4, 0x10, line(cloud(188.6, 482.5) + 'M196.3 504.5l-2.8 3.2M208 504.5l-2.8 3.2M219.8 504.5l-2.8 3.2')); // rain
   lit(4, 0x20, line(cloud(188.6, 420) + 'M193 441.5l-1.5 2.6M221 441.5l-1.5 2.6') + '<path d="M208 428.5l-9.5 11.5h6.5l-3 9.5l12-13h-6.8l4.4-8z"/>'); // thunder
-  test(line('M441 434l15.5-16.4l15.5 16.4h-4.5v12.9h-22v-12.9z')); // house
+  lit(4, 0x40, line('M441 434l15.5-16.4l15.5 16.4h-4.5v12.9h-22v-12.9z')); // house: the small digits are indoors
   lit(2, 0x40, o(606.5, 469.4) + o(624.2, 487.2) + line('M627.6 472.6l-11.8 22.8', ' thin')); // %
   test(line('M645.5 485v4.4M649.2 482v10.6M652.9 485v5M656.6 479v17M660.3 482v11M664 479v17M667.7 484v8', ' hair') + '<text class="db" x="677" y="508" text-anchor="middle">dB</text>');
   [[216.5, 271.5, 'Sun'], [299, 362.5, 'Mon'], [390.5, 442.5, 'Tue'], [470.5, 535, 'Wed'], [562, 618.5, 'Thu'], [655.5, 692.5, 'Fri'], [735, 783, 'Sat']].forEach(([a, b, d], i) =>
@@ -3355,6 +3369,7 @@ async function loadStatus() {
   ];
   kv($('#st-sys'), sys);
   healthUI(s);
+  setText($('#wx-indoor-now'), s.indoors ? 'Indoors now: ' + s.indoors : 'No value from Home Assistant yet.');
   kv($('#st-sys2'), [['Version', 'clockd ' + esc(s.version)], ...sys]);
   setText($('#keyhost'), (s.ip || [])[0] ? s.ip[0] + ' or ' + s.esphome_name + '.local' : s.esphome_name + '.local');
   kv($('#st-esphome'), [
@@ -4635,25 +4650,39 @@ $('#cf-anim-play').onclick = async () => {
 };
 
 // ---- weather entity: dropdown when the HA API can list entities ----
-let wxEntities = null;
+let wxEntities = null, sensors = null; // sensors: for the indoor values, on the clock with the house symbol only
+const PICKS = [
+  ['#wxsel', 'weather_entity', () => wxEntities, 'None (no weather on the ' + NOUN + ')'],
+  ['#intempsel', 'display.indoor_temp', () => sensors && sensors.filter(e => e.class === 'temperature'), 'None'],
+  ['#inhumsel', 'display.indoor_humidity', () => sensors && sensors.filter(e => e.class === 'humidity'), 'None'],
+];
 function syncWx() {
-  const input = $('[name="weather_entity"]'), sel = $('#wxsel');
-  if (!wxEntities) { sel.hidden = true; input.hidden = false; return; }
-  const cur = input.value.trim();
-  const known = wxEntities.some(e => e.id === cur);
-  sel.innerHTML = '<option value="">None (no weather on the ' + NOUN + ')</option>' +
-    wxEntities.map(e => `<option value="${esc(e.id)}">${esc(e.name)} · ${esc(e.state)} (${esc(e.id)})</option>`).join('') +
-    '<option value="__other">Other (type an entity ID)…</option>';
-  sel.value = known || cur === '' ? cur : '__other';
-  sel.hidden = false;
-  input.hidden = sel.value !== '__other';
+  for (const [s, name, get, none] of PICKS) {
+    const input = $(`[name="${name}"]`), sel = $(s), list = get();
+    if (!list) { sel.hidden = true; input.hidden = false; continue; }
+    const cur = input.value.trim(), known = list.some(e => e.id === cur);
+    sel.innerHTML = `<option value="">${none}</option>` +
+      list.map(e => `<option value="${esc(e.id)}">${esc(e.name)} · ${esc(e.state)}${e.unit ? ' ' + esc(e.unit) : ''} (${esc(e.id)})</option>`).join('') +
+      '<option value="__other">Other (type an entity ID)…</option>';
+    sel.value = known || cur === '' ? cur : '__other';
+    sel.hidden = false;
+    input.hidden = sel.value !== '__other';
+  }
+  indoorUI();
 }
-$('#wxsel').onchange = e => {
-  const input = $('[name="weather_entity"]');
+for (const [s, name] of PICKS) $(s).onchange = e => {
+  const input = $(`[name="${name}"]`);
   if (e.target.value === '__other') { input.hidden = false; input.focus(); }
   else { input.value = e.target.value; input.hidden = true; }
   setDirty(true);
 };
+function indoorUI() {
+  const v = $('#wx-indoor').value;
+  setHidden($('#wx-indoor-rows'), v === 'outdoors');
+  setText($('#wx-indoor-hint'), {alternate: '20 seconds outdoors, then 10 seconds indoors with the house symbol lit. At night it stays outdoors.',
+    indoors: 'Always indoors, with the house symbol lit. The weather symbols stay.'}[v] || 'Temperature and humidity of the weather entity.');
+}
+$('#wx-indoor').addEventListener('change', indoorUI);
 
 // ---- alarms (the clock's own) ----
 // One list, one editor under it (like the status LEDs): a row shows the time,
@@ -5214,7 +5243,7 @@ async function loadHA() {
   $('#token').placeholder = haTok ? 'paste the new token' : 'paste the token';
   haForm();
   if (!h.configured && !$('#haurl').value.trim() && !haSearched) haFind();
-  wxEntities = null; $('#wxhint').textContent = '';
+  wxEntities = sensors = null; $('#wxhint').textContent = '';
   const url = (cfg && cfg.ha_api && cfg.ha_api.url) || '';
   if (!h.configured) {
     haState('', 'Not in use', !url && !h.token_set ? 'Step 1: its address, step 2: a token.' : !url ? 'Token stored; the address is missing.' : 'Address set; step 2: a token.');
@@ -5224,6 +5253,7 @@ async function loadHA() {
   try {
     const r = await api('/api/ha/entities?domain=weather');
     wxEntities = r.entities;
+    if (irisFace()) sensors = (await api('/api/ha/entities?domain=sensor')).entities;
     $('#tokbox-pill').textContent = 'Token stored · works';
     $('#addrbox-pill').textContent = 'Address set · works';
     haState('ok', 'In use · connected', r.entities.length + ' weather entit' + (r.entities.length === 1 ? 'y' : 'ies') + ' for the picker');

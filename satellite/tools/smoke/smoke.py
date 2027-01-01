@@ -323,6 +323,9 @@ PAGE_FIELDS = [
     ("display.ha_lost_hint", ["icon", "icon_blink", "small", "message", "off"]),
     ("display.scroll_ms", (80, 2000, 10)),
     ("weather_entity", "text"),
+    # the Smart Clock with Alexa's own (the other clocks keep them and do nothing with them)
+    ("display.cloth", ["red", "blue"]), ("display.indoor", ["outdoors", "alternate", "indoors"]),
+    ("display.indoor_temp", "text"), ("display.indoor_humidity", "text"),
     # Status LEDs (speaking style: the Echo Dot 2's ring, the Light ring card; the clock keeps the default)
     ("leds.brightness", (0, 100, 5)), ("leds.animate", BOOL), ("leds.speak_night_light", BOOL),
     ("leds.speak_style", ["steps", "dots", "voicebox", "column"]),

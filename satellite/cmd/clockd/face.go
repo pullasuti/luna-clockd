@@ -525,17 +525,19 @@ func (f *face) run(ctx context.Context) {
 			fr.Set("alarm", av.alarmIcon)
 		}
 		if f.wx != nil {
-			wv := f.wx.view()
-			if wv.Valid {
-				fr.Temperature(wv.Temp)
-				fr.Set("celsius", wv.Unit == "C")
-				fr.Set("fahrenheit", wv.Unit == "F")
+			wv, in := f.wx.view(), f.wx.indoors()
+			night := false
+			if f.nt != nil {
+				night, _ = f.nt.State()
 			}
-			if wv.HasHumid {
-				fr.Humidity(wv.Humid)
-			}
-			for _, ic := range wv.Icons {
+			for _, ic := range wv.Icons { // the weather's, whichever side the digits show
 				fr.Set(ic, true)
+			}
+			if showIndoors(c.Indoor, wv, in, night, now) {
+				putSmall(&fr, in)
+				fr.Set("house", true)
+			} else {
+				putSmall(&fr, wv)
 			}
 		}
 		if f.haDown != nil && f.haDown() {
@@ -551,6 +553,7 @@ func (f *face) run(ctx context.Context) {
 				fr.Set("fahrenheit", false)
 				fr.Small("--")
 				fr.NoHumidity()
+				fr.Set("house", false)
 			case "message":
 				if time.Since(f.lastLostMsg) > time.Minute {
 					f.lastLostMsg = time.Now()
@@ -686,6 +689,18 @@ func minutesUp(left time.Duration) int {
 	return min(int((left+time.Minute-1)/time.Minute), 199)
 }
 
+// putSmall writes a temperature and a humidity on the small digits.
+func putSmall(fr *display.Frame, v weatherView) {
+	if v.Valid {
+		fr.Temperature(v.Temp)
+		fr.Set("celsius", v.Unit == "C")
+		fr.Set("fahrenheit", v.Unit == "F")
+	}
+	if v.HasHumid {
+		fr.Humidity(v.Humid)
+	}
+}
+
 // putCountdown shows value on the small digits in place of the temperature,
 // the sign and unit icons off: minutes as Temperature writes them (1..199 with
 // the "1" LED), seconds plain on the two digits.
@@ -693,6 +708,9 @@ func putCountdown(fr *display.Frame, value int, secs bool) {
 	fr.Set("minus", false)
 	fr.Set("celsius", false)
 	fr.Set("fahrenheit", false)
+	if fr.A[5] == 0 { // no humidity beside it: nothing of the indoors is left to mark
+		fr.Set("house", false)
+	}
 	if secs {
 		fr.Set("hundred", false)
 		fr.Small(fmt.Sprintf("%2d", value))

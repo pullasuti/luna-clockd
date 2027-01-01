@@ -109,6 +109,7 @@ func checkDocumented(t *testing.T, c config.Config) {
 	rng("brightness", c.Display.Brightness, 1, 16)
 	rng("brightness minimum", c.Display.BrightnessMin, 1, 16)
 	oneof("connection-lost hint", c.Display.HALostHint, "off", "icon", "icon_blink", "small", "message")
+	oneof("small digits", c.Display.Indoor, config.IndoorOff, config.IndoorAlternate, config.IndoorOnly)
 	rng("LED brightness", c.LEDs.Brightness, 0, 100)
 	for _, col := range []string{c.LEDs.Listening, c.LEDs.Thinking, c.LEDs.Responding, c.LEDs.Muted, c.LEDs.Ringing} {
 		if !config.ValidColour(col) {

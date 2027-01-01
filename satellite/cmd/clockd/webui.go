@@ -696,6 +696,16 @@ func (b *webBackend) Status() map[string]any {
 	if wv.Valid {
 		s["weather_temp"] = fmt.Sprintf("%d °%s", wv.Temp, wv.Unit)
 	}
+	if in := d.wx.indoors(); in.Valid || in.HasHumid {
+		var l []string
+		if in.Valid {
+			l = append(l, fmt.Sprintf("%d °%s", in.Temp, in.Unit))
+		}
+		if in.HasHumid {
+			l = append(l, fmt.Sprintf("%d %%", in.Humid))
+		}
+		s["indoors"] = strings.Join(l, ", ")
+	}
 	if f := readFields("/proc/uptime"); len(f) > 0 {
 		s["uptime"], _ = strconv.ParseFloat(f[0], 64)
 	}
@@ -908,6 +918,15 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 	default:
 		return fmt.Errorf("unknown cloth colour %q", c.Display.Cloth)
 	}
+	switch c.Display.Indoor {
+	case config.IndoorOff, config.IndoorAlternate, config.IndoorOnly:
+	case "": // a page or a backup from before the setting
+		c.Display.Indoor = config.IndoorOff
+	default:
+		return fmt.Errorf("unknown choice for the small digits %q", c.Display.Indoor)
+	}
+	c.Display.IndoorTemp = strings.TrimSpace(c.Display.IndoorTemp)
+	c.Display.IndoorHumidity = strings.TrimSpace(c.Display.IndoorHumidity)
 	switch c.Display.TimerTick {
 	case "minus", "blink", "bar", "off":
 	default:
@@ -1074,7 +1093,8 @@ func (b *webBackend) ApplyConfig(c config.Config) error {
 	b.d.syncSettings()
 	b.d.alarmProfilesChanged() // the "Alarm profile" dropdown and the music copies follow the saved profiles
 	b.d.updateLEDs()
-	b.d.wx.subscribe()   // no-op unless the entity changed
+	b.d.wx.subscribe() // no-op unless the entity changed
+	b.d.wx.subscribeIndoors()
 	b.d.peerTXTChanged() // the clock picker's TXT records follow the label (peers.go): no-op unless they changed
 	return nil
 }

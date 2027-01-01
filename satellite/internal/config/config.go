@@ -796,7 +796,22 @@ type Display struct {
 	// Cloth is the colour of the Smart Clock with Alexa's cloth in the web
 	// UI's picture of it: "red" (default) or "blue". Other clocks ignore it.
 	Cloth string `json:"cloth"`
+	// Indoor is what the Smart Clock with Alexa's small digits show: one of
+	// "outdoors" (the weather entity's values, default), "alternate" or
+	// "indoors", these two with the house symbol lit for IndoorTemp and
+	// IndoorHumidity, Home Assistant sensors (either may be empty). Other
+	// clocks have no such symbol and ignore all three.
+	Indoor         string `json:"indoor"`
+	IndoorTemp     string `json:"indoor_temp"`
+	IndoorHumidity string `json:"indoor_humidity"`
 }
+
+// The choices of Display.Indoor.
+const (
+	IndoorOff       = "outdoors"
+	IndoorAlternate = "alternate"
+	IndoorOnly      = "indoors"
+)
 
 // The digit-change styles (Display.DigitAnim) as the settings offer them,
 // Off first: the clock's face shows them in this order (cmd/clockd/digitanim.go).
@@ -858,7 +873,7 @@ func Defaults() Config {
 		TimeSource:         TimeHomeAssistant,
 		NTPIntervalMinutes: 60,
 		WakeWords:          []string{"okay_nabu"},
-		Display:            Display{Enabled: true, Brightness: 10, Clock24h: true, ColonBlink: true, AutoBrightness: true, ScrollMs: 250, BrightnessMin: 1, Eyes: false, StartupAnimation: true, DigitAnim: DigitAnimOff, DigitAnimSpeed: DefaultAnimSpeed, HALostHint: "icon", TimerOnFace: true, TimerTick: "minus", Cloth: "red"},
+		Display:            Display{Enabled: true, Brightness: 10, Clock24h: true, ColonBlink: true, AutoBrightness: true, ScrollMs: 250, BrightnessMin: 1, Eyes: false, StartupAnimation: true, DigitAnim: DigitAnimOff, DigitAnimSpeed: DefaultAnimSpeed, HALostHint: "icon", TimerOnFace: true, TimerTick: "minus", Cloth: "red", Indoor: IndoorOff},
 		Voice:              Voice{WakeSound: true, NoSpeechBeep: true, WakeVote: true, StopWord: true, StopCutoff: DefaultStopCutoff, AlarmSound: "gentle", SnoozeMinutes: 10, AlarmRepeats: 2, AlarmSpeechEvery: DefaultAlarmSpeechEvery, AlarmProfiles: []AlarmProfile{}, WakeSensitivity: "slight", WakeEasierPlaying: true, StartupSound: "arpeggio", MicSource: "webrtc", AttemptClips: true, Shush: false, ShowExchange: true},
 		LEDs:               DefaultLEDs(),
 		Sendspin:           Sendspin{Enabled: true, ShowNowPlaying: true},

@@ -56,7 +56,7 @@ type weather struct {
 	log *slog.Logger
 	cfg *config.Store
 
-	humidity bool // the face has digits for it (the Smart Clock with Alexa): asked for only then
+	humidity bool // the face has digits for it, and the house symbol (the Smart Clock with Alexa): asked for only then
 
 	sel *esphome.Select // "Weather entity" dropdown on the Home Assistant device page
 	ha  *haapi.Manager  // lists the weather entities for its options
@@ -72,6 +72,18 @@ type weather struct {
 	humid      float64
 	hasHumid   bool
 	updated    time.Time
+
+	in indoorValues
+}
+
+// indoorValues are the two indoor sensors' (config.Display.IndoorTemp and
+// IndoorHumidity), as Home Assistant sends them.
+type indoorValues struct {
+	temp, humid       float64
+	hasTemp, hasHumid bool
+	unit              string
+	subTemp, subHumid string    // the sensors this connection is subscribed to
+	updated           time.Time // the last word of either
 }
 
 // noneOption stands for "no weather on the clock" in the Home Assistant
@@ -165,11 +177,14 @@ func (w *weather) Handle(ctx context.Context, c *esphome.Conn, msg proto.Message
 	case *api.SubscribeHomeAssistantStatesRequest:
 		w.mu.Lock()
 		w.conn, w.subscribed = c, ""
+		w.in.subTemp, w.in.subHumid = "", ""
 		w.mu.Unlock()
 		go w.refreshOptions() // each HA connection re-lists the entities
 		w.subscribe()
+		w.subscribeIndoors()
 	case *api.HomeAssistantStateResponse:
 		w.onState(m.GetEntityId(), m.GetAttribute(), m.GetState())
+		w.onIndoors(m.GetEntityId(), m.GetAttribute(), m.GetState())
 	}
 	return nil
 }
@@ -234,6 +249,114 @@ func (w *weather) onState(entity, attr, value string) {
 		w.humid, w.hasHumid = v, err == nil && v >= 0 && v <= 100
 	}
 	w.updated = time.Now()
+}
+
+// indoorSensors are the configured sensors; none on a clock without the house symbol.
+func (w *weather) indoorSensors() (temp, humid string) {
+	if !w.humidity {
+		return "", ""
+	}
+	c := w.cfg.Get().Display
+	return strings.TrimSpace(c.IndoorTemp), strings.TrimSpace(c.IndoorHumidity)
+}
+
+// subscribeIndoors asks Home Assistant for the indoor sensors, on connect and
+// when they change, as subscribe does for the weather.
+func (w *weather) subscribeIndoors() {
+	temp, humid := w.indoorSensors()
+	type ask struct{ entity, attr string }
+	var asks []ask
+	w.mu.Lock()
+	c := w.conn
+	if temp == "" {
+		w.in.hasTemp, w.in.subTemp = false, ""
+	} else if c != nil && temp != w.in.subTemp {
+		w.in.subTemp, w.in.hasTemp, w.in.unit = temp, false, ""
+		asks = append(asks, ask{temp, ""}, ask{temp, "unit_of_measurement"})
+	}
+	if humid == "" {
+		w.in.hasHumid, w.in.subHumid = false, ""
+	} else if c != nil && humid != w.in.subHumid {
+		w.in.subHumid, w.in.hasHumid = humid, false
+		asks = append(asks, ask{humid, ""})
+	}
+	w.mu.Unlock()
+	for _, a := range asks {
+		if err := c.Send(&api.SubscribeHomeAssistantStateResponse{EntityId: a.entity, Attribute: a.attr}); err != nil {
+			w.log.Warn("indoor sensor subscribe", "err", err)
+			return
+		}
+		if a.attr == "" {
+			w.log.Info("indoor sensor subscribed", "entity", a.entity)
+		}
+	}
+}
+
+// onIndoors takes a sensor's value; one that is no number ("unavailable") is none.
+func (w *weather) onIndoors(entity, attr, value string) {
+	temp, humid := w.indoorSensors()
+	if entity == "" || entity != temp && entity != humid {
+		return
+	}
+	v, err := strconv.ParseFloat(value, 64)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch attr {
+	case "":
+		if entity == temp {
+			w.in.temp, w.in.hasTemp = v, err == nil && v > -100 && v < 200 // not "nan" either
+		}
+		if entity == humid {
+			w.in.humid, w.in.hasHumid = v, err == nil && v >= 0 && v <= 100
+		}
+		w.in.updated = time.Now()
+	case "unit_of_measurement":
+		if entity == temp {
+			w.in.unit = value
+		}
+	}
+}
+
+// indoors is the indoor sensors' view: Valid, Temp and Unit, HasHumid and Humid.
+// Home Assistant sends a value only when it changes, and indoors that can take
+// long: while connected the last one stands, without a connection for 6 h.
+func (w *weather) indoors() weatherView {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	in := w.in
+	v := weatherView{Updated: in.updated}
+	if w.conn == nil && time.Since(in.updated) >= 6*time.Hour {
+		return v
+	}
+	if in.hasTemp {
+		v.Valid, v.Temp, v.Unit = true, int(math.Round(in.temp)), "C"
+		if strings.Contains(strings.ToUpper(in.unit), "F") {
+			v.Unit = "F"
+		}
+	}
+	if in.hasHumid {
+		v.HasHumid, v.Humid = true, int(math.Round(in.humid))
+	}
+	return v
+}
+
+// With "alternate" the small digits are outdoors for the first part of every
+// round, then indoors.
+const (
+	indoorRound    = 30 // seconds
+	indoorOutdoors = 20
+)
+
+// showIndoors: whether the small digits are the indoor sensors' now. A side
+// without a value is skipped; at night nothing changes on the face by itself.
+func showIndoors(mode string, out, in weatherView, night bool, now time.Time) bool {
+	switch {
+	case mode != config.IndoorAlternate && mode != config.IndoorOnly, !in.Valid && !in.HasHumid:
+		return false
+	case mode == config.IndoorOnly, !out.Valid && !out.HasHumid:
+		return true
+	}
+	return !night && now.Unix()%indoorRound >= indoorOutdoors
 }
 
 func (w *weather) view() weatherView {

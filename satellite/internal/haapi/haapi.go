@@ -37,6 +37,8 @@ type Entity struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	State string `json:"state"`
+	Class string `json:"class,omitempty"` // device_class: what a sensor measures
+	Unit  string `json:"unit,omitempty"`
 }
 
 // CertError means the server certificate is not trusted yet. Fingerprint is
@@ -317,7 +319,9 @@ func (m *Manager) Entities(ctx context.Context, domain string) ([]Entity, error)
 		if name == "" {
 			name = s.EntityID
 		}
-		list = append(list, Entity{ID: s.EntityID, Name: name, State: s.State})
+		class, _ := s.Attributes["device_class"].(string)
+		unit, _ := s.Attributes["unit_of_measurement"].(string)
+		list = append(list, Entity{ID: s.EntityID, Name: name, State: s.State, Class: class, Unit: unit})
 	}
 	sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
 	now = time.Now()

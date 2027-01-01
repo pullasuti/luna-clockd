@@ -8,6 +8,14 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.32 (2027-01-01)
+
+The Smart Clock with Alexa can show indoor temperature and humidity from Home Assistant, with its house symbol lit.
+
+- Display > Weather > Small digits: outdoors as before, alternating with indoors, or always indoors.
+- Alternating shows outdoors for 20 seconds, then indoors for 10; during the night schedule it stays outdoors.
+- The sensors are picked from a list when the Home Assistant API is set up, or typed in.
+
 ## 1.9.31 (2027-01-01)
 
 The clock's health on System > Device says how much is normal: each number has its scale, and a "?" explains it.

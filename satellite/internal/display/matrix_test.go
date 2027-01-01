@@ -48,8 +48,8 @@ func lit(dev *is31test.Chip) []byte {
 }
 
 // The table: 84 registers, each of the face's once, column by column from
-// row 6 down; three registers have no Frame bit yet (the house, dB and %
-// symbols: the face shows nothing there, only the test pattern lights them).
+// row 6 down; one register has no Frame bit (the dB symbol: the face
+// shows nothing there, only the test pattern lights it).
 func TestFaceRegsTable(t *testing.T) {
 	if len(FaceRegs) != 84 {
 		t.Fatalf("%d registers, want 84", len(FaceRegs))
@@ -76,8 +76,8 @@ func TestFaceRegsTable(t *testing.T) {
 			t.Errorf("%#02x: mask %#02x", r.Addr, r.Mask)
 		}
 	}
-	if !slices.Equal(noBit, []byte{0x3b, 0x0c}) {
-		t.Errorf("registers without a Frame bit % x, want 3b 0c (house, dB)", noBit)
+	if !slices.Equal(noBit, []byte{0x0c}) {
+		t.Errorf("registers without a Frame bit % x, want 0c (dB)", noBit)
 	}
 	// the dim registers: columns 5-8 and the minus and the "1"
 	var dim []byte
@@ -125,10 +125,9 @@ func TestFaceBitToRegister(t *testing.T) {
 			}
 		}
 	}
-	// the bits nothing lights: the mute (no such symbol on the chip), the status byte's and the weather byte's bit 6
-	// (grid 8 and 10); A[4] and A[5] (grid 4, 5) light the second small pair
-	if strings.Join(dark, ",") != "8-1,10-6" {
-		t.Errorf("bits without a register: %v, want grid 8 bit 1 (mute) and grid 10 bit 6", dark)
+	// the bit nothing lights: the mute (no such symbol on the chip); A[4] and A[5] (grid 4, 5) light the second small pair
+	if strings.Join(dark, ",") != "8-1" {
+		t.Errorf("bits without a register: %v, want grid 8 bit 1 (mute)", dark)
 	}
 }
 

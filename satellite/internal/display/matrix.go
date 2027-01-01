@@ -176,7 +176,7 @@ var iconRegs = []FaceReg{
 	{0x1a, "thunder", 10, 1 << 5, false}, {0x0a, "rain", 10, 1 << 4, false},
 	// column b: the weather row
 	{0x6b, "cloudy", 10, 1 << 1, false}, {0x5b, "sun", 10, 1 << 0, false},
-	{0x4b, "fog", 9, 1 << 5, false}, {0x3b, "house", -1, 0, false},
+	{0x4b, "fog", 9, 1 << 5, false}, {0x3b, "house", 10, 1 << 6, false},
 	{0x2b, "snow", 10, 1 << 3, false}, {0x1b, "wind", 10, 1 << 2, false},
 	{0x0b, "warning", 9, 1 << 6, false},
 	// column c: the temperature row
