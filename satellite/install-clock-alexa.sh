@@ -15,9 +15,8 @@
 # The clock must be rooted: adb has to work as root on it (uid 0). How adb
 # root is got is not this script's topic.
 #
-#	-s CLOCK      which clock, as adb names it: over Wi-Fi its address with
-#	              the port (192.0.2.10:5555, after adb connect 192.0.2.10:5555),
-#	              over USB the serial 'adb devices' shows. Needed only when
+#	-s CLOCK      which clock: the serial 'adb devices' shows (this clock has
+#	              adb over its USB port only, not over Wi-Fi). Needed only when
 #	              adb sees more than one device (default: $ADB_SERIAL, or the
 #	              only one)
 #	--wifi SSID   also save this Wi-Fi network on the clock. The password is
@@ -209,8 +208,7 @@ step() { printf '\n== %s\n' "$*"; }
 step "Looking for the clock"
 # the -s hint, with what adb sees (when several devices or the wrong one answered)
 which_clock() {
-	echo "Choose the clock with -s: over Wi-Fi its address and port (-s <clock address>:5555),"
-	echo "over USB its serial. adb sees these:"
+	echo "Choose the clock with -s and its serial. adb sees these:"
 	command adb devices -l </dev/null | sed -n '2,$p' | sed '/^$/d; s/^/  /'
 }
 if ! adb get-state >/dev/null 2>&1; then
@@ -220,7 +218,7 @@ if ! adb get-state >/dev/null 2>&1; then
 		exit 1
 	fi
 	echo "No clock found over adb${SERIAL:+ (looked for $SERIAL)}."
-	echo "Connect the clock with its USB cable, or over Wi-Fi with: adb connect <clock address>:5555"
+	echo "Connect the clock with a USB cable: this model has no adb over Wi-Fi."
 	echo "Then check that 'adb devices' lists it, and run this script again${SERIAL:+ (-s takes the name it shows there)}."
 	exit 1
 fi
