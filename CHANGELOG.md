@@ -8,6 +8,10 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.28 (2027-01-01)
+
+In the Clay red light theme, the dots of everything that works are green: in red they looked like errors.
+
 ## 1.9.27 (2027-01-01)
 
 On a phone, the web page's tab bar fits in one row again and no longer covers the end of a page.

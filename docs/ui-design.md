@@ -131,7 +131,7 @@ Status is shown like the clock's own lights, not as traffic lights:
 
 | Meaning | Look |
 |---|---|
-| Fine / connected / in use | lit white dot (light themes: accent dot) |
+| Fine / connected / in use | lit white dot (light themes: accent dot, or the theme's `dot` colour where the accent is red) |
 | Off / neutral / saved / experimental | hollow ring |
 | Needs a look (near miss, degraded) | white dot, slow blink |
 | Error (not connected, failed) | red dot (`--bad`), emergency flash: a fast double flash with an expanding halo every 1.2 s. The only colour, so it stands out |

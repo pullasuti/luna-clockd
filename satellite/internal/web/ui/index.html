@@ -40,7 +40,7 @@ const THEMES = {
   // the cloth colours of the Smart Clock with Alexa (its picture's --c0 to --c3)
   clay_red:   {label: 'Clay red',        scheme: 'dark',  bg: '#191413', card: '#231c1a', line: '#3b2f2c', fg: '#f0e6e2', dim: '#b09c96', acc: '#d98b76', accfg: '#1f1311', ok: '#9dbf8a', bad: '#ff4060', warn: '#f0c36a', input: '#130f0e', code: '#100c0b'},
   misty_blue: {label: 'Misty blue',      scheme: 'dark',  bg: '#14191c', card: '#1c2327', line: '#2e383e', fg: '#e6ecef', dim: '#95a4ac', acc: '#9bb9c6', accfg: '#10181c', ok: '#8cc5a2', bad: '#ff6b6b', warn: '#f0c674', input: '#0f1316', code: '#0c1012'},
-  clay_light: {label: 'Clay red light',  scheme: 'light', bg: '#f6efec', card: '#fffaf8', line: '#e4d5cf', fg: '#37241f', dim: '#775f58', acc: '#a34a36', accfg: '#ffffff', ok: '#4a7a3a', bad: '#c4003c', warn: '#94600a', input: '#fbf5f2', code: '#efe4df'},
+  clay_light: {label: 'Clay red light',  scheme: 'light', bg: '#f6efec', card: '#fffaf8', line: '#e4d5cf', fg: '#37241f', dim: '#775f58', acc: '#a34a36', accfg: '#ffffff', ok: '#4a7a3a', bad: '#c4003c', warn: '#94600a', input: '#fbf5f2', code: '#efe4df', dot: '#4a7a3a'},
   misty_light: {label: 'Misty blue light', scheme: 'light', bg: '#eef2f4', card: '#fbfcfd', line: '#d3dce0', fg: '#1f2b31', dim: '#566870', acc: '#46697a', accfg: '#ffffff', ok: '#2f7a55', bad: '#c62f3b', warn: '#8f6208', input: '#f5f8f9', code: '#e3eaed'},
 };
 const darkMQ = matchMedia('(prefers-color-scheme: light)');
@@ -51,6 +51,7 @@ function applyTheme(name) {
   for (const [k, v] of Object.entries(t)) if (!['label', 'scheme', 'font', 'glow'].includes(k)) r.setProperty('--' + k, v);
   r.setProperty('--font', t.font || 'system-ui, sans-serif');
   r.setProperty('--glow', t.glow || 'none');
+  if (!t.dot) r.removeProperty('--dot'); // the "fine" dots' own colour, where a red accent would read as an error
   r.setProperty('color-scheme', t.scheme);
   document.documentElement.dataset.scheme = t.scheme;
   // the page colour from the very first frame, before the stylesheet and <body>
@@ -844,7 +845,7 @@ body[data-style=luna] input[type=range]::-moz-range-thumb { width:14px; height:1
 body[data-style=luna] .pill { display:inline-flex; align-items:center; gap:6px; padding:0; background:none; color:var(--dim); font-size:12px; letter-spacing:.03em; }
 body[data-style=luna] .pill::before { content:""; width:7px; height:7px; border-radius:50%; flex:none; box-shadow:inset 0 0 0 1.5px var(--led-ring); }
 body[data-style=luna] .pill.ok, body[data-style=luna] .pill.bad { background:none; color:var(--dim); }
-body[data-style=luna] .pill.ok::before { background:var(--lit); box-shadow:var(--glow-s); }
+body[data-style=luna] .pill.ok::before { background:var(--dot, var(--lit)); box-shadow:var(--glow-s); }
 body[data-style=luna] .pill.bad { color:var(--fg); }
 body[data-style=luna] .pill.bad::before { background:var(--bad); box-shadow:none; animation:luna-sos 1.2s linear infinite; }
 /* hero chips: the icon is the light */
@@ -860,8 +861,8 @@ body[data-style=luna] .tile-ic, body[data-style=luna] .tile-ic[class*=st-] { bac
 html[data-scheme=light] body[data-style=luna] .tile-ic { box-shadow:none; color:var(--dim); }
 body[data-style=luna] .tile:not(.gauge) .tile-txt { flex:1; }
 body[data-style=luna] .tile-name .dot { margin-left:auto; background:transparent; box-shadow:inset 0 0 0 1.5px var(--led-ring); }
-body[data-style=luna] .dot.st-ok { background:var(--lit); box-shadow:var(--glow-s); }
-body[data-style=luna] .dot.st-warn { background:var(--lit); box-shadow:var(--glow-s); animation:luna-blink 1.6s ease-in-out infinite; }
+body[data-style=luna] .dot.st-ok { background:var(--dot, var(--lit)); box-shadow:var(--glow-s); }
+body[data-style=luna] .dot.st-warn { background:var(--dot, var(--lit)); box-shadow:var(--glow-s); animation:luna-blink 1.6s ease-in-out infinite; }
 body[data-style=luna] .dot.st-bad { background:var(--bad); box-shadow:none; animation:luna-sos 1.2s linear infinite; }
 body[data-style=luna] .tile:has(.dot.st-bad) { border-color:color-mix(in srgb, var(--bad) 40%, var(--line)); }
 /* gauge rings = a dial of 20 LED ticks (gauge() draws .dial in Luna) */
