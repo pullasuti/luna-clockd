@@ -49,7 +49,8 @@ static inline struct passwd *clock_getpwuid(uid_t u) {
 #define RSA_PRIV_FILENAME "/data/local/clockd/ssh/dropbear_rsa_host_key"
 #define ECDSA_PRIV_FILENAME "/data/local/clockd/ssh/dropbear_ecdsa_host_key"
 #define ED25519_PRIV_FILENAME "/data/local/clockd/ssh/dropbear_ed25519_host_key"
-#define DROPBEAR_RSA 0
+/* on, or RSA login keys are refused too: it is one switch for both */
+#define DROPBEAR_RSA 1
 #define DROPBEAR_DSS 0
 #define DROPBEAR_PIDFILE "/tmp/dropbear.pid"
 

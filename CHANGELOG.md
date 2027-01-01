@@ -8,6 +8,16 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.38 (2027-01-01)
+
+SSH accepts RSA keys: the web page took them, but every login with one was refused.
+
+- RSA keys need at least 2048 bits. Ed25519 and ECDSA keys work as before.
+- An update that brings a new SSH server starts it at once; the old one used to run on until the clock was restarted.
+  Who is logged in over SSH stays logged in.
+
+Reported by a user.
+
 ## 1.9.24 (2027-01-01)
 
 The picture of the Smart Clock with Alexa has softer lower corners: the case tapers below the display, as the real one does.

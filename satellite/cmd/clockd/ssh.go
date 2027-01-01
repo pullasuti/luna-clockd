@@ -54,6 +54,7 @@ type sshPlaces struct {
 	serveDir string
 	pidFile  string // the server's pid file (-P)
 	exe      string // what /proc/<pid>/exe ends in
+	packaged bool   // the program comes with clockd's packages: an update can replace it (outdated)
 }
 
 // clockSSH is our dropbear, as start.sh runs it: host keys made on first
@@ -66,6 +67,8 @@ func clockSSH(dir string) sshPlaces {
 		keysDir: ssh,
 		pidFile: sshPidFile,
 		exe:     "dropbearmulti",
+
+		packaged: true,
 	}
 }
 
@@ -285,6 +288,36 @@ func isServer(exe, name string) bool {
 
 func (s *sshCtl) running() bool { return s.pid() != 0 }
 
+// outdated: the server still runs from a program that an update has replaced
+// since. It would go on like that until the device restarts.
+func (s *sshCtl) outdated() bool {
+	p := s.pid()
+	if p == 0 || !s.places().packaged {
+		return false
+	}
+	runs, err := os.Stat(fmt.Sprintf("/proc/%d/exe", p)) // the file itself, also when it is deleted
+	if err != nil {
+		return false
+	}
+	have, err := os.Stat(s.binary())
+	return err == nil && !os.SameFile(runs, have)
+}
+
+// stop ends the server. Who is logged in stays: each login is a process of its own.
+func (s *sshCtl) stop() error {
+	if p := s.pid(); p != 0 {
+		syscall.Kill(p, syscall.SIGTERM)
+	}
+	for range 20 {
+		if !s.running() {
+			os.Remove(s.places().pidFile)
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("dropbear did not stop")
+}
+
 func (s *sshCtl) enabled() bool {
 	_, err := os.Stat(s.offPath())
 	return err != nil
@@ -295,10 +328,16 @@ func (s *sshCtl) available() bool {
 	return err == nil
 }
 
-// sync starts or stops dropbear to match the setting and the keys.
+// sync starts or stops dropbear to match the setting and the keys, and
+// restarts one that an update has replaced.
 func (s *sshCtl) sync() error {
 	keys, _ := s.readKeys()
 	want := s.enabled() && len(keys) > 0 && s.available()
+	if want && s.outdated() {
+		if err := s.stop(); err != nil {
+			return err
+		}
+	}
 	switch {
 	case want && !s.running():
 		// as start.sh: host keys made on first start, root only by key
@@ -321,17 +360,7 @@ func (s *sshCtl) sync() error {
 		}
 		return errors.New("dropbear did not start")
 	case !want && s.running():
-		if p := s.pid(); p != 0 {
-			syscall.Kill(p, syscall.SIGTERM)
-		}
-		for range 20 {
-			if !s.running() {
-				os.Remove(s.places().pidFile)
-				return nil
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		return errors.New("dropbear did not stop")
+		return s.stop()
 	}
 	return nil
 }
