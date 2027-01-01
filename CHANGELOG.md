@@ -8,6 +8,13 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.31 (2027-01-01)
+
+The clock's health on System > Device says how much is normal: each number has its scale, and a "?" explains it.
+
+- Wear is a share of what the flash chip is rated for, spare blocks are "of 40", storage is "of 171 MB".
+- "Heavily worn" now means 80 % of the rated life, here and in the installers; it was 17 %.
+
 ## 1.9.30 (2027-01-01)
 
 System > Device shows the clock's health: its flash memory, free storage and Wi-Fi chip, and an update that was undone.

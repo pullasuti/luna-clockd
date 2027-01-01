@@ -146,7 +146,7 @@ flash_verdict() {
 		if (!done) { print "ok not checked (the clock did not answer)"; exit }
 		if (ne) { print "stop the kernel log has flash errors:"; for (i = 1; i <= ne && i <= 5; i++) print "stop   " e[i] }
 		if (nw) { print "warn the kernel log has flash warnings:"; for (i = 1; i <= nw && i <= 5; i++) print "warn   " w[i] }
-		if (wear >= 10000) print "warn heavily worn: some blocks were erased " wear " times"
+		if (wear >= 48000) print "warn heavily worn: some blocks were erased " wear " times (rated for about 60000)"
 		printf "ok %s bad blocks, blocks erased up to %d times\n", bad ? bad : "no", wear
 	}'
 }

@@ -22,11 +22,12 @@ import (
 // to the flash or elsewhere.
 
 const (
-	healthEvery   = 10 * time.Minute // the kernel's log is a ring: often enough that errors are seen before they drop out
-	healthFreeMB  = 16               // less free storage than this: an update may not fit
-	healthWear    = 10000            // erases of the most-used block (the installers' limit)
-	healthSpares  = 10               // spare blocks left, once there are bad ones
-	healthLogKeep = 3                // kernel log lines shown
+	healthEvery   = 10 * time.Minute    // the kernel's log is a ring: often enough that errors are seen before they drop out
+	healthFreeMB  = 16                  // less free storage than this: an update may not fit
+	healthLife    = 60000               // erases a block is rated for: Macronix MX30LF4G28AD; the other chip, Micron MT29F4G08ABAFA, 100,000
+	healthWear    = healthLife * 8 / 10 // erases of the most-used block: worn (the installers' limit)
+	healthSpares  = 10                  // spare blocks left, once there are bad ones
+	healthLogKeep = 3                   // kernel log lines shown
 )
 
 // Where the kernel tells it; variables for the tests.
@@ -35,7 +36,7 @@ var (
 	healthMTD    = "/sys/class/mtd"
 	healthMounts = "/proc/mounts"
 	healthKlog   = readKlog
-	healthFree   = release.FreeBytes
+	healthFree   = storage
 )
 
 // healthItem is one thing that is wrong. State is "bad" (act on it) or "warn".
@@ -49,18 +50,21 @@ type healthItem struct {
 // (the Echo Dots' eMMC looks after itself).
 type flashInfo struct {
 	Bad    int `json:"bad"`
-	Spare  int `json:"spare"` // of the partition with the fewest
-	Wear   int `json:"wear"`  // the most erases of any block
+	Spare  int `json:"spare"`  // spare blocks left, of the partition with the fewest
+	Spares int `json:"spares"` // what that partition had of them: 40, the most bad blocks the chips' makers allow
+	Wear   int `json:"wear"`   // the most erases of any block
+	Life   int `json:"life"`   // the erases a block is rated for
 	Failed int `json:"failed_reads"`
 }
 
 // health is what the status carries. State: "ok", "warn" or "bad", the worst of
 // the items.
 type health struct {
-	State  string       `json:"state"`
-	Items  []healthItem `json:"items"`
-	Flash  *flashInfo   `json:"flash,omitempty"`
-	FreeMB int          `json:"free_mb"` // storage for clockd's files and updates; -1: not known
+	State   string       `json:"state"`
+	Items   []healthItem `json:"items"`
+	Flash   *flashInfo   `json:"flash,omitempty"`
+	FreeMB  int          `json:"free_mb"` // storage for clockd's files and updates; -1: not known
+	TotalMB int          `json:"total_mb"`
 }
 
 type healthWatch struct {
@@ -71,6 +75,15 @@ type healthWatch struct {
 	// flash errors seen in the kernel's log since clockd started, which may have
 	// dropped out of it since
 	logBad, logWarn []string
+}
+
+// storage is the free and the whole size of dir's file system, in bytes.
+func storage(dir string) (free, total int64, err error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, 0, err
+	}
+	return int64(st.Bavail) * int64(st.Bsize), int64(st.Blocks) * int64(st.Bsize), nil
 }
 
 func readKlog() string {
@@ -159,19 +172,22 @@ func flashHealth() (*flashInfo, []healthItem) {
 		spare, _ := sysInt(filepath.Join(dev, "reserved_for_bad"))
 		wear, _ := sysInt(filepath.Join(dev, "max_ec"))
 		if fi == nil {
-			fi = &flashInfo{Spare: spare}
+			fi = &flashInfo{Spare: spare, Spares: n + spare, Life: healthLife}
 		}
 		fi.Bad += n
-		fi.Spare, fi.Wear = min(fi.Spare, spare), max(fi.Wear, wear)
+		fi.Wear = max(fi.Wear, wear)
+		if spare < fi.Spare {
+			fi.Spare, fi.Spares = spare, n+spare
+		}
 		part := partName(dev)
 		if ro, _ := sysInt(filepath.Join(dev, "ro_mode")); ro == 1 {
 			bad("The flash memory (%s) has switched to read-only after a failed write.", part)
 		}
 		switch {
 		case n > 0 && spare == 0:
-			bad("The flash memory (%s) has %d bad blocks and no spare ones left.", part, n)
+			bad("The flash memory (%s) has no spare blocks left: %d have failed, and the next one loses data.", part, n)
 		case n > 0 && spare < healthSpares:
-			items = append(items, healthItem{State: "warn", Text: fmt.Sprintf("The flash memory (%s) has %d bad blocks and only %d spare ones left.", part, n, spare)})
+			items = append(items, healthItem{State: "warn", Text: fmt.Sprintf("The flash memory (%s) has only %d of its %d spare blocks left.", part, spare, n+spare)})
 		}
 	}
 	if fi == nil {
@@ -186,7 +202,7 @@ func flashHealth() (*flashInfo, []healthItem) {
 		}
 	}
 	if fi.Wear >= healthWear {
-		items = append(items, healthItem{State: "warn", Text: fmt.Sprintf("The flash memory is heavily worn: some blocks were erased %d times.", fi.Wear)})
+		items = append(items, healthItem{State: "warn", Text: fmt.Sprintf("The flash memory is near the end of its rated life: some blocks were erased %d times of about %d.", fi.Wear, fi.Life)})
 	}
 	return fi, items
 }
@@ -239,8 +255,8 @@ func (h *healthWatch) check() {
 	if !wifiChipPresent() && time.Since(h.at) > wifiChipWait { // it may take that long after a start
 		add("bad", "", "The Wi-Fi chip was not found: a hardware fault.")
 	}
-	if n, err := healthFree(h.d.stateDir); err == nil {
-		c.FreeMB = int(n >> 20)
+	if n, all, err := healthFree(h.d.stateDir); err == nil {
+		c.FreeMB, c.TotalMB = int(n>>20), int(all>>20)
 		if c.FreeMB < healthFreeMB {
 			add("warn", "", fmt.Sprintf("The storage is nearly full: %d MB free. An update may not fit; remove sounds or wake words you don't use.", c.FreeMB))
 		}

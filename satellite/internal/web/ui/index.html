@@ -1928,6 +1928,9 @@ body[data-glow=off] #clock .s7 .on, body[data-glow=off] .dial rect.on, body[data
       <div class="card" data-group="Device" data-icon="cpu"><h2>Device</h2>
         <div class="ha-state" id="health" hidden><span class="pill" id="health-pill"></span><span class="hint" id="health-sub"></span></div>
         <div id="health-items"></div>
+        <div class="kv" id="health-kv"></div>
+        <div class="hint" id="health-more" style="margin:6px 0 14px">What these mean <span class="q" role="button" tabindex="0" aria-label="More about this" aria-expanded="false">?</span></div>
+        <div class="hint set-help" hidden><span id="health-flash">The storage is a flash chip, divided into small blocks. A block wears a little each time it is erased and written again, and the chip's makers rate it for about <span id="health-life"></span> times; the most used block here has had <span id="health-wear"></span>.<br><br>A block that fails is replaced by a spare one, and nothing is lost. A few failed blocks are normal, some chips have them from the factory. The [[noun]] warns you when fewer than 10 spares are left.<br><br></span>The storage holds settings, wake words, sounds and updates. Below 16 MB free, an update may not fit.</div>
         <div class="kv" id="st-sys2"></div>
         <label>Name</label>
         <input name="label" maxlength="32" placeholder="e.g. Living room" autocomplete="off">
@@ -5152,14 +5155,23 @@ loadAlarms(); loadSounds(); setInterval(() => { if (tab === 'alarms' && !alEdit)
 // the Time card's status line: set (and from where) / approximate / not set
 // System > Device: what clockd's own check found (flash memory, storage, Wi-Fi chip, an undone update)
 function healthUI(s) {
-  const h = s.health; setHidden($('#health'), !h);
+  const h = s.health; for (const i of ['#health', '#health-kv', '#health-more']) setHidden($(i), !h);
   const items = h ? h.items : [], f = h && h.flash;
   put($('#health-items'), items.map(i => `<div class="health-i ${i.state}${i.page ? ' go' : ''}"${i.page ? ` data-go="${esc(i.page)}" tabindex="0" role="link"` : ''}>${icon('triangle-alert')}<span>${esc(i.text)}</span></div>`).join(''));
   if (!h) return;
   setAttr($('#health-pill'), 'class', 'pill ' + h.state);
   setText($('#health-pill'), {ok: 'Health: good', warn: 'Health: needs a look'}[h.state] || 'Health: problem');
-  setText($('#health-sub'), [f ? `Flash memory: ${f.bad || 'no'} bad block${f.bad === 1 ? '' : 's'}, ${f.spare} spare, blocks erased up to ${f.wear} times.` : '',
-    h.free_mb >= 0 ? h.free_mb + ' MB storage free.' : ''].filter(Boolean).join(' '));
+  setText($('#health-sub'), items.length ? '' : 'Nothing needs your attention.');
+  // each number against its scale: a count alone says nothing. Every bar shows what is used up
+  const bar = (pct, st) => `<span class="fbar"><i style="width:${Math.max(2, Math.min(100, pct)).toFixed(0)}%;background:var(--${st ? 'bad' : 'acc'})"></i></span>`;
+  const worn = f ? f.wear / f.life * 100 : 0, used = h.total_mb - h.free_mb;
+  kv($('#health-kv'), [
+    ...(f ? [['Flash wear', (worn < 1 ? 'under 1' : Math.round(worn)) + ' % of its rated life' + bar(worn, worn >= 80)],
+      ['Spare blocks', f.spare === f.spares ? `all ${f.spares} left` : `${f.spare} of ${f.spares} left` + bar((f.spares - f.spare) / f.spares * 100, f.spare < 10)]] : []),
+    ...(h.free_mb >= 0 ? [['Storage', `${h.free_mb} MB free of ${h.total_mb} MB` + bar(used / h.total_mb * 100, h.free_mb < 16)]] : []),
+  ]);
+  setHidden($('#health-flash'), !f);
+  if (f) { setText($('#health-life'), f.life.toLocaleString('en')); setText($('#health-wear'), f.wear.toLocaleString('en')); }
 }
 function timeUI(s) {
   const p = $('#time-pill'); if (!p || s.time_set === undefined) return;

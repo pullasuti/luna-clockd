@@ -232,13 +232,15 @@ def ring_frame(now):
 
 # ---- the status: webui.go's keys ----
 # UIMOCK_HEALTH=warn or bad: a clock whose own check (health.go) found something
-HEALTH = {"state": "ok", "items": [], "flash": {"bad": 0, "spare": 40, "wear": 234, "failed_reads": 0}, "free_mb": 135}
+HEALTH = {"state": "ok", "items": [], "flash": {"bad": 0, "spare": 40, "spares": 40, "wear": 234, "life": 60000, "failed_reads": 0}, "free_mb": 135, "total_mb": 171}
 if KIND == "dot":
     del HEALTH["flash"]
 if os.environ.get("UIMOCK_HEALTH"):
     HEALTH["state"], HEALTH["free_mb"] = os.environ["UIMOCK_HEALTH"], 9
     HEALTH["items"] = [{"state": "warn", "text": "The storage is nearly full: 9 MB free. An update may not fit; remove sounds or wake words you don't use."},
                        {"state": "warn", "text": "The last update failed and was undone.", "page": "system/update"}]
+    if KIND != "dot":
+        HEALTH["flash"].update(bad=3, spare=37, wear=9300)
     if HEALTH["state"] == "bad":
         HEALTH["items"].insert(0, {"state": "bad", "text": "The flash memory (data) lost data: 2 failed reads."})
 def status():
