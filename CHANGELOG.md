@@ -8,6 +8,10 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.26 (2027-01-01)
+
+The Clay red and Misty blue colour themes have light versions too.
+
 ## 1.9.25 (2027-01-01)
 
 Two new colour themes, Clay red and Misty blue, that go with the red and blue Smart Clock with Alexa.

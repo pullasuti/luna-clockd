@@ -79,7 +79,7 @@ Every setting lives in a web UI on the clock: no app, no account.
   </tr>
 </table>
 
-Sixteen colour themes, light and dark (eighteen from 1.10); a few of them:
+Sixteen colour themes, light and dark (twenty from 1.10); a few of them:
 
 <table>
   <tr>

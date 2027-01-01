@@ -31,7 +31,7 @@ Digits (Luna only): seven-segment digits on the dashboard only, or also for slid
 - **The special look is for dark themes.** Black slots, white LEDs and black display windows
   only work on a dark page. Light themes get the same shapes and behaviour in theme colours
   (grey slots, accent for "lit", digits in the text colour, no glow).
-- **All 18 themes keep working.** Every colour derives from the theme variables (`--bg`,
+- **All 20 themes keep working.** Every colour derives from the theme variables (`--bg`,
   `--card`, `--line`, `--fg`, `--dim`, `--acc`, `--accfg`, `--ok`, `--bad`, `--warn`,
   `--input`) with `color-mix()`. No hard-coded colours except the dark-mode device parts
   (white light, black wells/glass).
