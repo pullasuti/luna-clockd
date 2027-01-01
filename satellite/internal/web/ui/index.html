@@ -456,13 +456,13 @@ ul.up-notes, .up-notes ul { padding-left:18px; margin:6px 0; max-height:12em; ov
 /* the Smart Clock with Alexa's face (FACE_IRIS): its own line symbols and letters, the cloth in two colours */
 .face-svg .sg .s { fill:none; stroke-width:3.8; stroke-linecap:round; stroke-linejoin:round; }
 .face-svg .sg .s.thin { stroke-width:3.2; } .face-svg .sg .s.hair { stroke-width:2.1; }
-.face-svg.iris rect { stroke:none; }
+.face-svg.iris rect:not(.edge) { stroke:none; } .face-svg.iris rect.edge { fill:none; stroke-width:3; }
 .face-svg.iris text { font-weight:500; font-size:34px; } .face-svg.iris text.db { font-size:24px; }
 .face-svg.iris { --c0:#a9523f; --c1:#bb6b58; --c2:#7b3527; --c3:#cb9a8c; }
 .face-svg.iris[data-cloth="blue"] { --c0:#748992; --c1:#8d9fa7; --c2:#54676f; --c3:#b0bbbe; }
-.face-svg.iris .c0 { fill:var(--c0); }
-.face-svg.iris .c1, .face-svg.iris .c2, .face-svg.iris .c3 { fill:none; stroke:var(--c1); stroke-width:1.5; stroke-linecap:round; }
-.face-svg.iris .c2 { stroke:var(--c2); stroke-width:1.3; } .face-svg.iris .c3 { stroke:var(--c3); stroke-width:1.7; }
+.face-svg.iris pattern rect { fill:var(--c2); }
+.face-svg.iris :is(.c0, .c1, .c3) { fill:none; stroke:var(--c0); stroke-width:2.9; stroke-linecap:round; }
+.face-svg.iris .c1 { stroke:var(--c1); } .face-svg.iris .c3 { stroke:var(--c3); }
 /* with the live picture: the picture leads, date / weather / status as one column beside it;
    the time is in the picture (and the header), so no second one here */
 /* the right column sits in the middle rows between two flexible ones, so it is centred on
@@ -2939,29 +2939,45 @@ const FACE_IRIS = (() => {
     lit(5, 1 << i, word(a, b, 161.6, d)));
   return el;
 })();
+// the cloth: rows of small V stitches over a dark ground, each thread in one of the cloth's colours
+// at random (always the same ones), in a tile large enough that the repeat doesn't show
+const CLOTH = (() => {
+  let r = 11; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647;
+  const d = {c0: '', c1: '', c3: ''};
+  for (let j = 0; j < 16; j++) for (let i = 0; i < 20; i++) for (const side of [-1, 1]) {
+    const v = rnd(), c = v < .55 ? 'c0' : v < .94 ? 'c1' : 'c3', x = 5 * (j % 2) + 10 * i + 5;
+    // a stitch on the tile's edge is drawn at both ends, or the cut would show as a seam
+    for (const at of x === 200 ? [0, 200] : [x]) d[c] += `M${at + side * .9} ${7 * j + 5.6}l${side * 2.7}-4.2`;
+  }
+  return Object.keys(d).map(c => `<path class="${c}" d="${d[c]}"/>`).join('');
+})();
 function buildIris(el, u) {
   // two planes: the glass's leans back and catches the light, the base below the fold (y 606) is upright
   const body = 'M68-11H932A78 78 0 0 1 1010 67L1015 606V703A40 40 0 0 1 975 743H25A40 40 0 0 1-15 703V606L-10 67A78 78 0 0 1 68-11Z';
   const base = 'M-15 606H1015V703A40 40 0 0 1 975 743H25A40 40 0 0 1-15 703Z';
   el.innerHTML = `<svg viewBox="-50 -45 1100 818" class="face-svg iris" role="img" aria-label="The clock">
     <defs>
-      <linearGradient id="${u}fb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1c1f"/><stop offset=".08" stop-color="#111214"/><stop offset="1" stop-color="#08080a"/></linearGradient>
-      <pattern id="${u}w" width="22" height="12" patternUnits="userSpaceOnUse"><rect class="c0" width="22" height="12"/>
-        <path class="c2" d="M2.8 6l2.7 1.4L8.2 6M13.8 0l2.7 1.400L19.2 0M13.8 12l2.7 1.400L19.2 12M5.5 9v2.400M16.5 3v2.4"/>
-        <path class="c1" d="M5.5 3L.8 5.600M5.5 3l4.7 2.600M5.5 3L.8.4M5.5 3l4.7-2.600M16.5 9l-4.7 2.600M16.5 9l4.7 2.600M16.5 9l-4.7-2.600M16.5 9l4.7-2.6"/>
-        <path class="c3" d="M5.5 1.800v2.200M16.5 7.800v2.2"/></pattern>
+      <linearGradient id="${u}fb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232529"/><stop offset=".08" stop-color="#131417"/><stop offset="1" stop-color="#08080a"/></linearGradient>
+      <pattern id="${u}w" width="200" height="112" patternUnits="userSpaceOnUse"><rect width="200" height="112"/>${CLOTH}</pattern>
       <linearGradient id="${u}sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".04" stop-color="#fff" stop-opacity="0"/><stop offset=".82" stop-color="#000" stop-opacity=".02"/><stop offset="1" stop-color="#000" stop-opacity=".36"/></linearGradient>
       <linearGradient id="${u}bs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".02"/><stop offset=".1" stop-color="#000" stop-opacity=".2"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></linearGradient>
-      <linearGradient id="${u}gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".1"/><stop offset=".45" stop-color="#fff" stop-opacity=".015"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+      <linearGradient id="${u}gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".2" stop-color="#fff" stop-opacity=".09"/><stop offset="1" stop-color="#fff" stop-opacity=".05"/></linearGradient>
+      <linearGradient id="${u}tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#66676b"/><stop offset=".25" stop-color="#54555a"/><stop offset="1" stop-color="#3c3d41"/></linearGradient>
+      <pattern id="${u}tw" width="6" height="5" patternUnits="userSpaceOnUse"><path d="M0 1.2h3M3 3.7h3" stroke="#fff" stroke-opacity=".09" stroke-width="1.3"/></pattern>
+      <radialGradient id="${u}gs"><stop offset="0" stop-color="#000" stop-opacity=".6"/><stop offset=".75" stop-color="#000" stop-opacity=".38"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
       <linearGradient id="${u}sd" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity=".32"/><stop offset=".04" stop-color="#000" stop-opacity="0"/><stop offset=".96" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".32"/></linearGradient>
       <linearGradient id="${u}bar" gradientUnits="userSpaceOnUse" x1="427" y1="0" x2="570" y2="0">${[0, 1, 2, 3, 4].map(i => `<stop offset="${(.1 + i * .2).toFixed(1)}"/>`).join('')}</linearGradient>
       <filter id="${u}glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
       <filter id="${u}bg" x="-40%" y="-300%" width="180%" height="700%"><feGaussianBlur stdDeviation="9"/></filter>
     </defs>
+    <ellipse cx="500" cy="742" rx="546" ry="24" fill="url(#${u}gs)"/>
     ${['w', 'sh', 'sd'].map(k => `<path d="${body}" fill="url(#${u}${k})"/>`).join('')}
     <path d="${base}" fill="url(#${u}bs)"/>
-    <path d="M99 687h166a5 5 0 0 1 5 5v51h-176v-51a5 5 0 0 1 5-5z" fill="#55565a"/><path d="M99 689h166" stroke="#fff" stroke-opacity=".18" stroke-width="2"/>
-    <rect width="1000" height="593" rx="76" fill="url(#${u}fb)"/><rect width="1000" height="593" rx="76" fill="url(#${u}gl)"/>
+    <path d="M91 744v-52a8 8 0 0 1 8-8h166a8 8 0 0 1 8 8v52z" fill="#000" fill-opacity=".28"/>
+    ${['tg', 'tw'].map(k => `<path d="M99 687h166a5 5 0 0 1 5 5v51h-176v-51a5 5 0 0 1 5-5z" fill="url(#${u}${k})"/>`).join('')}<path d="M99 688.5h166" stroke="#fff" stroke-opacity=".25" stroke-width="2"/>
+    <rect x="-4" y="-3" width="1008" height="602" rx="80" fill="#000" fill-opacity=".45"/>
+    <rect width="1000" height="593" rx="76" fill="url(#${u}fb)"/><rect class="edge" x="1.5" y="1.5" width="997" height="590" rx="74.5" stroke="url(#${u}gl)"/>
+    <path d="M110 13h780" stroke="#fff" stroke-opacity=".1" stroke-width="5" stroke-linecap="round"/>
     <circle cx="179" cy="68" r="6"/><circle cx="821" cy="68" r="6"/>
     <rect class="f-barglow" x="427" y="80" width="143" height="18" rx="9" fill="url(#${u}bar)" filter="url(#${u}bg)" opacity="0"/>
     <rect class="f-bar" x="427" y="80" width="143" height="18" rx="9" fill="#17181b"/>
