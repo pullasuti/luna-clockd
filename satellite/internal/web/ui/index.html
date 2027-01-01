@@ -2952,15 +2952,21 @@ const CLOTH = (() => {
   return Object.keys(d).map(c => `<path class="${c}" d="${d[c]}"/>`).join('');
 })();
 function buildIris(el, u) {
-  // two planes: the glass's leans back and catches the light, the base below the fold (y 606) is upright
-  const body = 'M68-11H932A78 78 0 0 1 1010 67L1015 606V703A40 40 0 0 1 975 743H25A40 40 0 0 1-15 703V606L-10 67A78 78 0 0 1 68-11Z';
-  const base = 'M-15 606H1015V703A40 40 0 0 1 975 743H25A40 40 0 0 1-15 703Z';
+  // two planes: the glass's leans back and catches the light, the base under it is upright. The case is
+  // widest beside the glass's lower corners and tapers to the table; the cloth rolls over softly there, so
+  // the base's shade starts along those corners and has no crease
+  const side = 'Q1014.6 588 1011 622L1005 702Q1001 743 962 743H38Q-1 743 -5 702L-11 622Q-14.6 588 -14 542';
+  const body = `M68-11H932A78 78 0 0 1 1010 67L1014 542${side}L-10 67A78 78 0 0 1 68-11Z`;
+  const base = `M1014 542${side}C-8 584 26 602 76 602H924C974 602 1008 584 1014 542Z`;
   el.innerHTML = `<svg viewBox="-50 -45 1100 818" class="face-svg iris" role="img" aria-label="The clock">
     <defs>
       <linearGradient id="${u}fb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232529"/><stop offset=".08" stop-color="#131417"/><stop offset="1" stop-color="#08080a"/></linearGradient>
       <pattern id="${u}w" width="200" height="112" patternUnits="userSpaceOnUse"><rect width="200" height="112"/>${CLOTH}</pattern>
       <linearGradient id="${u}sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".04" stop-color="#fff" stop-opacity="0"/><stop offset=".82" stop-color="#000" stop-opacity=".02"/><stop offset="1" stop-color="#000" stop-opacity=".36"/></linearGradient>
-      <linearGradient id="${u}bs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".02"/><stop offset=".1" stop-color="#000" stop-opacity=".2"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></linearGradient>
+      <linearGradient id="${u}bs" gradientUnits="userSpaceOnUse" x1="0" y1="542" x2="0" y2="743"><stop offset="0" stop-opacity="0"/><stop offset=".3" stop-opacity=".07"/><stop offset=".5" stop-opacity=".18"/><stop offset="1" stop-opacity=".3"/></linearGradient>
+      <linearGradient id="${u}bc" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-opacity=".26"/><stop offset=".03" stop-opacity=".11"/><stop offset=".085" stop-opacity="0"/><stop offset=".915" stop-opacity="0"/><stop offset=".97" stop-opacity=".11"/><stop offset="1" stop-opacity=".26"/></linearGradient>
+      <linearGradient id="${u}bm" gradientUnits="userSpaceOnUse" x1="0" y1="550" x2="0" y2="670"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient>
+      <mask id="${u}bf" maskUnits="userSpaceOnUse" x="-50" y="540" width="1100" height="210"><rect x="-50" y="540" width="1100" height="210" fill="url(#${u}bm)"/></mask>
       <linearGradient id="${u}gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".2" stop-color="#fff" stop-opacity=".09"/><stop offset="1" stop-color="#fff" stop-opacity=".05"/></linearGradient>
       <linearGradient id="${u}tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#66676b"/><stop offset=".25" stop-color="#54555a"/><stop offset="1" stop-color="#3c3d41"/></linearGradient>
       <pattern id="${u}tw" width="6" height="5" patternUnits="userSpaceOnUse"><path d="M0 1.2h3M3 3.7h3" stroke="#fff" stroke-opacity=".09" stroke-width="1.3"/></pattern>
@@ -2970,9 +2976,9 @@ function buildIris(el, u) {
       <filter id="${u}glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
       <filter id="${u}bg" x="-40%" y="-300%" width="180%" height="700%"><feGaussianBlur stdDeviation="9"/></filter>
     </defs>
-    <ellipse cx="500" cy="742" rx="546" ry="24" fill="url(#${u}gs)"/>
+    <ellipse cx="500" cy="742" rx="532" ry="24" fill="url(#${u}gs)"/>
     ${['w', 'sh', 'sd'].map(k => `<path d="${body}" fill="url(#${u}${k})"/>`).join('')}
-    <path d="${base}" fill="url(#${u}bs)"/>
+    <path d="${base}" fill="url(#${u}bs)"/><path d="${base}" fill="url(#${u}bc)" mask="url(#${u}bf)"/>
     <path d="M91 744v-52a8 8 0 0 1 8-8h166a8 8 0 0 1 8 8v52z" fill="#000" fill-opacity=".28"/>
     ${['tg', 'tw'].map(k => `<path d="M99 687h166a5 5 0 0 1 5 5v51h-176v-51a5 5 0 0 1 5-5z" fill="url(#${u}${k})"/>`).join('')}<path d="M99 688.5h166" stroke="#fff" stroke-opacity=".25" stroke-width="2"/>
     <rect x="-4" y="-3" width="1008" height="602" rx="80" fill="#000" fill-opacity=".45"/>

@@ -8,6 +8,10 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.24 (2027-01-01)
+
+The picture of the Smart Clock with Alexa has softer lower corners: the case tapers below the display, as the real one does.
+
 ## 1.9.23 (2027-01-01)
 
 The picture of the Smart Clock with Alexa has a woven cloth, deeper black glass with a lit edge, and a shadow under it.
