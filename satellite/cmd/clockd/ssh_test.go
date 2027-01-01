@@ -5,10 +5,14 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -138,5 +142,97 @@ func TestSSHServeCopy(t *testing.T) {
 	}
 	if clockSSH("/x").serveDir != "" {
 		t.Fatal("the clock's dropbear reads its keys in place")
+	}
+}
+
+// The stand-in for the SSH server in TestSSHOutdated: this test program under
+// the server's name. Like dropbear it goes into the background and writes its
+// pid file.
+func TestSSHStandIn(t *testing.T) {
+	pidFile := os.Getenv("SSH_STAND_IN")
+	if pidFile == "" {
+		t.Skip("only as a stand-in")
+	}
+	if os.Getenv("SSH_STAND_IN_BACK") == "" {
+		exe, _ := os.Executable()
+		c := exec.Command(exe, "-test.run=^TestSSHStandIn$")
+		c.Env = append(os.Environ(), "SSH_STAND_IN_BACK=1")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pidFile, []byte(strconv.Itoa(c.Process.Pid)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	time.Sleep(20 * time.Second)
+}
+
+// An update replaces the server's program while the server runs: sync starts it
+// anew, from the new file. Without an update the running one is left alone.
+func TestSSHOutdated(t *testing.T) {
+	if runtime.GOARCH == "arm" {
+		t.Skip("under qemu-arm the program a process runs is the emulator")
+	}
+	saved := dotSSH
+	t.Cleanup(func() { dotSSH = saved })
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "dropbearmulti")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	install := func() { // as an update does it: a new file under the same name
+		if err := os.WriteFile(bin+".tmp", b, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(bin+".tmp", bin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install()
+	dotSSH = sshPlaces{server: []string{bin, "-test.run=^TestSSHStandIn$"}, keysDir: dir,
+		pidFile: filepath.Join(dir, "pid"), exe: "dropbearmulti", packaged: true}
+	t.Setenv("SSH_STAND_IN", dotSSH.pidFile)
+	s := &sshCtl{dir: t.TempDir(), conn: board.Biscuit}
+	t.Cleanup(func() { s.stop() })
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	k, err := parseNewKey(pubLine(t, pub, "a@b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeKeys([]sshKey{k}); err != nil {
+		t.Fatal(err)
+	}
+	sync := func() int {
+		t.Helper()
+		if err := s.sync(); err != nil {
+			t.Fatal(err)
+		}
+		return s.pid()
+	}
+	first := sync()
+	if first == 0 || s.outdated() {
+		t.Fatalf("started: pid %d, outdated %v", first, s.outdated())
+	}
+	if again := sync(); again != first {
+		t.Errorf("restarted without an update: %d, then %d", first, again)
+	}
+	install()
+	if !s.outdated() {
+		t.Fatal("the replaced program is not noticed")
+	}
+	if next := sync(); next == 0 || next == first || s.outdated() {
+		t.Errorf("after the update: pid %d (was %d), outdated %v", next, first, s.outdated())
+	}
+	// a server that is not clockd's to update is never outdated
+	install()
+	dotSSH.packaged = false
+	if s.outdated() {
+		t.Error("a server from elsewhere counts as outdated")
 	}
 }

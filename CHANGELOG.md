@@ -8,6 +8,12 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.36 (2027-01-01)
+
+An update that brings a new SSH server starts it at once; the old one used to run on until the clock was restarted.
+
+- With this, RSA keys work right after the update. Who is logged in over SSH stays logged in.
+
 ## 1.9.34 (2027-01-01)
 
 SSH accepts RSA keys: the web page took them, but every login with one was refused.

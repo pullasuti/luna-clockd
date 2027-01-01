@@ -54,7 +54,7 @@ import (
 	"lenovo-satellite/internal/wifi"
 )
 
-const version = "1.9.34"
+const version = "1.9.36"
 
 type state int
 
@@ -521,8 +521,9 @@ func main() {
 	d.ssh = &sshCtl{dir: *stateDir, conn: d.board}
 	// Switched off in the web UI: also after a restart (start.sh may have
 	// started it). On the Echo Dot 2 nothing else starts the server (techo5
-	// leaves SSH to the daemon): clockd starts it there too.
-	if d.board.Headless() || !d.ssh.enabled() {
+	// leaves SSH to the daemon): clockd starts it there too. After an update
+	// that brought a new server, the old one still runs: it is replaced.
+	if d.board.Headless() || !d.ssh.enabled() || d.ssh.outdated() {
 		if err := d.ssh.sync(); err != nil {
 			log.Warn("ssh", "err", err)
 		}
