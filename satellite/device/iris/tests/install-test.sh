@@ -406,6 +406,8 @@ ok "the clock is still starting: wait" 'has "$T/out.log" "still starting up" && 
 # "saved" after SAVE_CONFIG
 cat > "$T/wpaclockd" <<EOW
 #!/bin/sh
+# this PC's own commands: the clock's would map W into the fake clock when it lies under /tmp
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
 W=$T/wpa
 echo "clockd \$*" >> "$T/calls"
 case "\$1" in -install) echo "installed clockd 1.9.6 -> 1.10.0 (clockd); restart clockd to switch: sh /data/local/clockd/restart.sh"; exit ;; -wpa) ;; *) exit ;; esac
