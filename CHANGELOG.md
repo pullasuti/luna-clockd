@@ -8,6 +8,14 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.40 (2027-01-01)
+
+The Smart Clock with Alexa no longer drops off the network a day or so after a restart.
+
+- Its stock software gives the first network address an end, the router's lease time (often 24 hours). Renewing the lease
+  did not lift it, so the address went and the clock opened its setup hotspot.
+- Should a clock ever be on Wi-Fi without an address, it now asks for one again within a minute.
+
 ## 1.9.39 (2027-01-01)
 
 The Status page's gauge shows the real CPU use on every model; the load it showed was twice as high on some clocks.

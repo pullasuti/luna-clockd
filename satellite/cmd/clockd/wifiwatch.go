@@ -28,6 +28,7 @@ type wifiWatch struct {
 
 	lastNet  string // bssid + ssid of the association the last renew was for
 	lastSSID string
+	noAddr   int // checks in a row without an address (lostAddress)
 }
 
 func (w *wifiWatch) run(ctx context.Context) {
@@ -40,10 +41,14 @@ func (w *wifiWatch) run(ctx context.Context) {
 	go w.wm.Ctrl.Watch(ctx.Done(), 20*time.Second)
 	w.dhcp.stopOldWatcher(w.log)
 	attached := false
+	lost := time.NewTicker(addrCheck)
+	defer lost.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-lost.C:
+			w.lostAddress(w.wm.Status)
 		case e := <-ev:
 			switch e.Name {
 			case wifi.Attached:
@@ -66,6 +71,27 @@ func (w *wifiWatch) run(ctx context.Context) {
 					"failures", e.Arg("auth_failures"), "pause_s", e.Arg("duration"))
 			}
 		}
+	}
+}
+
+// How often wlan0's address is looked for.
+const addrCheck = 30 * time.Second
+
+// lostAddress asks for the address again when the clock is on a network and has
+// had none for two checks. udhcpc doesn't look at the interface: if something
+// else took its address away, it would be back only at the next renewal, hours
+// later.
+func (w *wifiWatch) lostAddress(status func() wifi.Status) {
+	if w.dhcp.hasAddr() {
+		w.noAddr = 0
+		return
+	}
+	if w.noAddr++; w.noAddr < 2 || status().State != "COMPLETED" {
+		return
+	}
+	if w.dhcp.renew() {
+		w.noAddr = 0
+		w.log.Warn("Wi-Fi: connected but without a network address, asking for it again")
 	}
 }
 

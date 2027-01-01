@@ -55,6 +55,12 @@ bound|renew)
 	if [ "$CUR" != "$NEW" ]; then
 		$BB ip -4 addr flush dev $IF
 		$BB ip addr add "$NEW" broadcast "${broadcast:-+}" dev $IF
+	else
+		# The address may still be the one the vendor dhcpcd set. Newer ones (8.0.3 on
+		# the Smart Clock with Alexa) give it the lease's end, and the kernel removes it
+		# then, renewed or not: replace makes it last until we take it away. Connections
+		# stay.
+		$BB ip addr replace "$NEW" broadcast "${broadcast:-+}" dev $IF
 	fi
 	# exactly one default route, via this lease's router (dhcpcd's metric-305 one goes)
 	set -- $router
