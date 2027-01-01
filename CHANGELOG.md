@@ -8,6 +8,14 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.34 (2027-01-01)
+
+SSH accepts RSA keys: the web page took them, but every login with one was refused.
+
+- RSA keys need at least 2048 bits. Ed25519 and ECDSA keys work as before.
+
+Reported by a user.
+
 ## 1.9.32 (2027-01-01)
 
 The Smart Clock with Alexa can show indoor temperature and humidity from Home Assistant, with its house symbol lit.
