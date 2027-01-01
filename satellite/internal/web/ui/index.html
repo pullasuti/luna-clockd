@@ -37,6 +37,9 @@ const THEMES = {
   term_green: {label: 'Terminal green',  scheme: 'dark',  bg: '#040804', card: '#081108', line: '#173a17', fg: '#39ff6a', dim: '#22a845', acc: '#39ff6a', accfg: '#031003', ok: '#39ff6a', bad: '#ff5f56', warn: '#d7ff3a', input: '#020502', code: '#000000', font: 'ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace', glow: '0 0 6px rgba(57,255,106,.35)'},
   term_amber: {label: 'Terminal amber',  scheme: 'dark',  bg: '#0a0700', card: '#130d02', line: '#3a2806', fg: '#ffb000', dim: '#b77d00', acc: '#ffb000', accfg: '#130d02', ok: '#ffcc4d', bad: '#ff5a36', warn: '#ffd27a', input: '#060400', code: '#000000', font: 'ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace', glow: '0 0 6px rgba(255,176,0,.35)'},
   latte:      {label: 'Catppuccin Latte', scheme: 'light', bg: '#eff1f5', card: '#e6e9ef', line: '#ccd0da', fg: '#4c4f69', dim: '#6c6f85', acc: '#1e66f5', accfg: '#ffffff', ok: '#40a02b', bad: '#d20f39', warn: '#c26d0c', input: '#eff1f5', code: '#dce0e8'},
+  // the cloth colours of the Smart Clock with Alexa (its picture's --c0 to --c3)
+  clay_red:   {label: 'Clay red',        scheme: 'dark',  bg: '#191413', card: '#231c1a', line: '#3b2f2c', fg: '#f0e6e2', dim: '#b09c96', acc: '#d98b76', accfg: '#1f1311', ok: '#9dbf8a', bad: '#ff4060', warn: '#f0c36a', input: '#130f0e', code: '#100c0b'},
+  misty_blue: {label: 'Misty blue',      scheme: 'dark',  bg: '#14191c', card: '#1c2327', line: '#2e383e', fg: '#e6ecef', dim: '#95a4ac', acc: '#9bb9c6', accfg: '#10181c', ok: '#8cc5a2', bad: '#ff6b6b', warn: '#f0c674', input: '#0f1316', code: '#0c1012'},
 };
 const darkMQ = matchMedia('(prefers-color-scheme: light)');
 function themeName() { return localStorage.getItem('clockd-theme') || 'system'; }
