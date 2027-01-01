@@ -301,8 +301,8 @@ section.split > .grid:has(> .card.wide:not([hidden])) { max-width:none; }
   /* #ver: shown only when offline (all widths, below) */
   #clock { margin-left:auto; }
   #clock { flex:none; }
-  /* bottom tab bar */
-  nav { position:fixed; left:0; right:0; bottom:0; z-index:5; display:grid; grid-template-columns:repeat(5, 1fr);
+  /* bottom tab bar: one row, however many tabs there are (body's padding and #toast count on one) */
+  nav { position:fixed; left:0; right:0; bottom:0; z-index:5; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr);
         background:var(--card); border-top:1px solid var(--line); border-bottom:0; padding:2px 0 env(safe-area-inset-bottom); gap:0; }
   nav button { flex-direction:column; gap:3px; padding:8px 2px 7px; font-size:11px; border-bottom:0; min-width:0; }
   nav button.on { color:var(--acc); }
