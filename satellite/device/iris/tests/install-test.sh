@@ -68,6 +68,7 @@ id) exec cat "$R/../id.out" ;;
 df) exec cat "$R/../df.out" ;;
 ifconfig) exec cat "$R/../ifconfig.out" ;;
 sync) exit 0 ;;
+dmesg) exec cat "$R/../dmesg.out" ;;
 reboot) echo reboot >> "$R/../calls"; eval "${FAKE_REBOOT_HOOK:-true}"; exit 0 ;;
 ubirename) echo "ubirename $*" >> "$R/../calls"; [ -z "${FAKE_RENAME_FAILS:-}" ] && echo "$3" > "$R/sys/class/ubi/ubi1_0/name"; exit 0 ;;
 sleep) exec "$(real sleep)" 0.2 ;;
@@ -76,7 +77,7 @@ md5sum|cat|wc|touch|rm|mv|cp|mkdir|chmod|ls|grep|tar) exec "$(real "$n")" "$@" ;
 esac
 EOF
 chmod 755 "$T/bin/fake"
-for c in sh id df ifconfig sync reboot sleep md5sum cat wc touch rm mv cp mkdir chmod ls grep tar ubirename; do ln -s fake "$T/bin/$c"; done
+for c in sh id df ifconfig sync reboot sleep md5sum cat wc touch rm mv cp mkdir chmod ls grep tar ubirename dmesg; do ln -s fake "$T/bin/$c"; done
 
 # the fake adb: push copies into the fake clock (FAKE_PUSH_HOOK runs after a
 # push, for a file cut short), shell runs there
@@ -120,6 +121,15 @@ setup() {
 	echo 'uid=0(root) gid=0(root) groups=0(root)' > "$T/id.out"
 	printf 'Filesystem           1K-blocks      Used Available Use%% Mounted on\n/dev/ubi0_0            1048576    524288    524288  50%% /data\n' > "$T/df.out"
 	printf 'wlan0    Link encap:Ethernet  HWaddr fake-mac\n          inet addr:192.0.2.10  Bcast:192.0.2.255  Mask:255.255.255.0\n' > "$T/ifconfig.out"
+	echo "400.12 1200.00" > "$FAKE/proc/uptime"
+	echo "/dev/ubi1_0 /data ubifs rw,relatime 0 0" > "$FAKE/proc/mounts"
+	# the flash's counters: no bad blocks, 40 spares, no failed reads
+	mkdir -p "$FAKE/sys/class/mtd/mtd6" "$FAKE/sys/class/ubi/ubi1"
+	echo data > "$FAKE/sys/class/mtd/mtd6/name"; echo 0 > "$FAKE/sys/class/mtd/mtd6/bad_blocks"; echo 0 > "$FAKE/sys/class/mtd/mtd6/ecc_failures"
+	echo 6 > "$FAKE/sys/class/ubi/ubi1/mtd_num"; echo 0 > "$FAKE/sys/class/ubi/ubi1/bad_peb_count"; echo 40 > "$FAKE/sys/class/ubi/ubi1/reserved_for_bad"
+	echo 234 > "$FAKE/sys/class/ubi/ubi1/max_ec"; echo 0 > "$FAKE/sys/class/ubi/ubi1/ro_mode"
+	echo "[    0.900081] NAND device: Macronix" > "$T/dmesg.out"
+	rm -rf "$T/wpa"; mkdir "$T/wpa"
 	: > "$T/calls"
 	: > "$T/device"
 }
@@ -135,7 +145,7 @@ unchanged() { # nothing reached the clock: no push, no restart, no file of ours
 # sizes and SHA-256), a dummy signature (the fake go's say-so)
 mkpkg() { # mkpkg OUT VERSION MODEL [SCRIPT]
 	P=$T/pkg; rm -rf "$P"; mkdir -p "$P/files/models"
-	echo "new clockd $2" > "$P/files/clockd"
+	if [ -n "${PKG_CLOCKD:-}" ]; then cp "$PKG_CLOCKD" "$P/files/clockd"; else echo "new clockd $2" > "$P/files/clockd"; fi
 	for s in run.sh udhcpc.sh noop.sh restart.sh; do printf '#!/bin/sh\n# %s of %s\n' "$s" "$2" > "$P/files/$s"; done
 	echo '{}' > "$P/files/models/a.json"
 	if [ "$4" = start.sh ]; then rm "$P/files/run.sh" "$P/files/udhcpc.sh" "$P/files/noop.sh"; printf '#!/bin/sh\n' > "$P/files/start.sh"; fi
@@ -287,7 +297,7 @@ fi
 
 # the same without the helper programs: said before the question, and no hotspot promised at the end
 NH=$T/nohelpers; mkdir -p "$NH/build"
-for f in install-clock-alexa.sh device models licenses THIRD_PARTY_LICENSES tools cmd go.mod; do ln -s "$SRC/$f" "$NH/$f"; done
+for f in install-clock-alexa.sh install-lib.sh device models licenses THIRD_PARTY_LICENSES tools cmd go.mod; do ln -s "$SRC/$f" "$NH/$f"; done
 ln -s "$SRC/../LICENSE" "$T/LICENSE"; echo built > "$NH/build/clockd-arm64"
 setup; : > "$T/ifconfig.out"
 ( cd "$T" && PATH="$T/bin:$PATH" sh "$NH/install-clock-alexa.sh" --no-build --yes --no-start </dev/null ) > "$T/out.log" 2>&1
@@ -307,7 +317,7 @@ setup_installed() {
 	cat > "$FAKE/data/local/clockd/clockd" <<EOF
 #!/bin/sh
 echo "clockd \$*" >> "$T/calls"
-case "\$1" in -install) echo "installed clockd 1.9.6 -> 1.10.0 (clockd, run.sh); restart clockd to switch: sh /data/local/clockd/restart.sh" ;; -version) echo 1.9.6 ;; esac
+case "\$*" in *-install*) echo "installed clockd 1.9.6 -> 1.10.0 (clockd, run.sh); restart clockd to switch: sh /data/local/clockd/restart.sh" ;; -version) echo 1.9.6 ;; esac
 EOF
 	chmod 755 "$FAKE/data/local/clockd/clockd"
 }
@@ -356,6 +366,129 @@ setup_installed; rm "$FAKE/etc/init.d/S46clockd"
 run --release "$T/clockd-1.10.0-cd4n342y.tar.gz" --yes
 ok "running without the hook: in place with the hook, clockd restarted" '[ -x "$FAKE/etc/init.d/S46clockd" ] && has "$T/out.log" "files in place" && has "$T/calls" "sh /data/local/clockd/restart.sh"'
 kill $LAUNCHER 2>/dev/null; LAUNCHER=
+
+# ---- an older package: only with --allow-downgrade ----
+
+setup_installed
+run --release "$PK" --yes --allow-downgrade
+ok "--allow-downgrade reaches clockd" 'has "$T/calls" "^clockd -allow-downgrade -install .*/tmp/clockd-release.tar.gz"'
+setup_installed
+printf '#!/bin/sh\necho "clockd: 1.10.0 is older than the installed 1.11.0" >&2; exit 1\n' > "$FAKE/data/local/clockd/clockd"
+run --release "$PK" --yes
+ok "an older package: refused, the option is named" 'has "$T/out.log" "Add --allow-downgrade" && ! has "$T/calls" "restart.sh"'
+kill $LAUNCHER 2>/dev/null; LAUNCHER=
+
+# ---- the clock's flash and Wi-Fi chip ----
+
+setup; run --check
+ok "a healthy flash: said" 'has "$T/out.log" "Flash:     no bad blocks, blocks erased up to 234 times"'
+setup; echo 3 > "$FAKE/sys/class/ubi/ubi1/bad_peb_count"; echo 0 > "$FAKE/sys/class/ubi/ubi1/reserved_for_bad"; run --release "$PK" --yes
+ok "no spare blocks left: refused" 'has "$T/out.log" "flash memory is failing" && has "$T/out.log" "no spare blocks left" && unchanged'
+run --release "$PK" --yes --ignore-flash-check
+ok "--ignore-flash-check: installed anyway" 'has "$T/out.log" "Going on anyway" && [ -x "$FAKE/etc/init.d/S46clockd" ]'
+setup; echo 2 > "$FAKE/sys/class/mtd/mtd6/ecc_failures"; run --check
+ok "failed reads: --check says it" 'has "$T/out.log" "2 reads failed" && has "$T/out.log" "Checked only" && unchanged'
+setup; echo "[  12.1] UBIFS error (ubi1:0 pid 1): switched to read-only mode, error -5" > "$T/dmesg.out"; run --release "$PK" --yes
+ok "flash errors in the kernel log: refused" 'has "$T/out.log" "kernel log has flash errors" && unchanged'
+setup_installed; echo 0 > "$FAKE/sys/class/ubi/ubi1/reserved_for_bad"; echo 3 > "$FAKE/sys/class/ubi/ubi1/bad_peb_count"; run --uninstall --yes
+ok "a failing flash does not stop --uninstall" '[ ! -e "$FAKE/etc/init.d/S46clockd" ]'
+kill $LAUNCHER 2>/dev/null; LAUNCHER=
+setup; rm -r "$FAKE/sys/class/net/wlan0"; : > "$T/ifconfig.out"; run --check
+ok "no Wi-Fi chip: said" 'has "$T/out.log" "NOT WORKING" && has "$T/out.log" "Ready for a first install"'
+WIFI_PASSWORD=12345678 run --release "$PK" --yes --wifi Home
+ok "no Wi-Fi chip: --wifi refused" 'has "$T/out.log" "Run this again without --wifi" && unchanged'
+echo "20.00 50.00" > "$FAKE/proc/uptime"; run --release "$PK" --yes
+ok "the clock is still starting: wait" 'has "$T/out.log" "still starting up" && unchanged'
+
+# ---- --wifi and the hotspot's password ----
+
+# a clockd whose -wpa is a small wpa_supplicant: one file per network in $T/wpa,
+# "saved" after SAVE_CONFIG
+cat > "$T/wpaclockd" <<EOW
+#!/bin/sh
+W=$T/wpa
+echo "clockd \$*" >> "$T/calls"
+case "\$1" in -install) echo "installed clockd 1.9.6 -> 1.10.0 (clockd); restart clockd to switch: sh /data/local/clockd/restart.sh"; exit ;; -wpa) ;; *) exit ;; esac
+[ ! -e \$W/dead ] || { echo "clockd: no answer" >&2; exit 1; }
+set -- \$2
+case "\$1" in
+PING) echo PONG ;;
+LIST_NETWORKS) printf 'network id / ssid / bssid / flags\n'; for n in \$W/[0-9]*; do [ ! -d \$n ] || printf '%s\tx\tany\t\n' \${n##*/}; done ;;
+GET_NETWORK) cat \$W/\$2/\$3 2>/dev/null || echo FAIL ;;
+ADD_NETWORK) n=0; while [ -d \$W/\$n ]; do n=\$((n + 1)); done; mkdir \$W/\$n; echo \$n ;;
+REMOVE_NETWORK) rm -r \$W/\$2; echo OK ;;
+SET_NETWORK) if [ "\$3" = "\$(cat \$W/refuse 2>/dev/null)" ]; then echo FAIL; else echo "\$4" > \$W/\$2/\$3; echo OK; fi ;;
+ENABLE_NETWORK) : > \$W/\$2/enabled; echo OK ;;
+SAVE_CONFIG) : > \$W/saved; echo OK ;;
+*) echo "UNKNOWN COMMAND" ;;
+esac
+EOW
+chmod 755 "$T/wpaclockd"
+setup_wpa() { setup_installed; cp "$T/wpaclockd" "$FAKE/data/local/clockd/clockd"; echo "fake-mac-1a2b" > "$FAKE/sys/class/net/wlan0/address"; }
+net() { cat "$T/wpa/$1/$2" 2>/dev/null; }
+# the key of "Home" with the password "correct horse" (wpa_passphrase's answer)
+HOMEKEY=$(python3 -c 'import hashlib; print(hashlib.pbkdf2_hmac("sha1", b"correct horse", b"Home", 4096, 32).hex())')
+
+setup_wpa; WIFI_PASSWORD="correct horse" run --release "$PK" --yes --wifi Home
+ok "--wifi: the network is saved, by its key" '[ "$(net 0 ssid)" = 486f6d65 ] && [ "$(net 0 psk)" = $HOMEKEY ] && [ "$(net 0 key_mgmt)" = WPA-PSK ] && [ "$(net 0 scan_ssid)" = 1 ] && [ -e "$T/wpa/0/enabled" ] && [ -e "$T/wpa/saved" ]'
+ok "--wifi: the password never reaches the clock, nor the screen" '! has "$T/calls" "correct horse" && ! has "$T/out.log" "correct horse" && ! has "$T/out.log" $HOMEKEY'
+ok "--wifi: the page by its name, the address may change" 'has "$T/out.log" "web page: http://lenovo-clock-1a2b.local/" && ! has "$T/out.log" "http://192.0.2.10/"'
+setup_wpa; mkdir "$T/wpa/0" "$T/wpa/1"; echo '"Other"' > "$T/wpa/0/ssid"; echo '"Home"' > "$T/wpa/1/ssid"; echo old > "$T/wpa/1/psk"
+WIFI_PASSWORD="correct horse" run --release "$PK" --yes --wifi Home
+ok "--wifi: a saved network gets the new key in place" '[ "$(net 1 psk)" = $HOMEKEY ] && [ ! -e "$T/wpa/2" ] && [ "$(net 0 ssid)" = "\"Other\"" ] && [ ! -e "$T/wpa/0/psk" ] && ! has "$T/calls" REMOVE_NETWORK'
+setup_wpa; WIFI_PASSWORD= run --release "$PK" --yes --wifi "It's a café"
+ok "--wifi: any name, and an open network" '[ "$(net 0 ssid)" = 49742773206120636166c3a9 ] && [ "$(net 0 key_mgmt)" = NONE ] && [ ! -e "$T/wpa/0/psk" ]'
+setup_wpa; echo psk > "$T/wpa/refuse"; WIFI_PASSWORD="correct horse" run --release "$PK" --yes --wifi Home
+ok "--wifi: a refused key leaves no half network" 'has "$T/out.log" "Not saved: psk: FAIL" && [ ! -e "$T/wpa/0" ] && [ ! -e "$T/wpa/saved" ]'
+setup_wpa; : > "$T/wpa/dead"; WIFI_PASSWORD="correct horse" run --release "$PK" --yes --wifi Home
+ok "--wifi: no wpa_supplicant: said" 'has "$T/out.log" "Wi-Fi program doesn.t answer"'
+setup_wpa; WIFI_PASSWORD=short run --release "$PK" --yes --wifi Home
+ok "--wifi: a password too short: nothing changed" 'has "$T/out.log" "8 to 63 characters" && ! has "$T/calls" push'
+setup_wpa; run --release "$PK" --yes --wifi ""
+ok "--wifi without a name" 'has "$T/out.log" "needs a network name" && ! has "$T/calls" shell'
+K=$FAKE/data/local/clockd/hotspot.key
+setup_wpa; HOTSPOT_PASSWORD="battery staple" run --release "$PK" --yes --hotspot-password
+HOTKEY=$(python3 -c 'import hashlib; print(hashlib.pbkdf2_hmac("sha1", b"battery staple", b"LenovoClock-1A2B", 4096, 32).hex())')
+ok "--hotspot-password: the key for this clock's hotspot, root's alone" '[ "$(cat "$K")" = $HOTKEY ] && [ -n "$(find "$K" -perm 600)" ] && ! has "$T/calls" "battery staple"'
+echo "$HOTKEY" > "$K"; run --release "$PK" --yes --no-hotspot-password
+ok "--no-hotspot-password: open again" '[ ! -e "$K" ] && has "$T/out.log" "hotspot is open"'
+kill $LAUNCHER 2>/dev/null; LAUNCHER=
+# a first install: the package's own clockd saves the network, then the clock restarts
+setup; cp "$T/wpaclockd" "$T/body"; PKG_CLOCKD=$T/body mkpkg "$T/clockd-1.10.1-cd4n342y.tar.gz" 1.10.1 CD-4N342Y; : > "$T/ifconfig.out"
+WIFI_PASSWORD="correct horse" run --release "$T/clockd-1.10.1-cd4n342y.tar.gz" --yes --wifi Home
+ok "a first install with --wifi: saved, then the restart" '[ "$(net 0 psk)" = $HOMEKEY ] && [ -e "$T/wpa/saved" ] && [ "$(tail -n 20 "$T/calls" | grep -n "SAVE_CONFIG\|^reboot" | head -n 1 | grep -c SAVE)" = 1 ] && ! has "$T/out.log" "join its setup Wi-Fi"'
+
+# ---- --latest: the newest release from the project's page ----
+
+# a fake curl: the release's description, and its files by their API address.
+# It runs in the folder without helpers ($NH), whose build folder is the test's
+cat > "$T/bin/curl" <<'EOC'
+#!/bin/sh
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -H) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done
+echo "curl $url" >> "$FAKE_WEB/calls"
+case "$url" in
+*/releases/latest) cp "$FAKE_WEB/latest.json" "$out" ;;
+*/releases/assets/*) cp "$FAKE_WEB/${url##*/}" "$out" ;;
+*) exit 22 ;;
+esac
+EOC
+chmod 755 "$T/bin/curl"
+export FAKE_WEB=$T/web; mkdir "$FAKE_WEB"; cp "$PK" "$FAKE_WEB/2"
+echo "$(sha256sum "$PK" | cut -d' ' -f1)  ${PK##*/}" > "$FAKE_WEB/3"
+asset() { printf '{"url": "https://api.github.com/repos/example/clockd/releases/assets/%s", "name": "%s"}' "$1" "$2"; }
+echo "{\"tag_name\": \"v1.10.0\", \"assets\": [$(asset 1 clockd-1.10.0-arm64.tar.gz), $(asset 2 clockd-1.10.0-cd4n342y.tar.gz), $(asset 3 SHA256SUMS)]}" > "$FAKE_WEB/latest.json"
+runnh() { rm -rf "$NH/build/downloads"; : > "$FAKE_WEB/calls"; ( cd "$T" && PATH="$T/bin:$PATH" sh "$NH/install-clock-alexa.sh" "$@" </dev/null ) > "$T/out.log" 2>&1; }
+setup; runnh --latest --yes
+ok "--latest: this model's package, installed" 'has "$FAKE_WEB/calls" "assets/2" && ! has "$FAKE_WEB/calls" "assets/1" && [ "$(cat "$FAKE/data/local/clockd/clockd")" = "new clockd 1.10.0" ]'
+setup; runnh --yes
+ok "no choice, no helpers here: the latest release" 'has "$T/out.log" "Recommended: the latest release" && [ "$(cat "$FAKE/data/local/clockd/clockd")" = "new clockd 1.10.0" ]'
+setup; runnh --check
+ok "--check downloads nothing" '[ ! -s "$FAKE_WEB/calls" ] && has "$T/out.log" "Ready for a first install"'
+echo "{\"tag_name\": \"v1.9.0\", \"assets\": [$(asset 1 clockd-1.9.0-arm64.tar.gz), $(asset 3 SHA256SUMS)]}" > "$FAKE_WEB/latest.json"
+setup; runnh --latest --yes
+ok "--latest: a release without this model's package" 'has "$T/out.log" "(v1.9.0) has no clockd-1.9.0-cd4n342y.tar.gz. Nothing was installed" && unchanged'
+rm "$FAKE_WEB/latest.json"; setup; runnh --latest --yes
+ok "--latest: offline" 'has "$T/out.log" "Could not reach" && unchanged'
 
 # ---- --uninstall: the hook only ----
 

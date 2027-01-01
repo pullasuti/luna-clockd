@@ -231,7 +231,7 @@ for bad in 1234 "$(printf '%063d' 0)" zz "$(printf '%064d' 0)"x ""; do
 	n=$((n + 1))
 	setup; printf '%s' "$bad" > "$T/f/hotspot.key"
 	out=$(run start LenovoClock-1A2B); rc=$?
-	ok "key file bad ($n): not starting the hotspot open, nothing started" '[ $rc = 1 ] && [ "$out" = "hotspot.key is not a 64-digit key: not starting the hotspot open (set it again with install-clock.sh --hotspot-password)" ] && nothing_started && ! grep -q "^iptables -N\|^iptables -I\|^iptables -A" "$T/calls" && firewall_off'
+	ok "key file bad ($n): not starting the hotspot open, nothing started" '[ $rc = 1 ] && [ "$out" = "hotspot.key is not a 64-digit key: not starting the hotspot open (set it again with install-clock-alexa.sh --hotspot-password)" ] && nothing_started && ! grep -q "^iptables -N\|^iptables -I\|^iptables -A" "$T/calls" && firewall_off'
 	teardown
 done
 

@@ -8,7 +8,7 @@
 #	setup-ap.sh status
 #
 # Open, unless /data/local/clockd/hotspot.key holds a WPA2 key (64 hex digits,
-# derived from the hotspot password and name by install-clock.sh
+# derived from the hotspot password and name by install-clock-alexa.sh
 # --hotspot-password; the password itself is not on the clock). With a key the
 # hotspot never starts open: a bad key file is an error.
 #
@@ -190,7 +190,7 @@ start)
 	if [ -e $F/hotspot.key ]; then
 		KEY=$(tr -d ' \r\n' < $F/hotspot.key)
 		case "$KEY" in *[!0-9a-fA-F]*) KEY=bad ;; esac
-		[ ${#KEY} -eq 64 ] || { echo "hotspot.key is not a 64-digit key: not starting the hotspot open (set it again with install-clock.sh --hotspot-password)"; exit 1; }
+		[ ${#KEY} -eq 64 ] || { echo "hotspot.key is not a 64-digit key: not starting the hotspot open (set it again with install-clock-alexa.sh --hotspot-password)"; exit 1; }
 	fi
 	[ -n "$IPT" ] || { echo "missing $F/bin/iptables and no iptables on the system: not starting a hotspot without a firewall"; exit 1; }
 	[ -x $BB ] || { echo "missing $BB: the hotspot needs its DHCP server (udhcpd)"; exit 1; }

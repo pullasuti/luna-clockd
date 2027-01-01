@@ -63,8 +63,7 @@ set -e
 S=$(cd "$(dirname "$0")" && pwd -P) # the real folder, as in release.sh
 SERIAL=${ADB_SERIAL:-}
 SSID= WIFI= BUILD=1 START=1 YES= RELEASE= DOWN= TOOLS= HOTPW= FRESH= LATEST= CHOSE= NOFLASHCHECK= CHECK=
-# where releases come from (the public repository)
-PROJECT=${CLOCKD_PROJECT:-https://github.com/pullasuti/luna-clockd}
+. "$S/install-lib.sh"
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-s) SERIAL=$2; shift 2 ;;
@@ -89,55 +88,9 @@ done
 [ -z "$CHECK" ] || { CHOSE=1 BUILD= LATEST= RELEASE= TOOLS=; }
 # no choice made: offer the latest release unless this PC has the helpers to build with
 if [ -z "$CHOSE" ] && { [ ! -f "$S/build/bin/iptables" ] || [ ! -f "$S/build/aec/apmd" ]; }; then
-	echo "Recommended: the latest release from $PROJECT/releases"
-	echo "(built and signed, with every helper). A build from source here would have no setup"
-	echo "hotspot, ssh or WebRTC microphone: their helpers aren't built on this PC."
-	if [ -n "$YES" ]; then
-		ok=y
-	else
-		printf 'Download and install the latest release? [Y/n] (n: build from source anyway) '
-		read -r ok || ok=
-	fi
-	case "$ok" in n|N|no) ;; *) LATEST=1 BUILD= ;; esac
+	if offer_latest; then LATEST=1 BUILD=; fi
 fi
-if [ -n "$LATEST" ]; then
-	# the newest release's package and SHA256SUMS (GitHub API; JSON read without jq)
-	get() { # url file [accept]
-		if command -v curl >/dev/null 2>&1; then
-			curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} -H "Accept: ${3:-application/vnd.github+json}" -o "$2" "$1"
-		elif command -v wget >/dev/null 2>&1; then
-			wget -q ${GITHUB_TOKEN:+--header="Authorization: Bearer $GITHUB_TOKEN"} --header="Accept: ${3:-application/vnd.github+json}" -O "$2" "$1"
-		else
-			echo "Neither curl nor wget is installed; install one (e.g. sudo apt install curl), or download the package by hand and use --release."; exit 1
-		fi
-	}
-	API=https://api.github.com/repos/${PROJECT#https://github.com/}
-	mkdir -p "$S/build/downloads"
-	J=$S/build/downloads/latest.json
-	echo "Looking up the latest release ..."
-	get "$API/releases/latest" "$J" ||
-		{ echo "Could not reach $PROJECT/releases (offline, or the repository is private: set GITHUB_TOKEN). Nothing was installed."; exit 1; }
-	# one "key": value per line
-	tr ',{}[]' '\n\n\n\n\n' <"$J" | sed 's/^ *//; s/^\("[^"]*"\): */\1: /' >"$J.lines"
-	TAG=$(sed -n 's/^"tag_name": *"\(.*\)"$/\1/p' "$J.lines" | head -n 1)
-	V=${TAG#v}
-	PKG=clockd-$V-arm64.tar.gz
-	[ -n "$V" ] && grep -q "\"name\": *\"$PKG\"" "$J.lines" ||
-		{ echo "The latest release ($TAG) has no $PKG. Nothing was installed."; exit 1; }
-	D=$S/build/downloads/$V
-	mkdir -p "$D"
-	for n in "$PKG" SHA256SUMS; do
-		[ -f "$D/$n" ] && [ "$n" = "$PKG" ] && continue
-		# each asset's API url comes before its name; the API url works for private repositories too
-		u=$(awk -v n="\"name\": \"$n\"" '/^"url": "https:\/\/api\.github\.com\/.*\/releases\/assets\//{u=$0} $0 == n {print u; exit}' "$J.lines" |
-			sed 's/^"url": *"\(.*\)"$/\1/')
-		[ -n "$u" ] || { echo "The latest release ($TAG) has no $n. Nothing was installed."; exit 1; }
-		echo "Downloading $n ..."
-		get "$u" "$D/$n.part" application/octet-stream && mv -f "$D/$n.part" "$D/$n" ||
-			{ rm -f "$D/$n.part"; echo "Downloading $n failed. Nothing was installed; try again."; exit 1; }
-	done
-	RELEASE=$D/$PKG
-fi
+[ -z "$LATEST" ] || fetch_latest arm64
 if [ -n "$RELEASE" ]; then
 	[ -f "$RELEASE" ] || { echo "no such package: $RELEASE"; exit 2; }
 	RELEASE=$(cd "$(dirname "$RELEASE")" && pwd)/${RELEASE##*/} # the checks below run elsewhere
@@ -250,79 +203,10 @@ if [ "$MODEL" != "Lenovo CD-4N341Y" ] || ! has /system/bin/cast_installer || ! h
 	which_clock
 	exit 1
 fi
-# the flash's health, read-only: a failing NAND turns /data read-only halfway through an
-# install. UBI's bad block counts and spares, read errors, and the kernel's UBI/UBIFS/NAND
-# error lines (messages from the vendor kernel: drivers/mtd/ubi, fs/ubifs, amlogic aml_nand.c)
-FLASHPROBE='B=/sbin/busybox
-for d in /sys/class/ubi/ubi*; do
-	$B test -f $d/bad_peb_count || continue
-	m=$($B cat $d/mtd_num)
-	echo "ubi $($B cat /sys/class/mtd/mtd$m/name) $($B cat $d/bad_peb_count) $($B cat $d/reserved_for_bad) $($B cat $d/max_ec) $($B cat $d/ro_mode 2>/dev/null)"
-done
-for d in /sys/class/mtd/mtd*; do
-	$B test -f $d/ecc_failures || continue
-	echo "mtd $($B cat $d/name) $($B cat $d/bad_blocks) $($B cat $d/ecc_failures)"
-done
-$B grep " /data " /proc/mounts | $B sed "s/^/mount /"
-dmesg | $B grep -E "corrupted PEBs: [1-9]|ubi[0-9]+ (error|warning):|UBIFS (error|warning)|read-only mode|in the reserve|reserve was used|no reserved/available|read ecc.*fail|uncorrect" | $B sed "s/^/log /"
-echo end'
-# prints "stop <text>", "warn <text>" and one "ok <summary>"
-flash_verdict() {
-	awk '
-	$1 == "ubi" { n = $2; sub(/_[ab]$/, "", n)
-		if ($6 == 1) print "stop " n ": the flash has switched to read-only (a write failed)"
-		if ($3 > 0 && $4 == 0) print "stop " n ": " $3 " bad blocks and no spare blocks left"
-		else if ($3 > 0 && $4 < 10) print "warn " n ": " $3 " bad blocks, only " $4 " spare blocks left"
-		bad += $3; if ($5 > wear) wear = $5; next }
-	$1 == "mtd" && $4 > 0 { print "stop " $2 ": " $4 " reads failed (the flash lost data)"; next }
-	$1 == "mount" { if ($5 ~ /(^|,)ro(,|$)/) print "stop data: mounted read-only"; next }
-	$1 == "log" { sub(/^log (\[[^]]*\] *)?/, "")
-		if ($0 ~ /warning|in the reserve|uncorrect/ && $0 !~ /read-only mode|reserve was used/) w[++nw] = $0; else e[++ne] = $0; next }
-	$1 == "end" { done = 1 }
-	END {
-		if (!done) { print "ok not checked (the clock did not answer)"; exit }
-		if (ne) { print "stop the kernel log has flash errors:"; for (i = 1; i <= ne && i <= 5; i++) print "stop   " e[i] }
-		if (nw) { print "warn the kernel log has flash warnings:"; for (i = 1; i <= nw && i <= 5; i++) print "warn   " w[i] }
-		if (wear >= 10000) print "warn heavily worn: some blocks were erased " wear " times"
-		printf "ok %s bad blocks, blocks erased up to %d times\n", bad ? bad : "no", wear
-	}'
-}
-FLASH=$(adb shell "/sbin/busybox sh -c '$FLASHPROBE'" 2>/dev/null | tr -d '\r' | flash_verdict)
-if echo "$FLASH" | grep -q '^stop'; then
-	echo "This clock's flash memory is failing:"
-	echo "$FLASH" | sed -n -E 's/^(stop|warn) /  /p'
-	echo "Installing would most likely stop halfway: the clock can't save files any more, and"
-	echo "its storage turns read-only."
-	if [ -n "$CHECK" ]; then
-		echo "Checked only (--check); nothing was changed on the clock."
-		exit 1
-	fi
-	if [ -z "$NOFLASHCHECK" ]; then
-		echo "Nothing was installed; the clock keeps working as before."
-		echo "(--ignore-flash-check installs anyway.)"
-		exit 1
-	fi
-	echo "Going on anyway (--ignore-flash-check)."
-	echo
-fi
-# the Wi-Fi chip: without wlan0 the clock can't join Wi-Fi or open its setup hotspot. A
-# dead chip: the driver (dhd) gives up about 57 s after boot
-WIFIPROBE='B=/sbin/busybox
-echo "net $($B ls /sys/class/net | $B tr "\n" " ")"
-echo "up $($B cut -d. -f1 /proc/uptime)"
-dmesg | $B grep -E "dhd_module_init: Exit err=-|Failed to load driver|whilst initialising SDIO" | $B head -n 3 | $B sed "s/^/log /"
-echo end'
-WIFI_STATE=$(adb shell "/sbin/busybox sh -c '$WIFIPROBE'" 2>/dev/null | tr -d '\r' | awk '
-	$1 == "net" { for (i = 2; i <= NF; i++) if ($i == "wlan0") wl = 1; next }
-	$1 == "up" { up = $2; next }
-	$1 == "log" { sub(/^log (\[[^]]*\] *)?/, ""); if (!l) l = $0; next }
-	$1 == "end" { done = 1 }
-	END {
-		if (!done || wl) print "ok"
-		else if (l) print "dead " l
-		else if (up < 90) print "starting"
-		else print "dead no Wi-Fi interface " up " s after boot"
-	}')
+# a failing flash turns read-only halfway through an install; a dead Wi-Fi chip is said
+FLASH=$(adb shell "/sbin/busybox sh -c 'B=/sbin/busybox; $FLASHPROBE'" 2>/dev/null | tr -d '\r' | flash_verdict)
+stop_on_bad_flash
+WIFI_STATE=$(adb shell "/sbin/busybox sh -c 'B=/sbin/busybox; $WIFIPROBE'" 2>/dev/null | tr -d '\r' | wifi_verdict)
 NOWIFI=
 case "$WIFI_STATE" in
 dead*) NOWIFI=1 ;;
@@ -378,43 +262,9 @@ if [ -z "$YES" ]; then
 	case "$ok" in y|Y|yes) ;; *) echo "Stopped. Nothing was changed on the clock."; exit 1 ;; esac
 fi
 
-HOTPASS=
-if [ "$HOTPW" = set ]; then
-	if [ -n "${HOTSPOT_PASSWORD+x}" ]; then
-		HOTPASS=$HOTSPOT_PASSWORD
-	else
-		printf 'Password for the setup hotspot (hidden while you type): '
-		stty -echo 2>/dev/null || true
-		read -r HOTPASS || true
-		stty echo 2>/dev/null || true
-		echo
-		printf 'Once more: '
-		stty -echo 2>/dev/null || true
-		read -r HOTPASS2 || true
-		stty echo 2>/dev/null || true
-		echo
-		[ "$HOTPASS" = "$HOTPASS2" ] || { echo "The two don't match. Nothing was changed; run this again."; exit 2; }
-	fi
-	if [ ${#HOTPASS} -lt 8 ] || [ ${#HOTPASS} -gt 63 ]; then
-		echo "A Wi-Fi (WPA) password is 8 to 63 characters. Nothing was changed; run this again."; exit 2
-	fi
-fi
-PASS=
-if [ -n "$WIFI" ]; then
-	[ -n "$SSID" ] || { echo "--wifi needs a network name"; exit 2; }
-	if [ -n "${WIFI_PASSWORD+x}" ]; then
-		PASS=$WIFI_PASSWORD
-	else
-		printf 'Password for Wi-Fi "%s" (hidden while you type; just Enter for an open network): ' "$SSID"
-		stty -echo 2>/dev/null || true
-		read -r PASS || true
-		stty echo 2>/dev/null || true
-		echo
-	fi
-	if [ -n "$PASS" ] && { [ ${#PASS} -lt 8 ] || [ ${#PASS} -gt 63 ]; }; then
-		echo "A Wi-Fi (WPA) password is 8 to 63 characters. Nothing was changed; run this again."; exit 2
-	fi
-fi
+HOTPASS= PASS=
+[ "$HOTPW" != set ] || ask_hotspot_password
+[ -z "$WIFI" ] || ask_wifi_password "$SSID"
 
 if [ -n "$BUILD" ]; then
 	step "Building clockd"
@@ -478,7 +328,7 @@ if [ -n "$WIFI" ]; then
 	HEX=$(printf '%s' "$SSID" | od -An -tx1 | tr -d ' \n')
 	PSK=
 	if [ -n "$PASS" ]; then
-		PSK=$(SSID="$SSID" PASS="$PASS" python3 -c 'import hashlib,os; print(hashlib.pbkdf2_hmac("sha1", os.environ["PASS"].encode(), os.environ["SSID"].encode(), 4096, 32).hex())')
+		PSK=$(wpa_key "$SSID" "$PASS")
 	fi
 	W="/system/bin/wpa_cli -p /data/wifi -i wlan0"
 	# drop older copies of this network, then add it
@@ -504,7 +354,7 @@ fi
 if [ "$HOTPW" = set ]; then
 	step "Setting the setup hotspot's password"
 	# the key depends on the hotspot's name; derived here, the password stays on the PC
-	HOTKEY=$(SSID="$HOTNAME" PASS="$HOTPASS" python3 -c 'import hashlib,os; print(hashlib.pbkdf2_hmac("sha1", os.environ["PASS"].encode(), os.environ["SSID"].encode(), 4096, 32).hex())')
+	HOTKEY=$(wpa_key "$HOTNAME" "$HOTPASS")
 	[ ${#HOTKEY} -eq 64 ] || { echo "Deriving the key failed (python3 is needed). The hotspot is unchanged."; exit 1; }
 	K=/data/local/clockd/hotspot.key
 	adb shell "/sbin/busybox sh -c 'umask 077; echo $HOTKEY > $K.tmp && /sbin/busybox mv -f $K.tmp $K'"

@@ -8,6 +8,17 @@ at most 140 characters. Anything below it is detail for readers of this file.
 `release.sh` refuses to build a package without an entry for its version. Not every version
 is released: the changes of a development version come with the next release.
 
+## 1.9.29 (2027-01-01)
+
+The installer for the Smart Clock with Alexa can save your Wi-Fi and download the latest release, as the other one can.
+
+- New there: `--wifi`, `--latest`, `--hotspot-password`, `--no-hotspot-password` and `--allow-downgrade`.
+- It checks the clock's flash memory and Wi-Fi chip first, and stops on failing flash.
+- Without the helper programs on the PC it offers the latest release instead of a build that lacks them.
+- `--latest` works for that clock from the first release that has a package for it.
+
+From a user's request.
+
 ## 1.9.28 (2027-01-01)
 
 In the Clay red light theme, the dots of everything that works are green: in red they looked like errors.

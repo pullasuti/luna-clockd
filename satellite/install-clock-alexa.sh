@@ -3,9 +3,14 @@
 # Clock with Alexa (CD-4N342Y) in one go, from the PC over adb: build, push,
 # install, start at boot.
 #
-#	satellite/install-clock-alexa.sh [-s CLOCK] [--release FILE | --build | --no-build] [--no-start] [--yes]
+#	satellite/install-clock-alexa.sh [-s CLOCK] [--latest | --release FILE | --build | --no-build]
+#	                                 [--wifi SSID] [--hotspot-password] [--no-start] [--yes]
 #	satellite/install-clock-alexa.sh [-s CLOCK] --check
 #	satellite/install-clock-alexa.sh [-s CLOCK] --uninstall
+#
+# Without --latest, --release, --build or --no-build: a PC with the helpers built
+# (satellite/build/bin, aec) builds from source; any other PC is offered the
+# latest release instead (asks first; --yes takes it).
 #
 # The clock must be rooted: adb has to work as root on it (uid 0). How adb
 # root is got is not this script's topic.
@@ -15,6 +20,21 @@
 #	              over USB the serial 'adb devices' shows. Needed only when
 #	              adb sees more than one device (default: $ADB_SERIAL, or the
 #	              only one)
+#	--wifi SSID   also save this Wi-Fi network on the clock. The password is
+#	              asked for (not echoed), or taken from $WIFI_PASSWORD; empty
+#	              = an open network. Only the derived WPA key is sent to the
+#	              clock, never the password itself. Needs python3 here
+#	--hotspot-password     give the clock's setup hotspot a password (WPA2)
+#	              instead of leaving it open. Asked for (not echoed), or
+#	              taken from $HOTSPOT_PASSWORD; 8 to 63 characters. Only the
+#	              derived key is stored on the clock, so keep the password:
+#	              the clock cannot show it, and without it the hotspot can't
+#	              be joined (set a new one with this option over adb)
+#	--no-hotspot-password  remove it: the setup hotspot is open again
+#	--latest      download the latest release from the project's Releases page
+#	              (package + SHA256SUMS, into build/downloads/) and install it as
+#	              with --release. Needs curl or wget. $GITHUB_TOKEN, if set, is
+#	              sent along (a private repository, or API rate limits)
 #	--release F   install a release package (clockd-<version>-cd4n342y.tar.gz
 #	              from the project's Releases page) instead of building: no Go
 #	              needed, and it has every helper (ssh, WebRTC microphone). This
@@ -24,12 +44,16 @@
 #	              another clock is refused. Update: the installed clockd checks
 #	              and installs it (clockd -install), and run.sh rolls back if
 #	              the new one doesn't start
-#	--build       build clockd from source here (Go 1.21+; the default)
+#	--allow-downgrade  with --release: accept an older version
+#	--build       build clockd from source here (Go 1.21+), without asking
 #	--no-build    use the existing build/clockd-arm64
 #	--check       only look: find the clock, check what an install needs
-#	              (root, the board, room on /data, a writable root file
-#	              system), show what it found, and stop. Changes nothing, needs
+#	              (root, the board, its flash memory, room on /data, a writable
+#	              root file system), show what it found, and stop. Changes nothing, needs
 #	              no package or Go
+#	--ignore-flash-check   install even when the clock's flash memory looks
+#	              failing (bad blocks with no spares left, read errors, read-only
+#	              storage); the check runs first and stops the install otherwise
 #	--yes         don't ask before installing, nor before restarting
 #	--no-start    don't restart anything at the end (a first install: clockd
 #	              starts at the next boot by itself)
@@ -59,13 +83,20 @@
 set -e
 S=$(cd "$(dirname "$0")" && pwd -P) # the real folder, as in release.sh
 SERIAL=${ADB_SERIAL:-}
-BUILD=1 START=1 YES= RELEASE= CHECK= UNINST= UNCHANGED= RECREATE=
+BUILD=1 START=1 YES= RELEASE= CHECK= UNINST= UNCHANGED= RECREATE= SSID= WIFI= HOTPW= DOWN= LATEST= CHOSE= NOFLASHCHECK=
+. "$S/install-lib.sh"
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-s) SERIAL=$2; shift 2 ;;
-	--release) RELEASE=$2; BUILD=; shift 2 ;;
-	--build) BUILD=1; shift ;;
-	--no-build) BUILD=; shift ;;
+	--wifi) SSID=$2; WIFI=1; shift 2 ;;
+	--hotspot-password) HOTPW=set; shift ;;
+	--no-hotspot-password) HOTPW=remove; shift ;;
+	--latest) LATEST=1; BUILD=; CHOSE=1; shift ;;
+	--release) RELEASE=$2; BUILD=; CHOSE=1; shift 2 ;;
+	--allow-downgrade) DOWN=" -allow-downgrade"; shift ;;
+	--build) BUILD=1; CHOSE=1; shift ;;
+	--no-build) BUILD=; CHOSE=1; shift ;;
+	--ignore-flash-check) NOFLASHCHECK=1; shift ;;
 	--no-start) START=; shift ;;
 	--yes) YES=1; shift ;;
 	--check) CHECK=1; shift ;;
@@ -75,10 +106,16 @@ while [ $# -gt 0 ]; do
 	*) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
 	esac
 done
-[ -z "$CHECK" ] || BUILD= RELEASE=
-[ -z "$UNINST" ] || BUILD= RELEASE= START= RECREATE=
-NOBUILD=; [ -n "$BUILD$RELEASE" ] || NOBUILD=1 # for the second run after /data was made again
-[ -z "$RELEASE" ] || [ -z "$BUILD" ] || { echo "--release and --build: one of them (a package is installed as it is)" >&2; exit 2; }
+[ -z "$CHECK" ] || CHOSE=1 BUILD= RELEASE= LATEST=
+[ -z "$UNINST" ] || CHOSE=1 BUILD= RELEASE= LATEST= START= RECREATE=
+[ -z "$WIFI" ] || [ -n "$SSID" ] || { echo "--wifi needs a network name" >&2; exit 2; }
+# no choice made: offer the latest release unless this PC has the helpers to build with
+if [ -z "$CHOSE" ] && { [ ! -f "$S/build/bin/busybox" ] || [ ! -f "$S/build/bin/iptables" ] || [ ! -f "$S/build/aec/apmd" ]; }; then
+	if offer_latest; then LATEST=1 BUILD=; fi
+fi
+NOBUILD=; [ -n "$BUILD$RELEASE$LATEST" ] || NOBUILD=1 # for the second run after /data was made again
+[ -z "$RELEASE$LATEST" ] || [ -z "$BUILD" ] || { echo "--release and --build: one of them (a package is installed as it is)" >&2; exit 2; }
+[ -z "$LATEST" ] || fetch_latest cd4n342y
 
 if [ -n "$RELEASE" ]; then
 	[ -f "$RELEASE" ] || { echo "no such package: $RELEASE" >&2; exit 2; }
@@ -201,6 +238,23 @@ if [ "$DTID" != axg_s420_v03 ]; then
 	which_clock
 	exit 1
 fi
+# a failing flash turns read-only halfway through an install; a dead Wi-Fi chip is said
+FLASH=$(on_clock "B=; $FLASHPROBE" | flash_verdict)
+[ -n "$UNINST" ] || stop_on_bad_flash
+WIFI_STATE=$(on_clock "B=; $WIFIPROBE" | wifi_verdict)
+NOWIFI=
+case "$WIFI_STATE" in
+dead*) NOWIFI=1 ;;
+starting)
+	if [ -z "$UNINST" ]; then
+		echo "The clock is still starting up (its Wi-Fi isn't up yet). Wait a minute and run this again. Nothing was changed."
+		exit 1
+	fi ;;
+esac
+if [ -n "$NOWIFI" ] && [ -n "$WIFI" ] && [ -z "$CHECK$UNINST" ]; then
+	echo "This clock's Wi-Fi chip doesn't work, so --wifi can't be saved. Run this again without --wifi. Nothing was changed."
+	exit 1
+fi
 if ! says_yes "touch /etc/init.d/.clockd-write-test && rm -f /etc/init.d/.clockd-write-test"; then
 	echo "The clock's root file system is not writable over adb (/etc/init.d): clockd's start at boot is a file there."
 	echo "Nothing was installed."
@@ -221,8 +275,18 @@ fi
 echo "Found a Lenovo Smart Clock with Alexa:"
 echo "  Board id:  $DTID"
 echo "  adb:       ${SERIAL:-$(command adb devices </dev/null | awk 'NR == 2 {print $1}')}"
-[ -n "$MAC" ] && echo "  Wi-Fi MAC: $MAC"
-echo "  Address:   ${IP:-not on Wi-Fi}"
+if [ -n "$NOWIFI" ]; then
+	echo "  Wi-Fi:     NOT WORKING: the Wi-Fi chip was not found (a hardware fault)"
+	echo "             (${WIFI_STATE#dead })"
+	echo "             clockd still runs as a clock, but it can't join Wi-Fi, open its setup"
+	echo "             hotspot or reach Home Assistant. Its web page works only over the"
+	echo "             USB cable (adb forward)."
+else
+	[ -z "$MAC" ] || echo "  Wi-Fi MAC: $MAC"
+	echo "  Address:   ${IP:-not on Wi-Fi}"
+fi
+echo "$FLASH" | sed -n 's/^ok /  Flash:     /p'
+echo "$FLASH" | sed -n 's/^warn /             warning: /p'
 if [ -n "$FREE_KB" ]; then
 	echo "  /data:     $((FREE_KB / 1024)) MB free"
 else
@@ -345,6 +409,10 @@ recreate_data() {
 	[ -z "$SERIAL" ] || set -- "$@" -s "$SERIAL"
 	[ -z "$RELEASE" ] || set -- "$@" --release "$RELEASE"
 	[ -z "$NOBUILD" ] || set -- "$@" --no-build
+	[ -z "$BUILD" ] || set -- "$@" --build
+	[ -z "$WIFI" ] || set -- "$@" --wifi "$SSID"
+	[ "$HOTPW" != set ] || set -- "$@" --hotspot-password
+	[ -z "$NOFLASHCHECK" ] || set -- "$@" --ignore-flash-check
 	[ -n "$START" ] || set -- "$@" --no-start
 	[ -z "$YES" ] || set -- "$@" --yes
 	exec sh "$S/install-clock-alexa.sh" "$@"
@@ -428,6 +496,10 @@ if [ -z "$YES" ]; then
 	case "$ok" in y|Y|yes) ;; *) echo "Stopped. Nothing was changed on the clock."; exit 1 ;; esac
 fi
 
+HOTPASS= PASS=
+[ "$HOTPW" != set ] || ask_hotspot_password
+[ -z "$WIFI" ] || ask_wifi_password "$SSID"
+
 if [ -n "$BUILD" ]; then
 	step "Building clockd"
 	# GOTOOLCHAIN=auto: an older Go (distro packages often set "local") fetches the one go.mod names
@@ -446,12 +518,12 @@ if [ -n "$VIA" ]; then
 	done
 	[ -n "$COPIED" ] || { echo "Copying the package to the clock failed. Nothing was installed; check the connection and try again."; exit 1; }
 	[ "$(on_clock "wc -c < $P" | tr -d ' ')" = "$(wc -c < "$RELEASE" | tr -d ' ')" ] || { echo "The package arrived incomplete. Nothing was installed; try again (USB is more reliable than Wi-Fi)."; adb shell "rm -f $P" >/dev/null 2>&1; exit 1; }
-	OUT=$(on_clock "/data/local/clockd/clockd -install $P")
+	OUT=$(on_clock "/data/local/clockd/clockd$DOWN -install $P 2>&1")
 	adb shell "rm -f $P" >/dev/null 2>&1
 	echo "$OUT" | sed 's/^/  /'
 	case "$OUT" in # errors first: their text can contain the success words
 		*"not defined: -install"*) echo "Not installed: the clockd on the clock is older than its packages. Install once without --release."; exit 1 ;;
-		*"older than the installed"*) echo "Not installed: this package is older than the clockd on the clock."; exit 1 ;;
+		*"older than the installed"*) echo "Not installed: this package is older than the clockd on the clock. Add --allow-downgrade to go back."; exit 1 ;;
 		*"restart clockd to switch"*) OUT="$OUT restart.sh" ;;
 		*"nothing changed"*) START=; UNCHANGED=1 ;;
 		*) echo "Not installed (reason above). The clock keeps its current clockd."; exit 1 ;;
@@ -513,6 +585,60 @@ if [ -n "$hook_new" ]; then
 	echo "  boot hook renewed"
 fi
 
+HOT=LenovoClock-$(printf '%s' "$MAC" | tr -d ':' | tail -c 4 | tr a-f A-F) # clockd names.go hotspotName
+if [ -n "$WIFI" ]; then
+	step "Saving Wi-Fi network \"$SSID\" on the clock"
+	# through clockd's own -wpa (it need not be running). The network's name in hex
+	# (any characters), its key derived here: the password stays on the PC
+	wpa() { on_clock "/data/local/clockd/clockd -wpa '$*'" | tail -n 1; }
+	wifi_failed() { echo "  Not saved: $1. clockd itself is installed; save the network on the clock's setup page or web page."; exit 1; }
+	[ "$(wpa PING)" = PONG ] || wifi_failed "the clock's Wi-Fi program doesn't answer"
+	HEX=$(printf '%s' "$SSID" | od -An -v -tx1 | tr -d ' \n')
+	# a network of this name gets the new key in place: removing it could cut the
+	# connection this script runs over
+	ID=
+	for i in $(on_clock "/data/local/clockd/clockd -wpa LIST_NETWORKS" | awk '$1 ~ /^[0-9]+$/ { print $1 }'); do
+		case "$(wpa "GET_NETWORK $i ssid")" in "\"$SSID\""|"$HEX") ID=$i; break ;; esac
+	done
+	NEW=
+	[ -n "$ID" ] || { ID=$(wpa ADD_NETWORK); NEW=1; }
+	case "$ID" in ''|*[!0-9]*) wifi_failed "ADD_NETWORK: ${ID:-no answer}" ;; esac
+	set_net() {
+		r=$(wpa "SET_NETWORK $ID $1 $2")
+		[ "$r" = OK ] && return 0
+		[ -z "$NEW" ] || wpa "REMOVE_NETWORK $ID" >/dev/null
+		wifi_failed "$1: ${r:-no answer}"
+	}
+	[ -z "$NEW" ] || set_net ssid "$HEX"
+	if [ -n "$PASS" ]; then
+		set_net psk "$(wpa_key "$SSID" "$PASS")"
+		set_net key_mgmt WPA-PSK
+	else
+		set_net key_mgmt NONE
+	fi
+	set_net scan_ssid 1 # a hidden network too
+	wpa "ENABLE_NETWORK $ID" >/dev/null
+	[ "$(wpa SAVE_CONFIG)" = OK ] || wifi_failed "SAVE_CONFIG"
+	adb shell sync >/dev/null 2>&1 || true
+	echo "  Saved. The clock joins it by itself (unless it is already on another saved network)."
+fi
+if [ "$HOTPW" = set ]; then
+	step "Setting the setup hotspot's password"
+	# the key depends on the hotspot's name; derived here, the password stays on the PC
+	K=/data/local/clockd/hotspot.key
+	HOTKEY=
+	[ -z "$MAC" ] || HOTKEY=$(wpa_key "$HOT" "$HOTPASS")
+	[ ${#HOTKEY} -eq 64 ] || { echo "  The key could not be made (the clock's Wi-Fi address is its name's end). The hotspot is unchanged."; exit 1; }
+	on_clock "umask 077; echo $HOTKEY > $K.tmp && mv -f $K.tmp $K && sync" >/dev/null || true
+	[ "$(on_clock "cat $K")" = "$HOTKEY" ] || { echo "  Writing the key to the clock failed."; exit 1; }
+	echo "  Done. The setup hotspot \"$HOT\" now asks for that password (from its next start)."
+	echo "  Keep the password: the clock can't show it."
+elif [ "$HOTPW" = remove ]; then
+	step "Removing the setup hotspot's password"
+	on_clock "rm -f /data/local/clockd/hotspot.key && sync" >/dev/null || true
+	echo "  Done. The setup hotspot is open (from its next start)."
+fi
+
 if [ -n "$UNCHANGED" ]; then
 	step "Already installed"
 	echo "  The clock runs this version's files already; nothing changed, nothing restarted."
@@ -537,15 +663,23 @@ fi
 step "Done. What to do next"
 n=1
 SFX=$(printf '%s' "$MAC" | tr -d ':' | tail -c 4)
-HOT=LenovoClock-$(printf '%s' "$SFX" | tr a-f A-F)
 WEB=http://${NAME:-lenovo-clock-$SFX}.local/
+[ -z "$WIFI" ] || [ -n "$UNCHANGED" ] || IP= # it may move to the new network
 if [ -n "$IP" ]; then
 	echo "$n. Open the clock's web page: http://$IP/ or $WEB"
+elif [ -n "$WIFI" ]; then
+	echo "$n. Open the clock's web page: $WEB"
+	echo "   (about a minute after the restart; if the name doesn't open, look for the clock in your router's"
+	echo "   list of devices, or use the USB cable: adb${SERIAL:+ -s $SERIAL} forward tcp:8080 tcp:80, then http://127.0.0.1:8080/)"
+elif [ -n "$NOWIFI" ]; then
+	echo "$n. This clock's Wi-Fi chip doesn't work. Its web page works over the USB cable:"
+	echo "     adb${SERIAL:+ -s $SERIAL} forward tcp:8080 tcp:80   then   http://127.0.0.1:8080/"
 else
 	echo "$n. Put the clock on your Wi-Fi from its web page over the USB cable:"
 	echo "     adb${SERIAL:+ -s $SERIAL} forward tcp:8080 tcp:80   then   http://127.0.0.1:8080/"
 	if says_yes "[ -x /data/local/clockd/bin/busybox ]"; then # its DHCP server
 		echo "   or join its setup Wi-Fi \"$HOT\" from a phone once the clock is up, and open http://192.168.255.249/"
+		[ -z "$(on_clock "ls /data/local/clockd/hotspot.key 2>/dev/null")" ] || echo "   (it asks for the hotspot password you set)"
 	fi
 	echo "   After that the page is at $WEB"
 fi
